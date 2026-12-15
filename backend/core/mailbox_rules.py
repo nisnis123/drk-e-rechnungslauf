@@ -125,7 +125,8 @@ def validate_reference(db, value, fields, rule=None):
             raise HTTPException(422, "Bitte eine konkrete Referenz anstelle eines Platzhalters angeben.")
     if rule:
         bound = db.query(InboxBuyerReference).filter_by(rule_id=rule.id).first()
-        if bound and (buyer != bound.reference or value.budget_id != rule.budget_id):
+        # The ID records the issuing budget. Only the rule's current destination moves.
+        if bound and buyer != bound.reference:
             raise HTTPException(409, "Eine vergebene Käuferreferenz bleibt an die ursprüngliche Regel gebunden.")
     if value.reservation_id:
         allocation = db.get(InboxBuyerReference, str(value.reservation_id))

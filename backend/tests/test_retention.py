@@ -62,6 +62,21 @@ class RetentionTests(unittest.TestCase):
         db.flush()
         return row
 
+    def test_ledger_search_resolves_archives_without_balances_or_purged_journals(self):
+        with self.sessions() as db:
+            archived = self.budget(db).id
+            purged = self.budget(db, retention_purged_at=NOW).id
+            db.commit()
+        endpoint = BASE + "/budgets"
+        expected = {"id": archived, "name": "Old closed book", "subtitle": f"B{archived} · 2010"}
+        for search in ("closed", f"B{archived}"):
+            self.assertEqual(self.client.get(endpoint, params={"search": search}).json()["items"], [expected])
+        self.assertEqual(self.client.get(f"{endpoint}/{archived}").json(), expected)
+        self.assertEqual(self.client.get(f"{endpoint}/{purged}").status_code, 404)
+        self.local_session(roles=["secretary"], username="office", subject="office")
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+        self.assertEqual(self.client.get(f"{endpoint}/{archived}").status_code, 403)
+
     def message(self, db, invoice=None, *, received=OLD, imported=OLD, status="processed"):
         row = InboxMessage(id=str(uuid4()), source_key="source", remote_key=secret_hash("remote" + str(uuid4())),
             remote_id="private remote id", subject="Private correspondence", received_at=received,

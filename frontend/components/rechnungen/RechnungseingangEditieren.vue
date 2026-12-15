@@ -109,20 +109,7 @@ v-if="invoiceData.extraction_source && invoiceData.extraction_source !== 'manual
               </div>
               
               <div>
-                <label class="block text-sm font-medium text-dunkelgrau mb-1">
-                  Budget <span class="text-red-500">*</span>
-                </label>
-                <select
-                  v-model="invoiceData.budget_id"
-                  class="w-full p-2 border rounded"
-                  :class="{'border-red-500': errors.budget_id, 'border-mittelgrau': !errors.budget_id}"
-                  required
-                >
-                  <option :value="null">Bitte Budget auswählen...</option>
-                  <option v-for="budget in availableBudgets" :key="budget.id" :value="budget.id">
-                    {{ budget.name }} (Verfügbar: {{ formatCurrency(budget.remaining_amount) }})
-                  </option>
-                </select>
+                <BudgetChoice v-model="invoiceData.budget_id" required show-remaining />
                 <p v-if="errors.budget_id" class="text-red-500 text-sm mt-1">{{ errors.budget_id }}</p>
               </div>
   
@@ -554,8 +541,6 @@ import { intakeLabels, validateIncoming } from '~/utils/incomingValidation';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useInvoiceService } from '~/services/invoiceService';
-import { useBudgetService } from '~/services/budgetService';
-import type { Budget } from '~/services/budgetService';
 import type { InvoiceUpdate } from '~/services/invoiceService';
 
 const { requirements: capturePolicy, fieldErrors: captureErrors, loadRequirements, apiError: captureApiError } = useIncomingRequirements();
@@ -563,12 +548,10 @@ const captureFieldLabels = computed(() => capturePolicy.value?.required_fields.m
 const props = defineProps<{ invoiceId: string }>();
 const router = useRouter();
 const invoiceService = useInvoiceService();
-const budgetService = useBudgetService();
 
 // State
 const isLoading = ref(false);
 const isSubmitting = ref(false);
-const availableBudgets = ref<Budget[]>([]);
 const errors = ref({
   invoice_number: '',
   budget_id: '',
@@ -699,15 +682,6 @@ function validateForm(): boolean {
   return isValid;
 }
 
-async function loadBudgets() {
-  try {
-    const response = await budgetService.getBudgets(1, 100, undefined, undefined, true);
-    availableBudgets.value = response.items;
-  } catch {
-    showNotification('Fehler beim Laden der Budgets', 'error');
-  }
-}
-
 async function loadInvoice() {
   
   isLoading.value = true;
@@ -830,7 +804,6 @@ function handleCancel() {
 
 onMounted(async () => {
   try { await loadRequirements(props.invoiceId); } catch (e) { showNotification(captureApiError(e), 'error'); }
-  await loadBudgets();
   await loadInvoice();
 });
 

@@ -116,7 +116,8 @@ export function documentBudgetAllocation(lines: DocumentLine[], sectionBudgets: 
   return lines.flatMap((line, index) => {
     const amount = amounts[index]!;
     if (cents(amount) <= 0n) return [];
-    const budget = sectionBudgets[line.abschnitt_id || ''] || standardBudget;
+    const section = sectionBudgets[line.abschnitt_id || ''];
+    const budget = section === undefined ? standardBudget : section;
     if (!budget) throw Error('Bitte jedem Abschnitt ein Budget zuordnen.');
     const quantity = line.menge.trim().replace(',', '.');
     return [{ position: String(index + 1), description: line.beschreibung, amount, quantity,

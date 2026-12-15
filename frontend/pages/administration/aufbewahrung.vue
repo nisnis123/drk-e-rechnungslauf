@@ -8,6 +8,7 @@ type State = { revision: number; enabled: boolean; years: Years; defaults: Years
 type Candidate = { kind: Kind; scope: Scope; id: string; label: string; eligible: boolean; delete_from: string | null; reasons: string[] };
 type Preview = { items: Candidate[]; next: string | null; revision: number };
 const base = '/api/v1/admin/retention';
+const budgetEndpoint = base + '/budgets';
 const state = ref<State | null>(null);
 const draft = reactive({ enabled: false, years: { invoices: 8, ledger: 10, correspondence: 6 } as Years });
 const error = ref('');
@@ -99,8 +100,13 @@ onMounted(load);
         <h2 id="holds-title">Löschsperren für Prüfungen und Streitfälle</h2>
         <p>Sperren schützen auch zugehörige Belege und Nachweise. Eine Jahressperre erfasst Daten, deren dokumentierter Zeitraum dieses Jahr umfasst. Sperren laufen nicht automatisch ab.</p>
         <form class="hold-form" @submit.prevent="addHold">
-          <label class="form-field">Geltungsbereich<select v-model="hold.scope" :disabled="busy"><option v-for="(name, scope) in scopes" :key="scope" :value="scope">{{ name }}</option></select></label>
-          <label v-if="hold.scope !== 'all'" class="form-field">{{ hold.scope === 'year' ? 'Kalenderjahr' : 'Datensatz-ID' }}<input v-model="hold.target_id" required maxlength="100" :disabled="busy" :inputmode="['year', 'invoice', 'budget'].includes(hold.scope) ? 'numeric' : 'text'"></label>
+          <label class="form-field">Geltungsbereich<select v-model="hold.scope" :disabled="busy" @change="hold.target_id = ''"><option v-for="(name, scope) in scopes" :key="scope" :value="scope">{{ name }}</option></select></label>
+          <AutocompleteChoice
+            v-if="hold.scope === 'budget'" label="Budget" kind="budget" required :disabled="busy"
+            :endpoint="budgetEndpoint" :resolve-url="budgetEndpoint" placeholder="Budgetname oder B-Nummer …"
+            :model-value="hold.target_id ? Number(hold.target_id) : null"
+            @update:model-value="hold.target_id = $event == null ? '' : String($event)" />
+          <label v-else-if="hold.scope !== 'all'" class="form-field">{{ hold.scope === 'year' ? 'Kalenderjahr' : 'Datensatz-ID' }}<input v-model="hold.target_id" required maxlength="100" :disabled="busy" :inputmode="['year', 'invoice'].includes(hold.scope) ? 'numeric' : 'text'"></label>
           <label class="form-field">Anlass<select v-model="hold.kind" :disabled="busy"><option value="examination">Offene Prüfung</option><option value="dispute">Offener Streitfall</option></select></label>
           <label class="form-field wide">Begründung / Aktenzeichen<textarea id="hold-reason" v-model="hold.reason" required minlength="5" maxlength="500" rows="2" :disabled="busy" /></label>
           <button class="primary-button" :disabled="busy || hold.reason.trim().length < 5">Löschsperre setzen</button>
@@ -114,7 +120,15 @@ onMounted(load);
         <h2 id="preview-title">Vorschau prüfen</h2>
         <p>Die Vorschau verwendet die gespeicherten Regeln und löscht nichts. Verknüpfte Journale und Nachrichten werden vor Rechnungen geprüft; eine abhängige Rechnung kann deshalb erst im nächsten Paket oder Prüflauf fällig werden.</p>
         <p v-if="dirty" class="notice">Es gibt ungespeicherte Einstellungen. Die Vorschau verwendet weiterhin die gespeicherten Werte.</p>
-        <form class="actions" @submit.prevent="check()"><label class="form-field">Datenart<select v-model="kind" @change="preview = null; target = ''"><option v-for="(name, value) in names" :key="value" :value="value">{{ name }}</option></select></label><label class="form-field">ID suchen (optional)<input v-model="target" maxlength="100"></label><button class="secondary-button" :disabled="busy">Vorschau laden</button></form>
+        <form class="actions" @submit.prevent="check()"><label class="form-field">Datenart<select v-model="kind" @change="preview = null; target = ''"><option v-for="(name, value) in names" :key="value" :value="value">{{ name }}</option></select></label>
+          <AutocompleteChoice
+            v-if="kind === 'ledger'" label="Budget (optional)" kind="budget" :disabled="busy"
+            :endpoint="budgetEndpoint" :resolve-url="budgetEndpoint" placeholder="Budgetname oder B-Nummer …"
+            :model-value="target ? Number(target) : null"
+            @update:model-value="target = $event == null ? '' : String($event); preview = null" />
+          <label v-else class="form-field">ID suchen (optional)<input v-model="target" maxlength="100"></label>
+          <button class="secondary-button" :disabled="busy">Vorschau laden</button>
+        </form>
         <div v-if="preview" class="table-scroll"><table><thead><tr><th>Datensatz</th><th>Frühestens löschbar</th><th>Prüfung</th><th>Aktion</th></tr></thead><tbody><tr v-for="row in preview.items" :key="row.id"><td>{{ row.label }}<small class="id">ID: {{ row.id }}</small></td><td>{{ row.delete_from || 'Unbekannt' }}</td><td><strong v-if="row.eligible">Zur Löschung fällig</strong><ul v-else><li v-for="reason in row.reasons" :key="reason">{{ reason }}</li></ul></td><td><button class="secondary-button" :disabled="busy" @click="prepareHold(row)">Sperren</button></td></tr><tr v-if="!preview.items.length"><td colspan="4">Keine passenden Datensätze vorhanden.</td></tr></tbody></table></div>
         <button v-if="preview?.next" class="secondary-button" :disabled="busy" @click="check(preview!.next!)">Weitere Datensätze</button>
       </section>

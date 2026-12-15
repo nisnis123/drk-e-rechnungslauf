@@ -51,7 +51,7 @@ Wähle in der Zuordnungsregel nach dem Budget **Käuferreferenz → ID erzeugen*
 
 Die App prüft beim Testen und Speichern alle anderen Regeln einschließlich inaktiver Regeln. Eine Käuferreferenz (BT-10) darf nur einmal vergeben sein. Bei gleicher Bestellnummer (BT-13) müssen sich die Bedingungen gegenseitig ausschließen, etwa durch zwei unterschiedliche Lieferantenkennungen. Ein zusätzliches Feld auf nur einer Seite reicht dafür nicht aus. Eine gesperrte Regel kannst du über die Suche finden, sofern sie in deinem Zuständigkeitsbereich liegt. Fremde Regeldetails bleiben verborgen.
 
-Eine bereits erzeugte Käuferreferenz lässt sich kopieren. Beim Bearbeiten bleiben die Kennung und ihr Budget fest verbunden. Vergibt jemand parallel dieselbe Referenz oder ändert die Regel, blockiert die App den zweiten Speicherversuch.
+Eine bereits erzeugte Käuferreferenz lässt sich kopieren. Um die Regel umzuleiten, suche das neue **Zielbudget** nach Name, B-Nummer oder Organisationseinheit und speichere die Änderung. Dafür brauchst du die Zuständigkeit für beide Budgets. Die Kennung behält die ursprüngliche Budgetnummer und bleibt gültig. Das neue Ziel gilt für künftige Rechnungen. Vergibt jemand parallel dieselbe Referenz oder ändert die Regel, blockiert die App den zweiten Speicherversuch.
 
 ### Wann die Regel greift
 

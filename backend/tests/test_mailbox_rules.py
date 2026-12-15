@@ -140,7 +140,29 @@ class RoutingTests(TestCase):
             self.assertFalse(matching_rules(db, **data))
             self.assertEqual(db.query(InboxRule).count(), 1)
 
-    def test_reference_is_reserved_once_and_follows_budget_only_by_rollover(self):
+    def test_generated_reference_can_be_redirected_without_reissuing_it(self):
+        self.secretary()
+        issued = self.issue(str(uuid4()))
+        rule = self.save(issued)
+        reference = issued["buyer_reference"]
+        move = {"version": 1, "buyer_reference": reference, "budget_id": 2}
+        preview = self.client.post(RULES + "/preview", headers=self.origin, json={**move, "rule_id": rule["id"]})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIsNone(preview.json()["conflict"])
+        self.assertEqual(preview.json()["cases"][0]["result"], "match")
+        self.save(move, rule["id"])
+        self.save({"buyer_reference": reference}, code=409)
+        self.save({**move, "version": 2, "buyer_reference": "NEW"}, rule["id"], 409)
+        saved, = self.client.get(RULES).json()["items"]
+        self.assertTrue(saved["generated"])
+        self.assertEqual((saved["budget_id"], saved["buyer_reference"]), (2, reference))
+        with self.sessions() as db:
+            self.assertEqual(db.query(InboxBuyerReference).one().budget_id, 1)
+            self.assertEqual([r.budget_id for r in matching_rules(db, None, reference)], [2])
+            events = db.query(SecurityEvent).filter_by(action="inbox.rule_saved")
+            self.assertIn({"budget_id": 2, "previous_budget_id": 1, "active": True}, [e.details for e in events])
+
+    def test_reference_is_reserved_once_and_follows_budget_on_rollover(self):
         self.secretary()
         self.save({"buyer_reference": "KR-B1-0001"}, code=422)
         with self.sessions() as db:

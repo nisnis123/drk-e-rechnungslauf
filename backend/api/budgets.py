@@ -11,6 +11,7 @@ from core import budget_year
 from math import ceil
 from workflows.escalation import BudgetEscalation
 from database import get_db
+from core.budget_search import search_budgets
 from models.budget import Budget as BudgetModel
 from models.user import User as UserModel
 from models.invoice import Invoice as InvoiceModel
@@ -117,7 +118,7 @@ def get_budgets(
     filter_specific_org_unit_id: Optional[int] = Query(None, description="Filter nach spezifischer Organisationseinheit (innerhalb der zugänglichen)"),
     min_amount: Optional[float] = Query(None, description="Mindestbetrag (total_amount)"),
     max_amount: Optional[float] = Query(None, description="Höchstbetrag (total_amount)"),
-    search: Optional[str] = Query(None, description="Suche nach Name oder Beschreibung"),
+    search: Optional[str] = Query(None, description="Suche nach Name, B-Nummer, Organisationseinheit oder Beschreibung"),
      is_treasurer: bool = Depends(has_role("treasurer")),
      is_secretary: bool = Depends(has_role("secretary")) 
      
@@ -150,14 +151,8 @@ def get_budgets(
         query = query.filter(BudgetModel.total_amount >= min_amount)
     if max_amount is not None:
         query = query.filter(BudgetModel.total_amount <= max_amount)
-    if search:
-        query = query.filter(
-            or_(
-                BudgetModel.name.ilike(f"%{search}%"),
-                BudgetModel.description.ilike(f"%{search}%")
-            )
-        )
- 
+    query = search_budgets(query, search, description=True)
+
     total = query.count()
     skip = (page - 1) * page_size
     budgets = query.options(selectinload(BudgetModel.org_unit)).order_by(BudgetModel.name, BudgetModel.id).offset(skip).limit(page_size).all()

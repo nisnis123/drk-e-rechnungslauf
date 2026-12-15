@@ -188,7 +188,11 @@ class OutgoingWorkspaceTests(unittest.TestCase):
         payload['budget_id'] = 2
         self.assertEqual(self.client.post(url, headers=self.headers(), json=payload).status_code, 403)
         self.assertEqual(self.client.get(path, headers=self.headers('outsider')).status_code, 404)
-        self.assertEqual(self.client.get('/api/v1/outgoing/recipient-budgets', headers=self.headers()).json()['items'][0]['id'], 1)
+        directory = '/api/v1/outgoing/recipient-budgets'
+        self.assertEqual(self.client.get(directory + '?search=B1', headers=self.headers()).json()['items'][0]['id'], 1)
+        self.assertEqual(self.client.get(directory + '?search=B2', headers=self.headers()).json()['items'], [])
+        templates = self.client.get('/api/v1/outgoing/template-budgets?search=b2', headers=self.headers('treasurer'))
+        self.assertEqual([row['id'] for row in templates.json()['items']], [2])
         # Secretariat may create; invalid addresses and overposting are rejected.
         payload['data']['kunde_name'] = 'Sekretariat-Kontakt'
         headers = self.headers('outsider', roles=['secretary'])

@@ -8,6 +8,7 @@ from pydantic import Field, StrictBool
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from database import get_db
+from core.budget_search import search_budgets
 from core.access import access_summary, roles_for, FINANCE_ROLES, responsible_org_ids
 from core.browser_sessions import get_configuration
 from core.financial_access import locked_financial_context
@@ -261,9 +262,8 @@ def delete_recipient(recipient_id: int, request: Request, revision: int = Query(
 def recipient_budgets(search: str = Query("", max_length=100), db: Session = Depends(get_db), claims=Depends(valid_access_token)):
     if "contacts.manage" not in access_summary(db, claims)["permissions"]:
         raise HTTPException(403, "Keine Berechtigung zur Adressbuchverwaltung.")
-    pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-    query = db.query(Budget).filter(Budget.id.in_(contact_budgets(db, claims)),
-        Budget.is_archived.is_(False), Budget.name.ilike(pattern, escape="\\"))
+    query = db.query(Budget).filter(Budget.id.in_(contact_budgets(db, claims)), Budget.is_archived.is_(False))
+    query = search_budgets(query, search, organization=False)
     return {"items": [{"id": b.id, "name": f"{b.name} · B{b.id}"} for b in query.order_by(Budget.name, Budget.id).limit(25)]}
 
 
@@ -285,7 +285,7 @@ def manageable_budgets(db, claims):
 
 @router.get("/template-budgets")
 def template_budgets(search: str = Query("", max_length=100), db: Session = Depends(get_db), claims=Depends(valid_access_token)):
-    query = manageable_budgets(db, claims).filter(Budget.name.ilike("%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", escape="\\"))
+    query = search_budgets(manageable_budgets(db, claims), search, organization=False)
     return {"items": [{"id": b.id, "name": f"{b.name} · B{b.id}"} for b in query.order_by(Budget.name, Budget.id).limit(25)]}
 
 

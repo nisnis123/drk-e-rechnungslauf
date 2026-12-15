@@ -94,7 +94,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
       <form v-if="editing" class="surface-card card" @submit.prevent="save">
         <h2 class="section-title">{{ creating ? 'Empfänger anlegen' : 'Empfänger bearbeiten' }}</h2>
         <p class="subtle">Mit * markierte Felder sind erforderlich. Für den Rechnungsversand wird zusätzlich eine E-Mail-Adresse benötigt.</p>
-        <fieldset :disabled="busy"><AutocompleteChoice v-if="creating" v-model="budgetId" label="Zugriffsbereich / Budget *" endpoint="/api/v1/outgoing/recipient-budgets" /><p v-else class="subtle">Zugriffsbereich: Budget B{{ budgetId }}</p>
+        <fieldset :disabled="busy"><AutocompleteChoice v-if="creating" v-model="budgetId" kind="budget" placeholder="Budgetname oder B-Nummer …" label="Zugriffsbereich / Budget" required endpoint="/api/v1/outgoing/recipient-budgets" /><p v-else class="subtle">Zugriffsbereich: Budget B{{ budgetId }}</p>
           <div class="form-grid"><label v-for="field in fields" :key="field.key" class="form-field">{{ field.label }}{{ field.required ? ' *' : '' }}<input v-model="draft[field.key]" :type="field.key === 'kunde_email' ? 'email' : 'text'" :maxlength="field.max" :required="field.required" :pattern="field.key === 'kunde_land' ? '[A-Za-z]{2}' : undefined"></label></div>
           <section class="shipping" aria-labelledby="shipping-title">
             <h3 id="shipping-title">Versandpräferenz <span class="subtle">(optional)</span></h3>

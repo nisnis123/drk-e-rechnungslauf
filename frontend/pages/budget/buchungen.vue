@@ -196,11 +196,11 @@ onBeforeUnmount(() => { clearTimeout(timer); sequence++; });
       <fieldset :disabled="busy || resolving || !options">
         <AutocompleteChoice
           :key="year" :model-value="budgetId" label="Budget auswählen" endpoint="/api/v1/budgets/"
-          resolve-url="/api/v1/budgets" :query="budgetQuery" placeholder="Budgetnamen eingeben …" @update:model-value="chooseBudget">
+          resolve-url="/api/v1/budgets" :query="budgetQuery" kind="budget" placeholder="Budgetname, B-Nummer oder Organisation …" @update:model-value="chooseBudget">
           <template #option="{ item }">
             <span class="budget-option">
               <span>{{ item.name }}</span>
-              <small><template v-if="item.org_unit_name">{{ item.org_unit_name }} · </template>#{{ item.id }}{{ item.is_archived ? ' · Archiviert' : '' }}</small>
+              <small><template v-if="item.org_unit_name">{{ item.org_unit_name }} · </template>B{{ item.id }}{{ item.is_archived ? ' · Archiviert' : '' }}</small>
             </span>
           </template>
         </AutocompleteChoice>

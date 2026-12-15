@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shareAmounts, distributionError, distributionPayload, distributionDraft, documentGrossAmounts, sourceDistributionLines } from '../utils/budgetDistribution.ts';
+import { documentBudgetAllocation, shareAmounts, distributionError, distributionPayload, distributionDraft, documentGrossAmounts, sourceDistributionLines } from '../utils/budgetDistribution.ts';
 const line = { position: '1', description: 'Pflaster', amount: '60', quantity: '100', mode: 'quantity', shares: [{ budgetId: 1, value: '50' }, { budgetId: 2, value: '50' }] };
 test('exact quantity allocations and saved values round-trip', () => {
   assert.deepEqual(shareAmounts(line), ['30.00', '30.00']);
@@ -26,4 +26,11 @@ test('gross position values preserve tax group rounding', () => {
   assert.equal(many.reduce((sum, value) => sum + Math.round(Number(value) * 100), 0), 179);
   const sources = sourceDistributionLines({ gesamtbetrag_brutto: '0.11', posten: [1, 2, 3].map(i => ({ positionsnummer: String(i), beschreibung: 'Artikel', menge: '1', positions_gesamtpreis_netto: '0.03', umsatzsteuersatz: '19' })) });
   assert.deepEqual(sources.map(s => s.amount), ['0.04', '0.03', '0.04']);
+});
+test('a section inherits the standard budget only until the user edits its selection', () => {
+  const item = { abschnitt_id: 'a', menge: '1', einzelpreis_netto: '10', rabatt_prozent: '0', steuerkategorie: 'S', umsatzsteuersatz: '19' };
+  const allocate = sections => documentBudgetAllocation([item], sections, 12)[0].shares[0].budget_id;
+  assert.equal(allocate({}), 12);
+  assert.throws(() => allocate({ a: null }), /Budget zuordnen/);
+  assert.equal(allocate({ a: 27 }), 27);
 });

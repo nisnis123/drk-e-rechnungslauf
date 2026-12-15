@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { effectScope, reactive, ref, watch, nextTick } from 'vue';
+import { computed, effectScope, reactive, ref, shallowRef, watch, watchEffect, nextTick } from 'vue';
 
 test('changing a budget refreshes its lock badge without a setup context and ignores stale responses', async () => {
   const { descriptor } = parse(readFileSync(new URL('../components/BudgetChoice.vue', import.meta.url), 'utf8'));
@@ -32,5 +32,83 @@ test('changing a budget refreshes its lock badge without a setup context and ign
     assert.deepEqual(component.monitoring.value, locked);
     props.modelValue = null; await nextTick();
     assert.equal(component.monitoring.value, null);
+    props.targets = [{ id: 3, name: 'Funk', organization: 'Bereitschaft' }];
+    props.modelValue = 3;
+    await nextTick();
+    assert.equal(component.monitoring.value, null);
+    assert.equal(calls.length, 2, 'routing must never fetch balances for a handoff destination');
   } finally { scope.stop(); }
+});
+
+async function mount(t, name, props, fetch) {
+  const { descriptor } = parse(readFileSync(new URL('../components/' + name + '.vue', import.meta.url), 'utf8'));
+  const source = compileScript(descriptor, { id: name }).content;
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const scope = effectScope(), exports = {};
+  let mounted, unmount;
+  t.after(() => { unmount?.(); scope.stop(); });
+  const mocks = {
+    computed, nextTick, ref, shallowRef, watch, watchEffect, useId: () => 'example', $fetch: fetch,
+    onBeforeUnmount(fn) { unmount = fn; }, onMounted(fn) { mounted = fn; },
+  };
+  new Function('require', 'exports', ...Object.keys(mocks), compiled)(createRequire(import.meta.url), exports, ...Object.values(mocks));
+  const vm = scope.run(() => exports.default.setup(props, {
+    expose() {}, emit(name, value) { if (name === 'update:modelValue') props.modelValue = value; },
+  }));
+  await mounted?.();
+  return vm;
+}
+
+test('authorized targets are searchable by name, unit and exact budget number, including beyond 100', async t => {
+  const options = Array.from({ length: 125 }, (_, i) => ({ id: i + 1, name: 'Material ' + (i + 1), organization: 'Einsatz' }));
+  options[124] = { id: 125, name: 'Funk & Melder', organization: 'Bereitschaft' };
+  const props = reactive({ modelValue: 2, kind: 'budget', options, required: true });
+  const calls = [];
+  const vm = await mount(t, 'AutocompleteChoice', props, url => calls.push(url));
+  const key = value => vm.key({ key: value, preventDefault() {}, stopPropagation() {} });
+  async function type(value) { vm.text.value = value; vm.search(); await nextTick(); }
+  assert.equal(vm.text.value, 'Material 2 · B2');
+  vm.focus();
+  assert.equal(vm.items.value[0].id, 125);
+  assert.equal(vm.items.value[2].id, 2);
+  await type('b1');
+  assert.equal(props.modelValue, null);
+  assert.deepEqual(vm.items.value.map(item => item.id), [1]);
+  await type('funk bereit');
+  assert.deepEqual(vm.items.value.map(item => item.id), [125]);
+  key('ArrowDown');
+  key('Enter');
+  await nextTick();
+  assert.equal(props.modelValue, 125);
+  assert.equal(vm.text.value, 'Funk & Melder · B125');
+  vm.clear();
+  await nextTick();
+  assert.equal(vm.items.value.length, 125);
+  await type('Unbekannt');
+  key('ArrowDown');
+  key('Enter');
+  assert.equal(props.modelValue, null);
+  assert.equal(vm.items.value.length, 0);
+  key('Escape');
+  assert.equal(vm.open.value, false);
+  assert.deepEqual(calls, []);
+});
+
+test('clearing or typing into reassignment never sends an invoice to the office', async t => {
+  const writes = [];
+  const vm = await mount(t, 'BudgetReassignment', reactive({ invoiceId: 'example', budgetId: 1, version: 3 }),
+    async (url, opts) => opts ? writes.push(opts) : { items: [{ id: 1 }, { id: 2 }] });
+  vm.reason.value = 'Anderes Referat';
+  for (const id of [1, null, 99]) {
+    vm.destination.value = id;
+    await vm.save();
+    assert.equal(writes.length, 0);
+  }
+  vm.destination.value = 2;
+  await vm.save();
+  assert.equal(writes[0].body.budget_id, 2);
+  assert.equal(writes[0].headers['If-Match'], '3');
+  vm.sendToOffice.value = true;
+  await vm.save();
+  assert.equal(writes[1].body.budget_id, null);
 });
