@@ -1,0 +1,12 @@
+@font-face{font-family:"Invoice Sans";src:url("/fonts/dejavu/DejaVuSans.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Invoice Sans";src:url("/fonts/dejavu/DejaVuSans-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Invoice Sans";src:url("/fonts/dejavu/DejaVuSans-Oblique.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Invoice Sans";src:url("/fonts/dejavu/DejaVuSans-BoldOblique.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Invoice Serif";src:url("/fonts/dejavu/DejaVuSerif.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Invoice Serif";src:url("/fonts/dejavu/DejaVuSerif-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Invoice Serif";src:url("/fonts/dejavu/DejaVuSerif-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Invoice Serif";src:url("/fonts/dejavu/DejaVuSerif-BoldItalic.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap}
+@font-face{font-family:"Invoice Mono";src:url("/fonts/dejavu/DejaVuSansMono.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Invoice Mono";src:url("/fonts/dejavu/DejaVuSansMono-Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:"Invoice Mono";src:url("/fonts/dejavu/DejaVuSansMono-Oblique.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Invoice Mono";src:url("/fonts/dejavu/DejaVuSansMono-BoldOblique.ttf") format("truetype");font-weight:700;font-style:italic;font-display:swap}

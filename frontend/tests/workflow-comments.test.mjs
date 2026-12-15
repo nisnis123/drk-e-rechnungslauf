@@ -1,0 +1,387 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { parse, compileScript } from '@vue/compiler-sfc';
+import * as vue from 'vue';
+import { renderToString } from '@vue/server-renderer';
+import ts from 'typescript';
+import * as budgetWorkflow from '../utils/budgetWorkflow.ts';
+import * as presentation from '../utils/workflowPresentation.ts';
+import * as dispatch from '../utils/invoiceDispatch.ts';
+import * as invoiceDisplay from '../utils/invoiceDisplay.ts';
+import * as paymentDates from '../utils/paymentDates.ts';
+import * as support from '../utils/supportReference.ts';
+
+const require = createRequire(import.meta.url);
+function transpile(source) { return ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText; }
+const calls = [], serviceModule = {};
+new Function('require', 'exports', transpile(readFileSync(new URL('../services/workflowService.ts', import.meta.url), 'utf8')))(() => ({
+  useNuxtApp: () => ({ $api: { post: async (...args) => { calls.push(args); return {}; } } }),
+}), serviceModule);
+
+test('workflow requests attach trimmed comments to execution, rejection and payment; empty input stays optional', async () => {
+  calls.length = 0;
+  const service = serviceModule.useWorkflowService();
+  const step = { invoice_version:4, step_id:'BUDGET_APPROVAL', step_position:1 };
+  await service.executeNextStep(7, step, '  Bestellt und geliefert.\nGeprüft.  ');
+  await service.declineWorkflow(7, 4, 'Falscher Lieferant.');
+  await service.completeWorkflow(7, 4, 'Zahlung geprüft.');
+  await service.executeNextStep(7, step, ' \n ');
+  await service.declineWorkflow(7, 4);
+  assert.equal(calls[0][1].comment, 'Bestellt und geliefert.\nGeprüft.');
+  assert.equal(calls[0][1].expected_step_id, 'BUDGET_APPROVAL');
+  assert.equal(calls[1][1].comment, 'Falscher Lieferant.');
+  assert.equal(calls[2][1].comment, 'Zahlung geprüft.');
+  assert.deepEqual(calls[2][2], { 'If-Match':'4' });
+  assert.equal(Object.hasOwn(calls[3][1], 'comment'), false);
+  assert.equal(calls[4][1], undefined);
+});
+
+test('payment date reaches the regular workflow and the separate payment confirmation with the revision', async () => {
+  calls.length = 0;
+  const service = serviceModule.useWorkflowService();
+  const day = '2026-12-31';
+  await service.executeNextStep('7', { invoice_version:8, step_id:'MARK_AS_PAID', step_position:2 }, '', day);
+  await service.completeWorkflow('7', 8, '  Konto geprüft. ', day);
+  assert.equal(calls[0][1].payment_date, day);
+  assert.equal(calls[0][1].expected_invoice_version, 8);
+  assert.deepEqual(calls[1][1], { comment:'Konto geprüft.', payment_date:day });
+  assert.deepEqual(calls[1][2], { 'If-Match':'8' });
+});
+
+function component(file, resolve = require, globals = {}) {
+  const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+  const compiled = transpile(compileScript(descriptor, { id:file, inlineTemplate:true }).content);
+  const module = {};
+  const load = name => name === '~/utils/supportReference' ? support : resolve(name);
+  new Function('require', 'exports', ...Object.keys(globals), compiled)(load, module, ...Object.values(globals));
+  return module.default;
+}
+const commentField = component('../components/rechnungen/ActionCommentField.vue');
+const helpHint = component('../components/HelpHint.vue');
+test('the shared comment field is optional, bounded and escapes text', async () => {
+  const html = await renderToString(vue.createSSRApp(commentField, { modelValue:'<script>bad()</script>' }));
+  assert.match(html, /Kommentar \(optional\)/);
+  assert.match(html, /maxlength="2000"/);
+  assert.doesNotMatch(html, /\srequired(?:\s|=|>)/);
+  assert.match(html, /&lt;script&gt;bad\(\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
+});
+
+const step = { invoice_id:7, invoice_version:1, step_id:'BUDGET_APPROVAL', step_position:1,
+  description:'Budget prüfen', responsible:'Budgetverantwortung', action:'Freigeben', completed:false, completed_by:null, completed_at:null };
+const stepEvidence = component('../components/rechnungen/WorkflowStepEvidence.vue', name =>
+  name === '~/utils/invoiceDisplay' ? invoiceDisplay : require(name));
+async function renderProcess(actions, props = {}, steps = [step]) {
+  const componentFile = '../components/rechnungen/WorkflowStatus.vue';
+  const view = component(componentFile, name => {
+    if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => { callback(); await new Promise(setImmediate); }) };
+    if (name === '~/services/workflowService') return { ...serviceModule, useWorkflowService:() => ({
+      getWorkflowsForInvoice:async () => steps.map(item => ({...item})), checkActionRequired:async () => actions, getCurrentAction:async () => 'Freigeben',
+    }) };
+    if (name === '~/utils/budgetWorkflow') return budgetWorkflow;
+    if (name === '~/utils/paymentDates') return paymentDates;
+    if (name === '~/utils/workflowPresentation') return presentation;
+    if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
+    if (name.endsWith('ActionCommentField.vue')) return { __esModule:true, default:commentField };
+    if (name.endsWith('WorkflowStepEvidence.vue')) return { __esModule:true, default:stepEvidence };
+    if (name.endsWith('.vue')) return { __esModule:true, default:{ render:() => vue.h('div') } };
+    return require(name);
+  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:() => 0 });
+  const app = vue.createSSRApp(view, { invoiceId:'7', invoiceNumber:'TEST', version:1, currency:'EUR', outgoing:false, ...props });
+  app.component('AppIcon', { render:() => vue.h('svg') });
+  for (const name of ['BudgetInvoiceControl', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoicePreviewDialog',
+    'RechnungenInvoiceCreditDialog', 'RechnungenInvoiceWorkflowDialog', 'RechnungenInvoiceSettlementForm', 'RechnungenInvoiceCorrections', 'NuxtLink']) {
+    app.component(name, { render:() => vue.h('div') });
+  }
+  return renderToString(app);
+}
+test('payment confirmation starts with an actual Berlin calendar date, without permanent help text', async () => {
+  const today = paymentDates.berlinDay();
+  const payment = [{ ...step, step_id:'MARK_AS_PAID' }];
+  const actions = { action:true, decline:true, paid:true };
+  const html = await renderProcess(actions, {}, payment);
+  const input = html.match(/<input[^>]*type="date"[^>]*>/)?.[0] || '';
+  assert.ok(input.includes(`value="${today}"`), input);
+  assert.ok(input.includes(`max="${today}"`), input);
+  assert.match(input, /required/);
+  assert.doesNotMatch(html, /Leer lassen für|Das Vorjahr ist|field-error/);
+  const invalid = await renderProcess(actions, { documentDate:'2099-12-01' }, payment);
+  assert.match(invalid, /aria-invalid="true"/);
+  assert.match(invalid, /vor dem Belegdatum \(01\.12\.2099\)/);
+  assert.doesNotMatch(await renderProcess({ action:true, decline:true, paid:false }), /type="date"/);
+});
+
+test('the payment form also defaults to today for direct recording, outgoing invoices and credits', async () => {
+  const view = component('../components/rechnungen/InvoiceSettlementForm.vue', name => {
+    if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
+    if (name === '~/utils/paymentDates') return paymentDates;
+    return require(name);
+  }, { ref:vue.ref, computed:vue.computed, watch:vue.watch, useId:vue.useId });
+  for (const props of [{}, {reviewPayment:true}, {reviewPayment:true,supplierCredit:true}]) {
+    const html = await renderToString(vue.createSSRApp(view, { invoiceId:'7', version:1, maximum:'119.00', currency:'EUR', payment:true, ...props }));
+    const input = html.match(/<input[^>]*type="date"[^>]*>/)?.[0] || '';
+    assert.ok(input.includes(`value="${paymentDates.berlinDay()}"`), input);
+    assert.doesNotMatch(html, /Das Vorjahr ist|field-error/);
+  }
+});
+
+test('a credit edit link alone enables the workflow menu even when a budget is still pending', async () => {
+  const credit = { supplierCredit: true, creditEditLink: '/rechnungen/EingangErfassen?id=7' };
+  const actions = { action: false, decline: false, paid: false };
+  assert.match(await renderProcess(actions, credit), /aria-label="Weitere Vorgangsaktionen"/);
+  assert.doesNotMatch(await renderProcess(actions, { supplierCredit: true }), /Weitere Vorgangsaktionen/);
+  const paused = await renderProcess(actions, { ...credit, awaitingBudget: true }, []);
+  assert.match(paused, /Weitere Vorgangsaktionen/);
+  assert.match(paused, /Freigabe und Zahlung sind pausiert/);
+  assert.doesNotMatch(paused, /Workflow-Schritte/);
+});
+
+test('the current process step offers a comment only when the user has an available action', async () => {
+  const allowed = await renderProcess({ action:true, decline:true, paid:false });
+  assert.match(allowed, /Kommentar \(optional\)/);
+  const readOnly = await renderProcess({ action:false, decline:false, paid:false, permission_reason:'Keine Zuständigkeit' });
+  assert.doesNotMatch(readOnly, /Kommentar \(optional\)/);
+  const closed = await renderProcess({ action:false, decline:false, paid:false }, { closed:true });
+  assert.doesNotMatch(closed, /Kommentar \(optional\)/);
+});
+
+test('the timeline shows every saved comment directly at the completed step, as escaped text', async () => {
+  const approval = {...step,completed:true,completed_by:2,completed_by_name:'Prüfer Zwei',completed_at:'2026-11-21T12:22:14Z',comments:[
+    {id:10,actor_id:1,actor_name:'Prüfer Eins',created_at:'2026-11-21T12:10:00Z',completed_at:null,comment:'Anteil A geprüft.\n<img src=x onerror=alert(1)>'},
+    {id:11,actor_id:2,actor_name:'Prüfer Zwei',created_at:'2026-11-21T12:22:15Z',completed_at:'2026-11-21T12:22:14Z',comment:'Anteil B geprüft.'},
+  ]};
+  const payment = {...step,step_id:'MARK_AS_PAID',step_position:2,responsible:'Kasse',comments:[]};
+  const html = await renderProcess({action:false,decline:false,paid:false},{},[approval,payment]);
+  assert.match(html,/workflow-proof/);
+  assert.match(html,/Prüfer Eins/);assert.match(html,/Prüfer Zwei/);
+  assert.match(html,/Anteil A geprüft\.\n&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(html,/<img/);
+  assert.ok(html.indexOf('Anteil B geprüft.') < html.indexOf('Zahlung bestätigen'));
+  assert.equal((html.match(/Prüfer Zwei/g)||[]).length,1);
+  assert.doesNotMatch(html,/<summary>Ablauf erklären|Bestätigt durch:/);
+});
+
+test('short labels preserve custom process instructions and special payment states', () => {
+  const original = {...step,description:'Kostenstelle und Bestellfreigabe prüfen'};
+  assert.equal(presentation.workflowTitle(original),'Rechnung freigeben');
+  assert.equal(presentation.workflowDetail(original),original.description);
+  assert.equal(presentation.workflowTitle({...step,step_id:'REVIEW_custom',description:'Datenschutz prüfen'}),'Datenschutz prüfen');
+  assert.equal(presentation.workflowTitle({...step,step_id:'MARK_AS_PAID'},false,true),'Lastschrifteinzug bestätigen');
+  assert.equal(presentation.workflowStateLabel({...step,step_id:'DECLINED',completed:true},false),'Abgelehnt');
+  assert.equal(presentation.workflowStateLabel({...step,step_id:'REMINDER_1_SENT'},false),'Optional');
+  assert.match(presentation.workflowHelp({outgoing:false,directDebit:true,budgetLock:false,legacy:false}),/Keine|keine Überweisung/);
+  assert.equal(presentation.workflowRole({...step,step_id:'PAID',responsible:'SYSTEM'}),'Kasse');
+  const pendingBoard={...step,budget_control:true,completed:false};
+  const control={history:[{approved_by:1,approved_by_name:'Vorstand',approved_at:'2026-11-20',reason:'Frühere Freigabe'}],budgets:[]};
+  assert.deepEqual(presentation.workflowEvidence(pendingBoard,control),[]);
+});
+
+test('mail and cancellation dialogs keep the internal comment separate from customer text', async () => {
+  const draft = { recipient:'customer@example.org', subject:'Ihre Rechnung', body:'Nachricht an den Kunden',
+    expected_invoice_version:4, expected_step_id:'SENT2CUSTOMER', expected_step_position:1,
+    email_available:true, email_transport_available:true, attachments:['Rechnung.pdf','Rechnung.xml'], document_format:'xrechnung', invoice_date:'2026-11-21', due_date:'2026-12-21' };
+  for (const file of ['InvoiceMailComposer.vue','InvoiceCancellationDialog.vue']) {
+    const view = component('../components/rechnungen/' + file, name => {
+      if (name === '~/utils/invoiceDispatch') return dispatch;
+      if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
+      if (name.endsWith('ActionCommentField.vue')) return { __esModule:true, default:commentField };
+      if (name.endsWith('HelpHint.vue')) return { __esModule:true, default:helpHint };
+      return require(name);
+    }, { ref:vue.ref, watch:vue.watch, onMounted:vue.onServerPrefetch, onBeforeUnmount:vue.onBeforeUnmount,
+      $fetch:async url => url.endsWith('/cancel-options') ? {cancel:true,cancellation_available:false,invoice_version:4} : {...draft} });
+    const context = {};
+    const app = vue.createSSRApp(view, {invoiceId:'7',version:4,invoiceNumber:'TEST',stepId:'SENT2CUSTOMER',comment:'Nur intern: Bestellung abgeglichen.'});
+    app.component('AppIcon', { render:() => vue.h('svg') });
+    await renderToString(app, context);
+    const html = context.teleports.body;
+    if (file === 'InvoiceMailComposer.vue') {
+      assert.match(html, /Kommentar \(optional\)/);
+      assert.match(html, /Nur intern: Bestellung abgeglichen\./);
+      assert.match(html, /rows="8">Nachricht an den Kunden<\/textarea>/);
+    } else {
+      assert.match(html, /Grund für den Abbruch <textarea required/);
+      assert.match(html, /type="checkbox" required/);
+      assert.match(html, /disabled>Workflow intern abbrechen/);
+      assert.doesNotMatch(html, /Bestellung abgeglichen|Kommentar \(optional\)/);
+    }
+  }
+});
+
+test('returning to draft requires a separate permission even when someone else must approve', async () => {
+  const lead = { ...step, step_id:'LEAD_APPROVAL', responsible:'Leitung' };
+  const available = { is_outgoing:true, return_to_draft:true, action:false, paid:false, decline:false };
+  const html = await renderProcess(available, {}, [lead]);
+  assert.match(html, /Zurück zum Entwurf/);
+  assert.doesNotMatch(html, /Kommentar \(optional\)/);
+  assert.doesNotMatch(await renderProcess({...available, return_to_draft:false}, {}, [lead]), /Zurück zum Entwurf/);
+  assert.doesNotMatch(await renderProcess(available, {draft:true}, [lead]), /Zurück zum Entwurf|aria-current="step"/);
+  calls.length = 0;
+  await serviceModule.useWorkflowService().returnToDraft('7', 5);
+  assert.deepEqual(calls[0], ['/api/v1/workflows/invoice/7/return-to-draft',
+    {expected_invoice_version:5, confirmed:true}]);
+});
+
+test('the first email uses the prepared version and only transmits actual recipient edits', () => {
+  const draft = { recipient:null, subject:'Betreff', body:'Text', expected_invoice_version:5, expected_step_position:2,
+    expected_step_id:'SENT2CUSTOMER', email_available:false, email_transport_available:true };
+  assert.equal(dispatch.canEmail(draft), true);
+  assert.deepEqual(dispatch.deliveryCommand(draft), {expected_invoice_version:5, expected_step_position:2, expected_step_id:'SENT2CUSTOMER'});
+  const mail = {subject:'Betreff', body:'Text'};
+  assert.deepEqual(dispatch.emailDelivery(draft, ' buchhaltung@example.org '),
+    {mail, recipient_email:'buchhaltung@example.org', expected_recipient_email:null});
+  const typo = {...draft, recipient:'tipp@example.org'};
+  assert.deepEqual(dispatch.emailDelivery(typo, 'tipp@example.org '), {mail});
+  assert.deepEqual(dispatch.emailDelivery(typo, 'neu@example.org'), {mail, recipient_email:'neu@example.org', expected_recipient_email:typo.recipient});
+  const reminder = {...typo, expected_step_id:'REMINDER_1_SENT'};
+  assert.equal(dispatch.canEmail(reminder), false);
+  for (const step of [typo, reminder]) {
+    assert.equal(dispatch.canEmail({...step, email_available:true, email_transport_available:false}), false);
+    assert.equal(dispatch.canEmail({...step, email_available:true, email_transport_available:undefined}), false);
+  }
+  assert.deepEqual(dispatch.emailDelivery(reminder, 'neu@example.org'), {mail});
+  for (const value of ['','falsch','a@b', 'a@@b.de','a..b@example.org','aa@-b.de','ä@example.org','name@example.org\nBcc: other@example.org']) {
+    assert.equal(dispatch.validRecipient(value),false,value);
+  }
+  assert.equal(dispatch.validRecipient('test+rechnung@büro.example.org'),true);
+});
+
+async function renderMail(extra, props={}, wide=false) {
+  const draft = {recipient:null, subject:'Test', body:'Test', expected_invoice_version:4, expected_step_position:2,
+    expected_step_id:'SENT2CUSTOMER', email_available:false, email_transport_available:true, ...extra};
+  const view = component('../components/rechnungen/InvoiceMailComposer.vue', name => {
+    if (name === '~/utils/invoiceDispatch') return dispatch;
+    if (name.endsWith('ActionCommentField.vue')) return {__esModule:true,default:commentField};
+    if (name.endsWith('HelpHint.vue')) return {__esModule:true,default:helpHint};
+    return require(name);
+  }, {ref:vue.ref, onMounted:vue.onServerPrefetch,onBeforeUnmount:vue.onBeforeUnmount,
+    window:{ matchMedia:() => ({matches:wide, addEventListener() {}, removeEventListener() {}}) },
+    $fetch:async url => url.endsWith('/mail-draft') ? draft : {...draft, expected_invoice_version:5}});
+  const ctx = {};
+  const app=vue.createSSRApp(view,{invoiceId:'7',invoiceNumber:'TEST',customerName:'Testkunde',version:4,stepId:draft.expected_step_id,leadApproved:true,canReturn:true,...props});
+  app.component('AppIcon',{render:()=>vue.h('svg')});
+  await renderToString(app,ctx);
+  return ctx.teleports.body;
+}
+
+test('missing address, disabled transport and an actual reminder are separate dialog states', async () => {
+  const empty = await renderMail({});
+  assert.match(empty,/Leitungsfreigabe erteilt/);
+  assert.match(empty,/Keine E-Mail-Adresse hinterlegt/);
+  assert.match(empty,/id="delivery-address"/);
+  assert.match(empty,/type="submit"[^>]+disabled/);
+  assert.match(empty,/Zurück zum Entwurf/);
+  const valid = await renderMail({recipient:'test@example.org', email_available:true});
+  assert.doesNotMatch(valid,/type="submit"[^>]+disabled/);
+  assert.doesNotMatch(valid,/role="tooltip"/);
+  for (const recipient of [null, 'test@example.org']) {
+    const reason = 'Der E-Mail-Versand ist nicht möglich, weil kein Rechnungspostfach aktiv ist.';
+    const offline = await renderMail({recipient, email_transport_available:false, email_unavailable_reason:reason});
+    assert.match(offline,/aria-pressed="false" disabled[^>]*>.*?E-Mail<\/button>/s);
+    assert.match(offline,/aria-pressed="true"[^>]*>.*?Anderweitig<\/button>/s);
+    assert.match(offline,/popovertarget="[^"]+" aria-label="Erklärung: Warum ist der E-Mail-Versand nicht verfügbar\?"/);
+    assert.match(offline,/role="tooltip"/);
+    assert.ok(offline.includes(reason));
+    assert.match(offline,/Versand dokumentieren/);
+    assert.match(offline,/bereits an den Empfänger übermittelt/);
+    assert.doesNotMatch(offline,/Die Bestätigung dokumentiert|Es wird keine E-Mail verschickt/);
+    assert.doesNotMatch(offline,/Keine E-Mail-Adresse hinterlegt|id="delivery-address"|E-Mail versenden/);
+  }
+  const disabled = await renderMail({email_transport_available:false, email_unavailable_reason:'Der E-Mail-Versand ist für das Rechnungspostfach deaktiviert.'});
+  assert.match(disabled,/Rechnungspostfach deaktiviert/);
+  const reminder = await renderMail({expected_step_id:'REMINDER_1_SENT',email_available:true,recipient:'kunde@example.org'});
+  assert.match(reminder,/Erste Zahlungserinnerung/);
+  assert.doesNotMatch(reminder,/Zurück zum Entwurf|id="delivery-address"/);
+  assert.match(await renderMail({},{version:3}), /inzwischen geändert/);
+});
+
+test('wide delivery keeps the letter open, with separate internal notes and one set of delivery controls', async () => {
+  const draft = {email_transport_available:false, invoice_date:'2026-12-13', due_date:'2026-12-27'};
+  const desktop = await renderMail(draft, {comment:'Interne Notiz'}, true);
+  const phone = await renderMail(draft);
+  for (const html of [desktop, phone]) {
+    assert.equal(html.match(/Versandnotiz/g)?.length,1);
+    assert.equal(html.match(/Versand dokumentieren/g)?.length,1);
+    assert.equal(html.match(/13\.12\.2026/g)?.length,1);
+    assert.equal(html.match(/27\.12\.2026/g)?.length,1);
+    assert.match(html,/aria-pressed="false" disabled[^>]*>.*?E-Mail<\/button>/s);
+    assert.match(html,/Rechnungs-PDF herunterladen/);
+    assert.match(html,/E-Rechnungs-XML herunterladen/);
+  }
+  assert.match(desktop,/<section class="letter"/);
+  assert.match(desktop,/<details class="internal" open/);
+  assert.match(desktop,/Interne Notiz/);
+  assert.match(desktop,/class="date-pair"/);
+  assert.doesNotMatch(desktop,/Betreff und Nachricht/);
+  assert.match(phone,/<details class="letter"/);
+  assert.match(phone,/Betreff und Nachricht/);
+  assert.match(phone,/class="dates"/);
+  assert.doesNotMatch(phone,/class="internal"|class="date-pair"/);
+  const active = await renderMail({}, {}, true);
+  assert.match(active,/Keine E-Mail-Adresse hinterlegt/);
+  assert.match(active,/type="submit"[^>]+disabled/);
+  assert.doesNotMatch(active,/Versandnotiz|class="confirmation"/);
+  const reminder = await renderMail({...draft,expected_step_id:'REMINDER_2_SENT'}, {}, true);
+  assert.match(reminder,/Zahlungserinnerung als Text/);
+  assert.doesNotMatch(reminder,/class="date-pair"|Zurück zum Entwurf/);
+});
+
+test('a submitted email cannot return to draft before or after server acknowledgement, even with stale permissions', async () => {
+  const queued = {...step,step_id:'SENT2CUSTOMER',completed:true,completed_by:2,completed_at:'2026-12-12T14:00:00Z'};
+  const stale = {is_outgoing:true, action:false, return_to_draft:true};
+  const steps = [queued,{...step,step_id:'REMINDER_1_SENT',step_position:2}];
+  const html = await renderProcess(stale, {awaitingDelivery:true}, steps);
+  assert.match(html,/Versand beauftragt/);
+  assert.doesNotMatch(html,/Zurück zum Entwurf/);
+  assert.doesNotMatch(await renderProcess(stale, {}, steps),/Zurück zum Entwurf/);
+  assert.doesNotMatch(html,/Versand bestätigt|aria-current="step"/);
+});
+
+test('undeliverable mail offers a repeat delivery and separate mandatory receipt note only while actionable', async () => {
+  const sent = {...step, step_id:'SENT2CUSTOMER', completed:true, completed_at:'2026-12-10T12:00:00Z'};
+  const reminder = {...step, step_id:'REMINDER_1_SENT', step_position:2};
+  const report = {document_id:'document', message_id:'message', recipient:'demo@example.org',
+    reason:'Das Postfach ist voll.', at:'2026-12-10T13:00:00Z'};
+  const render = (item, action) => renderProcess({action, is_outgoing:true, delivery_failures:[item]}, {}, [sent, reminder]);
+  const html = await render(report, true);
+  assert.match(html, /Rechnung erneut versenden/);
+  assert.match(html, /Postfach ist voll/);
+  assert.match(html, /invoices\/7\/originals\/document\/file/);
+  assert.match(html, /Pflichtfeld[\s\S]*<textarea[^>]*required/);
+  assert.match(html, /disabled>\s*Zugang ohne erneuten Versand bestätigen/);
+  assert.doesNotMatch(html, /Zurück zum Entwurf|1. Erinnerung senden/);
+  assert.doesNotMatch(await render(report, false), /Rechnung erneut versenden|Pflichtfeld/);
+  const queued = await render({...report, retry_id:'queued'}, false);
+  assert.match(queued, /Vorgemerkt/);
+  assert.doesNotMatch(queued, /Pflichtfeld|Rechnung erneut versenden/);
+  const closed = await render({...report, resolution:'received', comment:'Bestätigt <intern>'}, true);
+  assert.match(closed, /Bestätigt &lt;intern&gt;/);
+  assert.doesNotMatch(closed, /Rechnung erneut versenden|Pflichtfeld/);
+});
+
+test('retry composer skips date preparation and preserves the option to correct the address', async () => {
+  const requests = [];
+  const view = component('../components/rechnungen/InvoiceMailComposer.vue', name => {
+    if (name === '~/utils/invoiceDispatch') return dispatch;
+    if (name.endsWith('ActionCommentField.vue')) return { __esModule:true, default:commentField };
+    if (name.endsWith('HelpHint.vue')) return { __esModule:true, default:helpHint };
+    return require(name);
+  }, { ref:vue.ref, onMounted:vue.onServerPrefetch, onBeforeUnmount:vue.onBeforeUnmount,
+    $fetch:async url => {
+      requests.push(url);
+      return { recipient:'demo@example.org', subject:'Ihre Rechnung', body:'Anbei', expected_invoice_version:5,
+        expected_step_id:'SENT2CUSTOMER', expected_step_position:1, failure_id:'failure', email_transport_available:true,
+        attachments:['Rechnung.pdf','Rechnung.xml'], invoice_date:'2026-12-01', due_date:'2026-12-15' };
+    } });
+  const context = {};
+  const app = vue.createSSRApp(view, {invoiceId:'7',version:5,invoiceNumber:'TEST',stepId:'SENT2CUSTOMER',failureId:'failure'});
+  app.component('AppIcon', { render:() => vue.h('svg') });
+  await renderToString(app, context);
+  assert.deepEqual(requests, ['/api/v1/workflows/invoice/7/mail-draft']);
+  const html = context.teleports.body;
+  assert.match(html, /Rechnung erneut versenden/);
+  assert.match(html, /Rechnungsdatum/);
+  assert.match(html, /value="demo@example.org"/);
+  assert.doesNotMatch(html, /Zurück zum Entwurf|Bei Versand am/);
+});

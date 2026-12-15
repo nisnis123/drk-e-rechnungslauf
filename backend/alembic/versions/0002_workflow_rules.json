@@ -1,0 +1,276 @@
+{
+  "LESS500": [
+    {
+      "step_id": "SEND2CHECK",
+      "step_position": 1,
+      "description": "Rechnung wurde Budget zugewiesen und muss geprüft werden",
+      "responsible": "Rechnungersteller, Budgetverantwortlicher, Kassier",
+      "action": "geprüft",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "INVOICE_OK",
+      "step_position": 2,
+      "description": "Budgetverantwortlicher prüft Rechnung",
+      "responsible": "Budgetverantwortlicher",
+      "action": "Rechnung in Ordnung",
+      "auth_rules": {
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "CHECKED",
+      "step_position": 3,
+      "description": "Rechnung ist ok und kann vom Kassier bezahlt werden",
+      "responsible": "Budgetverantwortlicher",
+      "action": "an Kassier schicken",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "MARK_AS_PAID",
+      "step_position": 4,
+      "description": "Kassier hat die Rechnung geprüft und bezahlt",
+      "responsible": "Kassier",
+      "action": "bezahlt",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    }
+  ],
+  "BETWEEN500AND1000": [
+    {
+      "step_id": "SEND2CHECK51",
+      "step_position": 1,
+      "description": "Rechnung wurde Budget zugewiesen und muss geprüft werden",
+      "responsible": "Rechnungersteller, Budgetverantwortlicher, Kassier",
+      "action": "geprüft",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "INVOICE_OK_NOTIFY",
+      "step_position": 2,
+      "description": "Budgetverantwortlicher prüft Rechnung",
+      "responsible": "Budgetverantwortlicher",
+      "action": "Rechnung in Ordnung",
+      "auth_rules": {
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "CHECKED",
+      "step_position": 3,
+      "description": "Rechnung ist ok und kann vom Kassier bezahlt werden",
+      "responsible": "Budgetverantwortlicher",
+      "action": "an Kassier schicken",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "MARK_AS_PAID",
+      "step_position": 4,
+      "description": "Kassier hat die Rechnung geprüft und bezahlt",
+      "responsible": "Kassier",
+      "action": "bezahlt",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    }
+  ],
+  "MORE1000_VOTED": [
+    {
+      "step_id": "SEND2CHECK",
+      "step_position": 1,
+      "description": "Rechnung wurde Budget zugewiesen und muss geprüft werden",
+      "responsible": "Rechnungersteller, Budgetverantwortlicher, Kassier",
+      "action": "geprüft",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "INVOICE_OK_NOTIFY",
+      "step_position": 2,
+      "description": "Budgetverantwortlicher prüft Rechnung",
+      "responsible": "Budgetverantwortlicher",
+      "action": "Rechnung in Ordnung",
+      "auth_rules": {
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "CHECKED",
+      "step_position": 3,
+      "description": "Rechnung ist ok und kann vom Kassier bezahlt werden",
+      "responsible": "Budgetverantwortlicher",
+      "action": "an Kassier schicken",
+      "auth_rules": {
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "MARK_AS_PAID",
+      "step_position": 4,
+      "description": "Kassier hat die Rechnung geprüft und bezahlt",
+      "responsible": "Kassier",
+      "action": "bezahlt",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    }
+  ],
+  "MORE1000_NOT_VOTED": [
+    {
+      "step_id": "ASSIGNED",
+      "step_position": 1,
+      "description": "Rechnung wurde Budget zugewiesen",
+      "responsible": "Rechnungersteller, Budgetverantwortlicher, Kassier",
+      "action": "geprüft",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "CHECKED_BY_BUDGET_OWNER2GL",
+      "step_position": 2,
+      "description": "Rechnung von Budgetverantwortlichen geprüft",
+      "responsible": "Budgetverantwortlicher",
+      "action": "Genehmigung bei Gemeinschaftsleitung anfordern",
+      "auth_rules": {
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "PENDING_GL_APPROVAL",
+      "step_position": 3,
+      "description": "Wartet auf Genehmigung durch Gemeinschaftsleitung",
+      "responsible": "Gemeinschaftsleitung",
+      "action": "genehmigen",
+      "auth_rules": {
+        "is_responsible_in_voted_org_unit": true
+      }
+    },
+    {
+      "step_id": "APPROVED_BY_GL_INFO_SENT",
+      "step_position": 4,
+      "description": "Von Gemeinschaftsleitung genehmigt, Info versendet",
+      "responsible": "Gemeinschaftsleitung/Kassier",
+      "action": "an Kassier zur Zahlung weiterleiten",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "MARK_AS_PAID",
+      "step_position": 5,
+      "description": "Zur Bezahlung an den Kassier geschickt (GL genehmigt)",
+      "responsible": "Kassier",
+      "action": "bezahlt",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    }
+  ],
+  "OUTGOING_INVOICE": [
+    {
+      "step_id": "PENDIG",
+      "step_position": 1,
+      "description": "Rechnung erstellt, wartet auf Bestätigung",
+      "responsible": "Rechnungersteller, Budgetverantwortlicher, Kassier",
+      "action": "Bestätigen ",
+      "auth_rules": {
+        "is_invoice_creator": true,
+        "is_responsible_in_budget_org_unit": true,
+        "is_responsible_in_voted_org_unit": true,
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "SENT2CUSTOMER",
+      "step_position": 2,
+      "description": "Rechnung freigegeben, PDF generiert",
+      "responsible": "Kassier",
+      "action": "An Kunde senden",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "REMINDER_1_SENT",
+      "step_position": 3,
+      "description": "Rechnung an Kunde versendet, wartet auf Zahlung",
+      "responsible": "Kassier",
+      "action": "1. Erinnerung senden",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "REMINDER_2_SENT",
+      "step_position": 4,
+      "description": "1. Zahlungserinnerung versendet",
+      "responsible": "Kassier",
+      "action": "2. Erinnerung senden",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "DUNNING",
+      "step_position": 5,
+      "description": "2. Zahlungserinnerung versendet",
+      "responsible": "Kassier",
+      "action": "Mahnverfahren einleiten",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    },
+    {
+      "step_id": "PROCESS_CLOSED",
+      "step_position": 7,
+      "description": "Rechnungsausgangsprozess abgeschlossen",
+      "responsible": "Kassier",
+      "action": "",
+      "auth_rules": {
+        "is_treasurer": true
+      }
+    }
+  ]
+}

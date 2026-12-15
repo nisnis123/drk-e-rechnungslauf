@@ -1,0 +1,4 @@
+# Default entry point uses the isolated local stack. Initialize it with scripts/bootstrap_local.py.
+include:
+  - path: compose.local.yml
+    env_file: .local/compose.env

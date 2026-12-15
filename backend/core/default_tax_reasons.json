@@ -1,0 +1,93 @@
+[
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 14 Buchst. f Doppelbuchst. bb UStG",
+    "label": "Sanitäts- und Rettungsdienst · z. B. Sanitätswache",
+    "help": "Für Leistungen mit engem Bezug zur Förderung des öffentlichen Gesundheitswesens, wenn der Dienst die landesrechtlichen Voraussetzungen erfüllt. Bei Feuerwehrabsicherung Auftrag, medizinische Leistung und landesrechtliche Voraussetzungen prüfen.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 14 Buchst. a UStG",
+    "label": "Medizinische Behandlung oder Vorsorge · z. B. ärztlicher Bereitschaftsdienst",
+    "help": "Erfordert einen medizinischen Zweck und die entsprechende Berufsqualifikation. Bei einem Veranstaltungsdienst kommt es auf die tatsächlich geschuldeten medizinischen Leistungen an.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 17 Buchst. b UStG",
+    "label": "Krankentransport · z. B. Fahrt mit einem ausgestatteten KTW",
+    "help": "Für die tatsächliche Beförderung kranker oder verletzter Personen in einem dafür besonders eingerichteten Fahrzeug.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 22 Buchst. a UStG",
+    "label": "Belehrender Kurs · z. B. Erste-Hilfe-Kurs",
+    "help": "Ein belehrender Kurs kann steuerfrei sein, wenn ihn ein gemeinnütziger Verein oder ein anderer begünstigter Träger durchführt und die Einnahmen überwiegend zur Deckung der Kosten verwendet werden.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 21 Satz 1 Buchst. a Doppelbuchst. bb UStG",
+    "label": "Bescheinigte Aus- oder Fortbildung · z. B. berufliche Fachschulung",
+    "help": "Für unmittelbar dem Bildungszweck dienende Leistungen einer Einrichtung mit passender Bescheinigung der zuständigen Landesbehörde.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 18 UStG",
+    "label": "Sozialfürsorge · z. B. Tafelladen oder Hilfe für Wohnungslose",
+    "help": "Im Tafelladen gilt das für die vergünstigte Abgabe von Waren an wirtschaftlich hilfsbedürftige Menschen. Der Träger arbeitet ohne systematische Gewinnerzielungsabsicht und verwendet Überschüsse zur Erhaltung oder Verbesserung seiner Leistungen. Speziellere Befreiungen gehen vor.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 4 Nr. 12 Satz 1 Buchst. a UStG",
+    "label": "Grundstücks- oder Raumvermietung · z. B. langfristige Raumüberlassung",
+    "help": "Für begünstigte Grundstücksvermietung. Kurzfristige Beherbergung und die Option zur Steuerpflicht nach § 9 UStG gesondert prüfen.",
+    "enabled": true
+  },
+  {
+    "category": "E",
+    "basis": "§ 19 Abs. 1 UStG",
+    "label": "Kleinunternehmerregelung",
+    "help": "Nur auswählen, wenn der Rechnungssteller die Regelung anwendet und die gesetzlichen Umsatzgrenzen einhält.",
+    "enabled": true
+  },
+  {
+    "category": "AE",
+    "basis": "§ 13b UStG",
+    "label": "Steuerschuld beim Empfänger · z. B. bestimmte Bauleistungen",
+    "help": "Nur verwenden, wenn der Empfänger im konkreten Fall nach § 13b UStG Steuerschuldner ist. Empfängervoraussetzungen und den einschlägigen Absatz prüfen.",
+    "enabled": true
+  },
+  {
+    "category": "K",
+    "basis": "§ 4 Nr. 1 Buchst. b i. V. m. § 6a UStG",
+    "label": "Warenlieferung in einen anderen EU-Staat",
+    "help": "Erfordert unter anderem den Transport in einen anderen EU-Staat, die einschlägigen Abnehmervoraussetzungen, Nachweise und eine korrekte Zusammenfassende Meldung.",
+    "enabled": true
+  },
+  {
+    "category": "G",
+    "basis": "§ 4 Nr. 1 Buchst. a i. V. m. § 6 UStG",
+    "label": "Ausfuhrlieferung · z. B. Warenlieferung in die Schweiz",
+    "help": "Für Warenlieferungen in ein Drittlandsgebiet bei erfüllten Voraussetzungen und Ausfuhrnachweis.",
+    "enabled": true
+  },
+  {
+    "category": "O",
+    "basis": "§ 1 Abs. 1 Nr. 1 UStG",
+    "label": "Ohne Leistungsaustausch · z. B. echter Zuschuss",
+    "help": "Für einen Vorgang ohne Gegenleistung. Prüfen, ob dafür eine Rechnung oder ein anderer Beleg benötigt wird.",
+    "enabled": true
+  },
+  {
+    "category": "O",
+    "basis": "§ 3a Abs. 2 UStG",
+    "label": "Leistungsort im Drittland · z. B. Beratung für ein Schweizer Unternehmen",
+    "help": "Für sonstige Leistungen an Unternehmen bei Leistungsort im Drittland. Sonderregeln zum Leistungsort und lokale Rechnungsvorgaben prüfen.",
+    "enabled": true
+  }
+]

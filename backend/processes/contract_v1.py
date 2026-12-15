@@ -1,0 +1,95 @@
+# Frozen policy 1 compatibility: do not change rules for already signed processes.
+"""A bounded process language, with mandatory financial controls outside editing."""
+from typing import Literal
+import re
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from processes.standard_v1 import standard_document
+from processes.fields import IncomingField
+
+BRANCHES = {b['key'] for b in standard_document()['branches']}
+REQUIRED = {b['key']: [s['id'] for s in b['steps']] for b in standard_document()['branches']}
+RELATIONS = {'creator': 'Rechnungsersteller', 'budget_owner': 'Budgetverantwortung',
+             'elected_owner': 'Verantwortung im übergeordneten Wahlamt'}
+POLICY = {'version': 1, 'incoming_independent_review': 'always',
+          'outgoing_independent_review_eur_from': '500.00', 'non_eur_outgoing': 'always'}
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+
+class Step(Strict):
+    id: str = Field(pattern=r'^(?:[A-Z][A-Z0-9_]{1,39}|REVIEW_[a-f0-9]{16})$')
+    description: str = Field(min_length=5, max_length=300)
+    action: str = Field(min_length=1, max_length=50)
+    role_ids: list[int] = Field(max_length=5)
+    relations: list[Literal['creator', 'budget_owner', 'elected_owner']] = Field(max_length=3)
+
+    @model_validator(mode='after')
+    def responsibility(self):
+        if not (self.role_ids or self.relations):
+            raise ValueError('Jeder Schritt benötigt mindestens eine Zuständigkeit.')
+        if len(set(self.role_ids)) != len(self.role_ids) or len(set(self.relations)) != len(self.relations):
+            raise ValueError('Zuständigkeiten dürfen nicht doppelt vorkommen.')
+        if not self.description.strip() or not self.action.strip():
+            raise ValueError('Bitte verständliche Beschreibungen und Aktionen angeben.')
+        if any(ord(c) < 32 for c in self.description + self.action):
+            raise ValueError('Steuerzeichen sind nicht erlaubt.')
+        return self
+
+
+class Branch(Strict):
+    key: str
+    name: str = Field(min_length=3, max_length=100)
+    steps: list[Step] = Field(min_length=2, max_length=20)
+
+    @model_validator(mode='after')
+    def ordering(self):
+        if self.key not in BRANCHES:
+            raise ValueError('Unbekannter Prozesspfad.')
+        ids = [s.id for s in self.steps]
+        if any(i.startswith('REVIEW_') and not re.fullmatch(r'REVIEW_[a-f0-9]{16}', i) for i in ids):
+            raise ValueError('Ungültige Kennung einer zusätzlichen Prüfung.')
+        if len(set(ids)) != len(ids):
+            raise ValueError('Ein Schritt darf pro Prozesspfad nur einmal vorkommen.')
+        core = [i for i in ids if not i.startswith('REVIEW_')]
+        if core != REQUIRED[self.key]:
+            raise ValueError('Die erforderlichen Finanzschritte müssen vollständig in ihrer Reihenfolge bleiben.')
+        if ids[-1] != REQUIRED[self.key][-1]:
+            raise ValueError('Nach dem Abschluss darf kein weiterer Schritt folgen.')
+        # Payment, dispatch and dunning remain treasury duties. Additional
+        # restrictions must not accidentally grant these to all creators.
+        for step in self.steps:
+            if step.id in {'MARK_AS_PAID', 'SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT', 'DUNNING', 'PROCESS_CLOSED'}:
+                if step.role_ids != [2] or step.relations:
+                    raise ValueError('Zahlung und Kundenversand erfordern ausschließlich die App-Rolle Kasse.')
+        return self
+
+
+class Document(Strict):
+    title: str = Field(min_length=3, max_length=100)
+    note: str = Field(max_length=2000)
+    branches: list[Branch] = Field(min_length=5, max_length=5)
+    incoming_required_fields: list[IncomingField] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode='after')
+    def paths(self):
+        if len(self.incoming_required_fields) != len(set(self.incoming_required_fields)):
+            raise ValueError('Pflichtfelder dürfen nicht doppelt vorkommen.')
+        if {b.key for b in self.branches} != BRANCHES:
+            raise ValueError('Alle fünf Prozesspfade müssen genau einmal vorhanden sein.')
+        return self
+
+
+def validated(value, role_ids):
+    doc = Document.model_validate(value)
+    for branch in doc.branches:
+        for step in branch.steps:
+            if not set(step.role_ids) <= set(role_ids):
+                raise ValueError('Eine ausgewählte App-Rolle existiert nicht.')
+    result = doc.model_dump()
+    # Historical signatures bind the exact old document shape. Never add a
+    # default field while verifying an already-signed legacy document.
+    if 'incoming_required_fields' not in doc.model_fields_set:
+        result.pop('incoming_required_fields')
+    return result

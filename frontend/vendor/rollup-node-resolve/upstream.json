@@ -1,0 +1,14 @@
+{
+  "version": "16.0.3",
+  "tarball": "https://registry.npmjs.org/@rollup/plugin-node-resolve/-/plugin-node-resolve-16.0.3.tgz",
+  "integrity": "sha512-lUYM3UBGuM93CnMPG1YocWu7X802BrNF3jW2zny5gQyLQgRFJhV1Sq0Zi74+dh/6NBx1DxFC4b4GXg9wUCG5Qg==",
+  "files": {
+    "package.json": "88b82f8dd4fbd227d2f25fe91e7db9dd3662c12d3e2f9eb523fc3fcafc9d8b3c",
+    "LICENSE": "7b8136f76c483d03597500bfa991aae9be68d4629e1121cbf9b93aa727efe305",
+    "README.md": "f8fb13a09788ad5a67b874ea3a6d5c34285c83a11598194f55e0ac1a4b7e0a30",
+    "types/index.d.ts": "1f80c9199cf76a9ccdabff0de44dd6936a11ec224ea2fba0e1b678c8edeca7ba",
+    "dist/cjs/index.js": "98eee3d5a03aac277c01f78be8af18fe19cae7cb0fe79e2b9817af44051a07b9",
+    "dist/es/index.js": "e3d3dd4cee934cc57e6a335005c2db4111b1333bbaddce39f08a7d505ee9ccea",
+    "dist/es/package.json": "6dc1b06d6b093e9cccb20bee06a93836eee0420ae26803ca2ce4065d82f070d1"
+  }
+}

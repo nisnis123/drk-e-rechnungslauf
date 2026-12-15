@@ -1,0 +1,55 @@
+# Rechnungen und Dokumentprüfung
+
+## Eingang prüfen
+
+1. Lade das Original als PDF oder XML hoch oder öffne den Vorgang im [Posteingang](POSTFACH-ANHAENGE.md). Prüfe zusammengehörige Dateien vor der Erfassung.
+2. Vergleiche Lieferant, Rechnungsnummer, Empfänger, Währung, Betrag und Zahlungsdaten mit dem Original. Die Nummer muss je Lieferant eindeutig sein. Prüfe bei Dubletten den vorhandenen Vorgang. Die Texterkennung und die [experimentelle lokale KI](LOKALE-KI.md) liefern Vorschläge, die du vor der Übernahme prüfen solltest.
+3. Lies den technischen Bericht und dokumentiere die fachliche Prüfung. Ordne die betroffenen Budgets zu und starte die [Freigabe](PROZESSVERWALTUNG.md). Ordne Korrekturen und Gutschriften immer dem passenden Vorgang zu.
+4. Das Original bleibt bytegleich erhalten. Änderungen an erfassten Feldern werden getrennt protokolliert. Sobald die Freigabe begonnen hat, sind direkte Änderungen gesperrt.
+
+| Ergebnis | Bedeutung |
+| --- | --- |
+| `gueltig` | Das geprüfte Format erfüllt die angewendeten technischen Regeln. Beträge, sichtbares PDF und XML zusätzlich fachlich abgleichen. |
+| `ungueltig` oder `nicht_unterstuetzt` | Mängel bzw. Profilgrenzen lesen. Nur bei angebotener manueller Erfassung mit dokumentierter Prüfgrundlage fortfahren. |
+| `fehler` | Technisches Problem beheben und erneut prüfen. Keine ersatzweise manuelle Freigabe. |
+| PDF ohne Rechnungs-XML | Angaben von Hand prüfen und bestätigen. Das PDF erhält keine E-Rechnungsbestätigung. |
+
+Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
+
+## Ausgang erstellen
+
+Trage unter **Administration → Rechnungsausstellung → Rechnungssteller** die Vereins-, Kontakt-, Steuer- und Bankdaten ein. Prüfe vor der ersten Rechnung auch das [Briefpapier](PDF-BRIEFPAPIER.md), das Nummernformat, die Steuervorgaben und das [Adressbuch](ADRESSBUCH.md).
+
+- **XRechnung 3.0** erzeugt UBL-XML. Das zusätzliche PDF ist eine Leseansicht.
+- **ZUGFeRD/Factur-X** erzeugt PDF/A-3u mit eingebetteter CII-XML im EN16931-Profil. Beide Bestandteile müssen die technische Prüfung bestehen.
+
+Vor der Vorschau reserviert der Server die Nummer. Im Standardformat `{year}-{budget}-{month}-{seq}` steht `{seq}` für den fortlaufenden vereinsweiten Zähler. Reservierungen werden nicht erneut vergeben. Die Vorschau bucht und versendet nichts. Beim Speichern prüft die Anwendung erneut und speichert Dateien, Beträge, Prüfbericht und Vorgang gemeinsam.
+
+Kontrolliere vor dem Versand die endgültige Darstellung und die Empfängeradresse. Für Teilgutschriften, Stornorechnungen und eigenständige Gutschriften gelten die [Korrekturabläufe](PROZESSVERWALTUNG.md).
+
+## Anrede, Einleitung und Rechnungstexte
+
+Hinterlege Anrede und Einleitung im Rechnungstext. Die Übertragung in der XML erfolgt als Freitext (BT-22). Prüfe Zeilenumbrüche, Seitenwechsel und Sonderzeichen in der Vorschau. Die Darstellung im Briefpapier und die strukturierten Angaben müssen zusammenpassen.
+
+## Grenzen und technische Verarbeitung
+
+Eine hochgeladene Datei darf höchstens 10 MiB groß sein. Für PDFs gilt eine Grenze von 50 Seiten, für XML-Dateien von 5 MiB mit höchstens 50.000 Knoten und 1.000 Positionen. Verschlüsselte oder beschädigte PDFs werden abgewiesen. DTD und externe XML-Auflösung sind gesperrt.
+
+Der Dokumentdienst läuft im internen Docker-Netz ohne Datenbank- und Anbieterzugänge. Er begrenzt Laufzeit, Speicher und Ausgabe. Die [Werkzeugversionen und Prüfsummen](../ocr-service/validation/manifest.json) gelten für die beim Image-Build installierten Validatoren. Originalhash, Bericht, Regelstand und Zeitpunkt gehören zusammen. Bei einer geänderten Prüfung bleiben frühere Nachweise erhalten.
+
+## Reproduzierbare Prüfung
+
+Führe die folgenden Befehle in der [lokalen Demo](ENTWICKLUNG.md) aus. Das Skript `fetch_validation_fixtures.py` lädt externe Testdateien nach `.local/`, damit sie außerhalb des Repositorys bleiben.
+
+```sh
+./scripts/local.sh build ocr backend
+./scripts/local.sh run --rm --no-deps -T \
+  -v "$PWD/ocr-service/tests:/app/worker_checks:ro" \
+  ocr python -m unittest discover -s /app/worker_checks -v
+python3 scripts/fetch_validation_fixtures.py
+./scripts/local.sh run --rm --no-deps -T \
+  -v "$PWD/ocr-service/validation_tests:/app/validation_checks:ro" \
+  -v "$PWD/.local/validation-fixtures:/fixtures:ro" \
+  -v "$PWD/backend/tests:/app/tests:ro" \
+  ocr python -m unittest discover -s /app/validation_checks -v
+```

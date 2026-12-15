@@ -1,0 +1,8 @@
+.env*
+*.db
+__pycache__
+**/__pycache__
+uploads
+testdata
+.vscode
+.DS_Store

@@ -1,0 +1,54 @@
+{
+  "name": "@rollup/plugin-node-resolve",
+  "version": "16.0.3-native-clone.1",
+  "description": "Locate and bundle third-party dependencies in node_modules",
+  "license": "SEE LICENSE IN README.md",
+  "repository": {
+    "url": "rollup/plugins",
+    "directory": "packages/node-resolve"
+  },
+  "author": "Rich Harris <richard.a.harris@gmail.com>",
+  "homepage": "https://github.com/rollup/plugins/tree/master/packages/node-resolve/#readme",
+  "bugs": "https://github.com/rollup/plugins/issues",
+  "main": "./runtime/cjs/index.js",
+  "module": "./runtime/es/index.js",
+  "exports": {
+    "types": "./types/index.d.ts",
+    "import": "./runtime/es/index.js",
+    "default": "./runtime/cjs/index.js"
+  },
+  "engines": {
+    "node": ">=24 <27"
+  },
+  "files": [
+    "runtime",
+    "types",
+    "LICENSE",
+    "README.md",
+    "UPSTREAM-README.md",
+    "upstream.json"
+  ],
+  "keywords": [
+    "rollup",
+    "plugin",
+    "es2015",
+    "npm",
+    "modules"
+  ],
+  "peerDependencies": {
+    "rollup": "^2.78.0||^3.0.0||^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "rollup": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@rollup/pluginutils": "^5.0.1",
+    "@types/resolve": "1.20.2",
+    "is-module": "^1.0.0",
+    "resolve": "^1.22.1"
+  },
+  "types": "./types/index.d.ts",
+  "private": true
+}

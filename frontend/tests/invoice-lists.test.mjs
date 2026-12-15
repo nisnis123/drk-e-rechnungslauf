@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { parse, compileScript } from '@vue/compiler-sfc';
+import * as vue from 'vue';
+import { renderToString } from '@vue/server-renderer';
+import ts from 'typescript';
+import * as display from '../utils/invoiceDisplay.ts';
+
+const require = createRequire(import.meta.url);
+function compile(file, resolve, globals = {}, template = false) {
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const script = file.endsWith('.vue') ? compileScript(parse(source).descriptor, { id: file, inlineTemplate: template }).content : source;
+  const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const exports = {};
+  new Function('require', 'exports', ...Object.keys(globals), compiled)(resolve, exports, ...Object.values(globals));
+  return exports;
+}
+const types = compile('../components/rechnungen/typesRechnungseingang.ts', require);
+const utils = compile('../components/rechnungen/utilsRechnungseingang.ts', name =>
+  name === '~/utils/invoiceDisplay' ? display : require(name));
+
+test('both invoice pages request open invoices initially and reset pagination when the status changes', async () => {
+  for (const outgoing of [false, true]) {
+    const calls = [], mounted = [];
+    const resolve = name => {
+      if (name === 'vue') return { ...vue, onMounted: callback => mounted.push(callback), onBeforeUnmount() {} };
+      if (name === 'vue-router') return { useRouter: () => ({ currentRoute: vue.ref({ query: {} }), push() {}, replace() {} }) };
+      if (name.includes('services/invoiceService')) return { useInvoiceService: () => ({
+        getInvoices: async (...args) => { calls.push(args); return { items: [], total: 0, pages: 1 }; } }) };
+      if (name.includes('services/budgetService')) return { useBudgetService: () => ({ getBudgets: async () => ({ items: [] }) }) };
+      if (name.endsWith('typesRechnungseingang')) return types;
+      if (name.endsWith('utilsRechnungseingang')) return utils;
+      if (name.endsWith('invoiceDisplay')) return display;
+      if (name.endsWith('.vue')) return { default: {} };
+      return require(name);
+    };
+    const page = compile(`../pages/rechnungen/${outgoing ? 'Rechnungsausgang' : 'Rechnungseingang'}.vue`, resolve,
+      { useAccess: () => ({ access: vue.ref({ roles: ['treasurer'] }) }) }).default;
+    const scope = vue.effectScope();
+    try {
+      const state = scope.run(() => page.setup({}, { expose() {} }));
+      for (const callback of mounted) await callback();
+      await vue.nextTick();
+      assert.equal(state.activeTabFilter.value, 'offen');
+      assert.equal(calls[0][12], 'offen');
+      assert.equal(calls[0][8], outgoing);
+      state.currentPage.value = 5;
+      (outgoing ? state.handleTabFilter : state.handleTableFilters)('bezahlt');
+      await vue.nextTick();
+      assert.equal(state.currentPage.value, 1);
+      assert.equal(calls.at(-1)[12], 'bezahlt');
+      state.currentPage.value = 5;
+      state.handleSearch('Gesuchte Rechnung');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal(state.currentPage.value, 1);
+      assert.equal(calls.at(-1)[7], 'Gesuchte Rechnung');
+      state.handleFilterApply([{ id: 'betrag', value: { from: 10, to: 200 } }]);
+      await vue.nextTick();
+      assert.equal(calls.at(-1)[4], 10);
+      assert.equal(calls.at(-1)[5], 200);
+    } finally { scope.stop(); }
+  }
+});
+
+test('the shared overview renders exact annual currencies and direction labels', async () => {
+  const data = { year: 2026, total: 105, actions_required: 3,
+    open_amounts: [{ amount: '0.30', currency: 'EUR' }],
+    annual_income: [{ amount: '9999999999999999.99', currency: 'EUR' }, { amount: '12.34', currency: 'USD' }],
+    annual_expenses: [] };
+  const component = compile('../components/rechnungen/InvoiceOverview.vue', name => {
+    if (name.endsWith('invoiceService')) return { useInvoiceService: () => ({ getOverview: async () => data }) };
+    if (name.endsWith('invoiceDisplay')) return display;
+    if (name.endsWith('/HelpHint.vue')) return { __esModule: true, default: compile('../components/HelpHint.vue', require, {}, true).default };
+    return require(name);
+  }, { ref: vue.ref, onMounted: vue.onServerPrefetch }, true).default;
+  for (const outgoing of [false, true]) {
+    const app = vue.createSSRApp(component, { outgoing });
+    app.component('AppIcon', { render: () => vue.h('svg') });
+    const html = await renderToString(app);
+    assert.match(html, new RegExp(`Gesamt ${outgoing ? 'Ausgangsrechnungen' : 'Eingangsrechnungen'}`));
+    for (const text of ['105', '0,30 EUR', '9.999.999.999.999.999,99 EUR', '12,34 USD',
+      'Einnahmen dieses Jahr', 'Ausgaben dieses Jahr', '0,00 EUR', 'Jahressummen 2026']) assert.ok(html.includes(text), text);
+    assert.doesNotMatch(html, /overview-note/);
+    assert.equal((html.match(/popover="auto"/g) || []).length, 2);
+  }
+});
+
+test('only an existing invoice ID can open the legacy editor', async () => {
+  const id = '00000000-0000-8000-8000-000000000001';
+  const route = { query: {} };
+  const page = compile('../pages/rechnungen/RechnungseingangEditieren.vue', name => {
+    if (name.endsWith('/invoiceIds')) return compile('../utils/invoiceIds.ts', require);
+    if (name.endsWith('/IncomingInvoiceEditor.vue')) return { __esModule: true, default: () => 'current' };
+    if (name.endsWith('/RechnungseingangEditieren.vue')) return { __esModule: true, default: props => 'existing-' + props['invoice-id'] };
+    return require(name);
+  }, { computed: vue.computed, useRoute: () => route, definePageMeta() {} }, true).default;
+  for (const [query, expected] of [[{}, 'current'], [{ legacy: '1' }, 'current'],
+    [{ id: 'invalid', legacy: '1' }, 'current'], [{ id }, 'current'], [{ id, legacy: '1' }, 'existing-' + id]]) {
+    route.query = query;
+    const app = vue.createSSRApp(page);
+    app.component('Head', () => null);
+    app.component('Title', () => null);
+    assert.ok((await renderToString(app)).includes(expected), JSON.stringify(query));
+  }
+});

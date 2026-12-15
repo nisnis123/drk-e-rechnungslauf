@@ -1,0 +1,90 @@
+<script setup lang="ts">
+import { invoiceDate } from '~/utils/invoiceDisplay';
+import { documentError } from '~/services/outgoingDocument';
+
+const props = defineProps<{ invoiceId: string; version: number; invoiceNumber: string; pdfName?: string; xmlName?: string }>();
+const emit = defineEmits<{ changed: [] }>();
+type Delivery = {
+  agreement_date: string | null; agreement_reference: string | null; can_deliver: boolean; can_email: boolean;
+  reason: string; recipient: string | null; delivery_at: string | null;
+  method: 'manual' | 'email' | null; evidence: string | null; mail_state: string | null;
+  document_label?: string;
+};
+const api = useApi();
+const endpoint = computed(() => `/api/v1/self-billing/invoices/${props.invoiceId}/delivery`);
+const delivery = ref<Delivery>();
+const evidence = ref('');
+const busy = ref(false);
+const error = ref('');
+const preview = ref<'read' | 'send'>();
+const documentLabel = computed(() => delivery.value?.document_label || 'Gutschrift');
+const fileBase = computed(() => `/api/v1/invoices/${props.invoiceId}`);
+
+async function load() {
+  busy.value = true; error.value = '';
+  try {
+    const updated = await api.get<Delivery>(endpoint.value);
+    if (delivery.value?.mail_state && updated.delivery_at) emit('changed');
+    delivery.value = updated;
+  } catch (issue) { error.value = documentError(issue); }
+  finally { busy.value = false; }
+}
+async function confirm(method: 'manual' | 'email') {
+  busy.value = true; error.value = '';
+  try {
+    await api.post(endpoint.value, { version: props.version, method, evidence: method === 'manual' ? evidence.value : '' });
+    preview.value = undefined;
+    emit('changed');
+  } catch (issue) { error.value = documentError(issue); }
+  finally { busy.value = false; }
+}
+onMounted(load);
+</script>
+
+<template>
+  <section class="surface-card delivery" aria-labelledby="self-billing-delivery">
+    <h2 id="self-billing-delivery">Zustellung</h2>
+    <p v-if="error && !preview" class="error-box" role="alert">{{ error }}</p>
+    <button v-if="pdfName" class="secondary-button" type="button" @click="preview = 'read'">PDF ansehen</button>
+    <button v-if="!delivery && error" class="secondary-button" :disabled="busy" @click="load">Erneut laden</button>
+    <p v-else-if="!delivery" class="subtle" role="status">Zustellung wird geladen …</p>
+    <template v-if="delivery">
+      <p v-if="delivery.agreement_date && delivery.agreement_reference" class="subtle">Vereinbart am {{ invoiceDate(delivery.agreement_date) }} · {{ delivery.agreement_reference }}</p>
+      <template v-if="delivery.delivery_at">
+        <p><strong>{{ delivery.method === 'email' ? 'Versand bestätigt' : 'Zustellung dokumentiert' }} am {{ invoiceDate(delivery.delivery_at) }}</strong></p>
+        <p v-if="delivery.evidence">{{ delivery.evidence }}</p>
+      </template>
+      <template v-else-if="delivery.mail_state">
+        <p v-if="['queued', 'sending'].includes(delivery.mail_state)">E-Mail-Versand läuft.</p>
+        <p v-else>Versandstatus bitte im Postausgang prüfen.</p>
+        <button class="secondary-button" :disabled="busy" @click="load">Versandstatus aktualisieren</button>
+      </template>
+      <template v-else-if="delivery.can_deliver">
+        <p>Nach der Zustellung kann die Kasse die Auszahlung erfassen.</p>
+        <button v-if="delivery.can_email" type="button" class="secondary-button" :disabled="busy" @click="preview = 'send'">Beleg prüfen und versenden</button>
+        <details>
+          <summary>Externe Zustellung dokumentieren</summary>
+          <form @submit.prevent="confirm('manual')">
+            <label class="form-field">Nachweis<textarea v-model.trim="evidence" required minlength="10" maxlength="500" rows="2" placeholder="Datum, Versandweg und empfangende Stelle" /></label>
+            <button class="secondary-button" :disabled="busy || evidence.length < 10">Zustellung bestätigen</button>
+          </form>
+        </details>
+      </template>
+      <p v-else class="subtle">{{ delivery.reason || 'Die Zustellung wird von der Kasse dokumentiert.' }}</p>
+    </template>
+  </section>
+  <RechnungenInvoicePreviewDialog
+    v-if="preview" :title="`${documentLabel} ${invoiceNumber}`" :pdf-url="`${fileBase}/file`"
+    :pdf-name="pdfName" :xml-url="xmlName ? `${fileBase}/xml` : undefined" :xml-name="xmlName"
+    :busy="busy" close-label="Schließen" @close="preview = undefined">
+    <p v-if="preview === 'send'">Versand an {{ delivery?.recipient }}</p>
+    <p v-if="error" class="error-box" role="alert">{{ error }}</p>
+    <template v-if="preview === 'send'" #actions="{ loading }">
+      <button type="button" class="primary-button" :disabled="busy || loading" @click="confirm('email')">E-Mail senden</button>
+    </template>
+  </RechnungenInvoicePreviewDialog>
+</template>
+
+<style scoped>
+.delivery{display:grid;gap:12px;padding:20px;overflow-wrap:anywhere}.delivery h2{font-size:17px;margin:0}.delivery p{margin:0}.delivery button{justify-self:start}.delivery details>summary{cursor:pointer;font-weight:600}.delivery form{display:grid;gap:8px;margin-top:8px}.delivery .form-field{margin:0}.mail-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mail-confirm p{flex-basis:100%}
+</style>

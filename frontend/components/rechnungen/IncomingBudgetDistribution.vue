@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { cents, decimal, distributionError, shareAmounts, sourceDistributionLines, type DistributionDraft } from '~/utils/budgetDistribution';
+import { invoiceQuantity, invoiceUnit } from '~/utils/invoiceDisplay';
+const props = defineProps<{ modelValue: DistributionDraft[]; standardBudget: number | null; total: string; currency: string; metadata: Record<string, unknown> | null; structured: boolean }>();
+const emit = defineEmits<{ 'update:modelValue': [DistributionDraft[]] }>();
+const expanded = reactive(new Set<string>());
+const sources = computed(() => sourceDistributionLines(props.metadata));
+const issue = computed(() => distributionError(props.modelValue, props.total));
+const money = (value: string) => { try { return new Intl.NumberFormat('de-DE', { style: 'currency', currency: props.currency || 'EUR' }).format(Number(value.replace(',', '.'))); } catch { return value; } };
+const remainder = computed(() => { try { return decimal(cents(props.total) - props.modelValue.reduce((sum, line) => sum + cents(line.amount), 0n)); } catch { return '—'; } });
+const budgetTotals = computed(() => {
+  if (issue.value) return [];
+  const totals = new Map<number, bigint>();
+  for (const line of props.modelValue) line.shares.forEach((share, i) => { if (share.budgetId) totals.set(share.budgetId, (totals.get(share.budgetId) || 0n) + cents(shareAmounts(line)[i]!)); });
+  try { if (props.standardBudget) totals.set(props.standardBudget, (totals.get(props.standardBudget) || 0n) + cents(remainder.value)); } catch { return []; }
+  return [...totals].filter(([,value]) => value > 0n).map(([budget, amount]) => ({ budget, amount: decimal(amount) }));
+});
+function update(work: (lines: DistributionDraft[]) => void) { const lines = structuredClone(toRaw(props.modelValue)); work(lines); emit('update:modelValue', lines); }
+function add(source?: DistributionDraft) {
+  const line: DistributionDraft = source ? structuredClone(source) : { position: 'manual:' + crypto.randomUUID(), description: '', amount: '', quantity: '', mode: 'amount', shares: [] };
+  line.shares = [{ budgetId: props.standardBudget, value: line.mode === 'quantity' ? line.quantity : line.amount }];
+  expanded.add(line.position); update(lines => lines.push(line));
+}
+function split(index: number) {
+  update(lines => { const line = lines[index]!; if (line.shares.length === 1) { const total = Number(line.mode === 'quantity' ? line.quantity.replace(',', '.') : line.mode === 'percent' ? '100' : line.amount.replace(',', '.')); const first = Math.floor(total * (line.mode === 'quantity' ? 1000000 : 100) / 2) / (line.mode === 'quantity' ? 1000000 : 100); line.shares = [{ budgetId: line.shares[0]!.budgetId, value: String(first) }, { budgetId: null, value: String(Number((total - first).toFixed(6))) }]; } });
+  expanded.add(props.modelValue[index]!.position);
+}
+function modeChanged(index: number, event: Event) {
+  const mode = (event.target as HTMLSelectElement).value as DistributionDraft['mode'];
+  update(lines => { const line = lines[index]!; const amounts = shareAmounts(line); line.mode = mode; const total = mode === 'quantity' ? Number(line.quantity.replace(',', '.')) : mode === 'percent' ? 100 : Number(line.amount.replace(',', '.')); let used = 0;
+    line.shares.forEach((share, i) => { const value = i === line.shares.length - 1 ? total - used : Number((Number(amounts[i] || 0) / Number(line.amount.replace(',', '.')) * total).toFixed(mode === 'quantity' ? 6 : 2)); share.value = String(Number(value.toFixed(6))); used += value; }); });
+}
+function changed() { for (const line of props.modelValue) if (line.shares.length === 1) line.shares[0]!.value = line.mode === 'quantity' ? line.quantity : line.mode === 'percent' ? '100' : line.amount; emit('update:modelValue', props.modelValue); }
+onMounted(() => { if (!props.modelValue.length && props.structured) emit('update:modelValue', sources.value.map(line => ({ ...line, shares: [{ budgetId: props.standardBudget, value: line.mode === 'quantity' ? line.quantity : line.amount }] }))); props.modelValue.filter(line => line.shares.length > 1).forEach(line => expanded.add(line.position)); });
+</script>
+<template>
+  <div class="budget-distribution">
+    <p class="subtle">Ganze Positionen zuordnen oder einzelne Posten aufteilen. Ein verbleibender Restbetrag wird dem Standardbudget zugeordnet. Das Rechnungsoriginal bleibt erhalten.</p>
+    <section v-for="(line, index) in modelValue" :key="line.position" class="distribution-position">
+      <header><div><strong>{{ index + 1 }} · {{ line.description || 'Neue Position' }}</strong><p class="subtle">{{ line.quantity ? invoiceQuantity(line.quantity) + ' ' + invoiceUnit('C62', line.quantity) + ' · ' : '' }}{{ money(line.amount) }} brutto</p></div><button v-if="!expanded.has(line.position)" type="button" class="secondary-button" @click="split(index)">{{ line.shares.length > 1 ? 'Aufteilung ändern' : 'Aufteilen' }}</button><button v-else type="button" class="secondary-button" :disabled="!!distributionError([line])" @click="expanded.delete(line.position)">Aufteilung übernehmen</button></header>
+      <div v-if="line.position.startsWith('manual:')" class="manual-fields"><label class="form-field">Position / Artikel<input v-model="line.description" required maxlength="1000" @input="changed"></label><label class="form-field">Positionsbetrag brutto<input v-model="line.amount" required inputmode="decimal" @input="changed"></label><label class="form-field">Gesamtmenge (optional)<input v-model="line.quantity" inputmode="decimal" @input="changed"></label></div>
+      <div v-if="expanded.has(line.position)" class="distribution-editor">
+        <label class="form-field">Aufteilen nach<select :value="line.mode" @change="modeChanged(index, $event)"><option value="amount">Betrag</option><option value="quantity" :disabled="!line.quantity">Menge</option><option value="percent">Prozent</option></select></label>
+        <div v-for="(share, shareIndex) in line.shares" :key="shareIndex" class="share-row">
+          <BudgetChoice v-model="share.budgetId" :label="'Budget für Anteil ' + (shareIndex + 1)" required @update:model-value="changed" />
+          <label class="form-field">{{ line.mode === 'quantity' ? 'Teilmenge' : line.mode === 'percent' ? 'Prozent' : 'Betrag brutto' }}<input v-model="share.value" required inputmode="decimal" :aria-invalid="!!distributionError([line])" @input="changed"></label>
+          <output>{{ money(shareAmounts(line)[shareIndex] || '0') }}</output>
+          <button v-if="line.shares.length > 1" type="button" class="secondary-button" :aria-label="'Anteil ' + (shareIndex + 1) + ' entfernen'" @click="update(lines => lines[index]!.shares.splice(shareIndex, 1))">Entfernen</button>
+        </div>
+        <button type="button" class="secondary-button" @click="update(lines => lines[index]!.shares.push({ budgetId: null, value: '' }))">Budgetanteil hinzufügen</button>
+        <p v-if="distributionError([line])" class="field-error" role="alert">{{ distributionError([line]) }}</p><p v-else class="allocation-complete" role="status">Position vollständig zugeordnet</p>
+      </div>
+      <div v-else class="whole-position"><BudgetChoice v-if="line.shares.length === 1" v-model="line.shares[0]!.budgetId" label="Ganze Position zuordnen" required @update:model-value="changed" /><p v-else class="subtle">{{ line.shares.length }} Budgetanteile · {{ money(line.amount) }}</p></div>
+      <button type="button" class="remove-position" @click="update(lines => lines.splice(index, 1))">Position aus der Verteilung entfernen</button>
+    </section>
+    <div class="distribution-add"><button v-if="!structured" type="button" class="secondary-button" @click="add()">Position ergänzen</button><template v-for="source in sources.filter(s => !modelValue.some(line => line.position === s.position))" :key="source.position"><button type="button" class="secondary-button" @click="add(source)">{{ source.description }} hinzufügen</button></template></div>
+    <p v-if="issue" class="field-error" role="alert">{{ issue }}</p>
+    <p class="remainder">Restbetrag: <strong>{{ money(remainder) }}</strong> → Standardbudget{{ standardBudget ? ' B' + standardBudget : ' noch auswählen' }}</p>
+    <dl class="distribution-totals"><template v-for="row in budgetTotals" :key="row.budget"><dt>Budget B{{ row.budget }} · brutto</dt><dd>{{ money(row.amount) }}</dd></template></dl>
+  </div>
+</template>
+<style scoped>
+.distribution-totals{display:grid;grid-template-columns:1fr auto;gap:10px;font-size:13px;margin:0}.distribution-totals dd{margin:0;font-variant-numeric:tabular-nums}
+.budget-distribution{display:grid;gap:16px;margin-top:16px;min-width:0}.distribution-position{border:1px solid var(--line);border-radius:10px;min-width:0;background:var(--surface)}.distribution-position header{padding:16px;display:flex;gap:14px;justify-content:space-between;align-items:center;flex-wrap:wrap}.distribution-position strong{overflow-wrap:anywhere}.distribution-position header p{margin:5px 0 0}.distribution-editor,.manual-fields,.whole-position{padding:16px;border-top:1px solid var(--line);display:grid;gap:14px;min-width:0}.share-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,.45fr);gap:12px;align-items:end}.share-row output{font-variant-numeric:tabular-nums}.share-row button{justify-self:end}.manual-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.manual-fields>:first-child{grid-column:1/-1}.remove-position{font-size:12px;color:var(--muted);padding:10px 16px;text-align:left}.field-error{color:var(--danger-text);font-size:13px;margin:0}.allocation-complete{color:var(--success-text);font-size:13px;margin:0}.remainder{border-top:1px solid var(--line);padding-top:14px;font-size:13px}.distribution-add{display:flex;gap:10px;flex-wrap:wrap}@media(max-width:500px){.share-row,.manual-fields{grid-template-columns:minmax(0,1fr)}.manual-fields>:first-child{grid-column:auto}.share-row button{justify-self:start}}
+</style>

@@ -1,0 +1,12 @@
+<style>
+  #app-startup { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 18px; margin: 0; padding: 24px; background: #f7f8fa; color: #273449; font: 16px/1.5 system-ui, sans-serif; text-align: center; }
+  #app-startup .startup-spinner { width: 36px; height: 36px; border: 3px solid #d8dfe8; border-top-color: #b82032; border-radius: 50%; animation: startup-spin .85s linear infinite; }
+  @keyframes startup-spin { to { transform: rotate(360deg); } }
+  @media (prefers-color-scheme: dark) { #app-startup { background: #121c2a; color: #e5ebf4; } }
+  @media (prefers-reduced-motion: reduce) { #app-startup .startup-spinner { animation: none; } }
+</style>
+<div id="app-startup" role="status" aria-live="polite">
+  <span class="startup-spinner" aria-hidden="true"></span>
+  <strong>Rechnungsverwaltung wird geladen …</strong>
+  <noscript>Bitte aktivieren Sie JavaScript, um die Anwendung zu öffnen.</noscript>
+</div>

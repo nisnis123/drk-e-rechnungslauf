@@ -1,0 +1,508 @@
+"""Create and settle invoice corrections through the existing access and delivery paths."""
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Literal
+from urllib.parse import quote
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, defer, load_only
+from starlette.concurrency import run_in_threadpool
+
+from api.e_invoices_outgoing import checked_document
+from api.invoices import validate_invoice_access
+from api.letterhead import active_letterhead
+from core.access import FINANCE_ROLES, roles_for
+from core.audit import record_invoice_change
+from core.bank_validation import optional_iban
+from core.budget_distribution import amounts
+from core.browser_sessions import utcnow
+from core.config import settings
+from core.financial_access import locked_financial_context
+from core.generated_invoices import document_fields, outgoing_position_view, require_validated_outgoing, safe_number
+from core.invoice_balance import (PAID, apply_incoming_settlement, balance, cancel_stale_reminders, confirm_adjusted_closure,
+    for_receiving_payment, incoming_cases, manual_refundable, outgoing_credits, record_settlement, refund_cases, refund_review_pending, today)
+from core.invoice_document import InvoiceDocument, Precise, Quantity
+from core.invoice_ids import InvoiceId
+from core.invoice_integrity import check_revision
+from core.mailbox_state import transport
+from core.mailbox_cases import normalized
+from core.outgoing import reserve_number
+from core.outgoing_cancellation import require_intact, reversal_document
+from core.outgoing_credit import available, available_position, build_credit, default_credit_mail, default_intro, issue, issued_rows, original_document
+from core.security import get_accessible_invoice, require_permission, valid_access_token
+from database import get_db
+from models.incoming_cancellation import IncomingCancellation
+from models.invoice import Invoice, InvoiceStatus
+from models.invoice_correction import InvoiceSettlement, OutgoingCredit
+from models.outgoing_cancellation import OutgoingCancellation
+from models.user import User
+from schema.money import Money
+from schema.workflows import MailContent
+
+router = APIRouter(prefix='/invoice-corrections', tags=['Korrekturen und Rückzahlungen'],
+                   dependencies=[Depends(require_permission('invoice.read'))])
+
+
+class Revision(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    expected_invoice_version: int = Field(ge=1)
+
+
+class CreditSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    position: str = Field(min_length=1, max_length=20)
+    quantity: Annotated[Quantity, Field(gt=0)]
+    unit_discount: Annotated[Precise, Field(gt=0)] | None = None
+
+
+class CreditDraft(Revision):
+    reservation: UUID
+    kind: Literal['partial', 'storno'] = 'partial'
+    positions: list[CreditSelection] | None = Field(None, min_length=1, max_length=200)
+    position: str | None = Field(None, min_length=1, max_length=20)
+    quantity: Annotated[Quantity, Field(gt=0)] | None = None
+    unit_discount: Annotated[Precise, Field(gt=0)] | None = None
+    reason: str = Field(min_length=3, max_length=300)
+    intro: str | None = Field(None, min_length=1, max_length=5000)
+
+    @model_validator(mode='after')
+    def unique_positions(self):
+        if self.kind == 'storno':
+            if any(value is not None for value in (self.positions, self.position, self.quantity, self.unit_discount, self.intro)):
+                raise ValueError('Ein Vollstorno übernimmt sämtliche Angaben der Originalrechnung.')
+            return self
+        if self.positions is not None:
+            if any(value is not None for value in (self.position, self.quantity, self.unit_discount)):
+                raise ValueError('Bitte die zu mindernden Positionen gemeinsam angeben.')
+            if len({item.position for item in self.positions}) != len(self.positions):
+                raise ValueError('Jede Originalposition darf nur einmal ausgewählt werden.')
+        elif self.position is None or self.quantity is None:
+            raise ValueError('Bitte mindestens eine Position mit Menge auswählen.')
+        return self
+
+    def selections(self):
+        return self.positions or [CreditSelection(position=self.position, quantity=self.quantity, unit_discount=self.unit_discount)]
+
+
+class CreditDispatch(Revision):
+    method: Literal['email', 'manual', 'approval']
+    evidence: str = Field(default='', max_length=1000)
+    mail: MailContent | None = None
+    refund_iban: str | None = None
+    _iban = field_validator('refund_iban', mode='before')(optional_iban)
+
+
+class Settlement(Revision):
+    kind: Literal['payment', 'refund', 'offset']
+    amount: Money = Field(gt=0)
+    booking_date: date
+    evidence: str = Field(default='', max_length=1000)
+    confirm_overpayment: StrictBool = False
+    expense_reduction: StrictBool | None = None
+    offset_invoice_id: InvoiceId | None = None
+    offset_invoice_version: int | None = Field(None, ge=1)
+
+
+def editable_credit_context(db, request, invoice_id, version):
+    config, claims, actor = locked_financial_context(db, request, 'invoice.read')
+    invoice = validate_invoice_access(db, invoice_id, actor, bool(roles_for(claims) & FINANCE_ROLES), for_update=True)
+    if invoice.status in PAID and 'treasurer' not in roles_for(claims):
+        raise HTTPException(403, 'Nach Zahlungseingang kann nur die Kasse die Rechnung korrigieren.')
+    check_revision(invoice, str(version))
+    if not available(db, invoice, actor, treasurer='treasurer' in roles_for(claims)):
+        raise HTTPException(409, 'Eine Teilgutschrift erfordert eine geprüfte und bereits versendete Originalrechnung und die Berechtigung zur Bearbeitung.')
+    if refund_review_pending(db, invoice) or balance(db, invoice).cancelled:
+        raise HTTPException(409, 'Für diese Rechnung läuft bereits ein Korrekturvorgang oder sie wurde vollständig storniert.')
+    return config, invoice, actor
+
+
+def credit_payload(credit):
+    return dict(id=credit.id, number=credit.invoice_number, amount=str(credit.amount), state=credit.state,
+                file_name=credit.file_name, xml_name=credit.xml_name, issued_at=credit.issued_at, kind=credit.kind,
+                refund_invoice_id=credit.refund_invoice_id)
+
+
+def draft_payload(db, invoice, credit):
+    from core.customer_refunds import default_refund_mail, payout_amount
+    active = transport(db)
+    email_available = bool(invoice.customer_email and (
+        active['outgoing_enabled'] if active else settings.LOCAL_DEMO_MODE and settings.MAIL_ENABLED))
+    doc = InvoiceDocument.model_validate({key: value for key, value in credit.document_data.items() if not key.startswith('_')})
+    current = balance(db, invoice) if invoice.status in PAID else None
+    payout = payout_amount(current, credit) if current else None
+    return credit_payload(credit) | dict(
+        recipient=invoice.customer_email, email_available=email_available,
+        format=credit.document_format, validation_report=credit.validation_report,
+        expected_invoice_version=invoice.version, residual=str(-payout if payout is not None else doc.credit_balance),
+        approval_amount=str(payout) if payout is not None else None,
+        mail=default_refund_mail(invoice, credit, payout) if payout is not None else default_credit_mail(doc))
+
+
+@router.get('/invoice/{invoice_id}')
+def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: Session = Depends(get_db),
+                        claims=Depends(valid_access_token)):
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    value = balance(db, invoice)
+    paid = invoice.is_outgoing and invoice.status in PAID
+    may_create = (invoice.is_outgoing and not value.correction_pending and not value.cancelled
+        and not refund_review_pending(db, invoice) and available(db, invoice, actor, treasurer='treasurer' in roles_for(claims)))
+    positions = []
+    intro = None
+    if may_create:
+        history = issued_rows(db, invoice)
+        original = original_document(invoice)
+        intro = default_intro(original)
+        for line in original.posten:
+            quantity, net = available_position(line, history)
+            if quantity > 0 and net > 0:
+                positions.append(dict(position=line.positionsnummer, description=line.beschreibung, quantity=str(quantity),
+                                      net=str(net), unit_net=str(line.net / line.menge), tax=str(line.umsatzsteuersatz),
+                                      tax_category=line.steuerkategorie, unit=line.einheit))
+    may_pay = ('treasurer' in roles_for(claims) and not value.correction_pending and value.outstanding > 0
+               and for_receiving_payment(db, invoice, actor)[0])
+    events = []
+    credit_rows = outgoing_credits(db, invoice).options(
+        defer(OutgoingCredit.file_blob), defer(OutgoingCredit.xml_blob)).filter(OutgoingCredit.state != 'draft')
+    credit_rows = credit_rows.order_by(OutgoingCredit.created_at, OutgoingCredit.id).all() if invoice.is_outgoing else []
+    refund_query, refund = refund_cases(db, invoice)
+    refund_states = dict(refund_query.with_entities(OutgoingCredit.id, refund.status).all()) if invoice.is_outgoing else {}
+    adjusted = {}
+    credits = []
+    for item in credit_rows:
+        credits.append(credit_payload(item) | dict(refund_status=refund_states.get(item.id), positions=outgoing_position_view(item.document_data),
+            net=item.document_data.get('gesamtbetrag_netto'), tax=item.document_data.get('gesamt_umsatzsteuerbetrag')))
+        if item.state == 'issued':
+            for key, share in item.inputs['budget_shares'].items():
+                budget_id = int(key)
+                adjusted[budget_id] = adjusted.get(budget_id, Decimal(0)) + Decimal(share)
+    allocated = amounts(invoice) if adjusted else {}
+    budget_adjustments = [dict(budget_id=key, reduction=str(reduction), gross=str(allocated[key] - reduction))
+                          for key, reduction in adjusted.items() if key in allocated]
+    timeline = [dict(id=item.id, kind='credit', date=item.issued_at or item.created_at, amount=str(item.amount), number=item.invoice_number)
+                for item in credit_rows if item.state == 'issued' or item.refund_invoice_id]
+    if value.tracked:
+        authorized_evidence = 'treasurer' in roles_for(claims)
+        transactions = db.query(InvoiceSettlement).filter(or_(InvoiceSettlement.invoice_id == invoice.id,
+            InvoiceSettlement.offset_invoice_id == invoice.id)).order_by(
+            InvoiceSettlement.booking_date.desc(), InvoiceSettlement.created_at.desc(), InvoiceSettlement.id.desc())
+        if invoice.is_outgoing or invoice.is_supplier_credit:
+            for event in transactions:
+                timeline.append(dict(id=event.id, kind=event.kind, date=event.booking_date,
+                    recorded_at=event.created_at, amount=str(event.amount),
+                    number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number) if authorized_evidence else None))
+        if authorized_evidence:
+            events = [dict(id=event.id, kind=event.kind, amount=str(event.amount), date=event.booking_date,
+                evidence=event.evidence, other_number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number))
+                for event in transactions.limit(25)]
+    return dict(balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
+                can_create_full_refund=paid and may_create and not any(item.state in {'queued', 'issued'} for item in credit_rows),
+                needs_refund_approval=bool(paid), manual_refundable=str(manual_refundable(db, invoice, value)),
+                can_record_payment=may_pay, events=events, credits=credits, timeline=timeline, budget_adjustments=budget_adjustments)
+
+
+def prepare_credit(db, request, invoice_id, command):
+    config, invoice, actor = editable_credit_context(db, request, invoice_id, command.expected_invoice_version)
+    if balance(db, invoice).correction_pending:
+        raise HTTPException(409, 'Zuerst den ausstehenden Korrekturversand bestätigen.')
+    key = str(command.reservation)
+    saved = outgoing_credits(db, invoice).filter_by(number_key=key, created_by=actor, original_version=invoice.version).first()
+    if saved:
+        if CreditDraft.model_validate(saved.inputs['request']) != command:
+            raise HTTPException(409, 'Bitte für die geänderten Positionen eine neue Belegvorschau erzeugen.')
+        return draft_payload(db, invoice, saved)
+    issue_date = max(today(), original_document(invoice).rechnungsdatum)
+    reservation = reserve_number(db, config, actor, invoice.budget_id, issue_date, key)
+    doc, position = correction_document(db, invoice, reservation.number, issue_date, command)
+    format_, header = invoice.document_format, active_letterhead(db)
+    db.commit()
+    return doc, position, format_, header
+
+
+def correction_document(db, invoice, number, issue_date, command):
+    if command.kind == 'partial':
+        return build_credit(db, invoice, number, issue_date, command)
+    if invoice.status not in PAID:
+        raise HTTPException(409, 'Vor dem Zahlungseingang ist das Vollstorno im laufenden Workflow verfügbar.')
+    if outgoing_credits(db, invoice).filter(OutgoingCredit.state.in_(['queued', 'issued'])).first():
+        raise HTTPException(409, 'Nach einer Teilgutschrift können weitere Positionen per Teilgutschrift korrigiert werden.')
+    return reversal_document(invoice, number, issue_date), {
+        'budget_shares': {str(key): str(amount) for key, amount in amounts(invoice).items()}}
+
+
+def save_credit(db, request, invoice_id, command, doc, position, format_, generated):
+    _, invoice, actor = editable_credit_context(db, request, invoice_id, command.expected_invoice_version)
+    if balance(db, invoice).correction_pending:
+        raise HTTPException(409, 'Zuerst den ausstehenden Korrekturversand bestätigen.')
+    key = str(command.reservation)
+    existing = outgoing_credits(db, invoice).filter_by(number_key=key).first()
+    if existing:
+        if existing.created_by != actor or CreditDraft.model_validate(existing.inputs['request']) != command:
+            raise HTTPException(409, 'Diese Belegnummer ist bereits an einen anderen Entwurf gebunden.')
+        return draft_payload(db, invoice, existing)
+    from models.outgoing import OutgoingNumber
+    reservation = db.get(OutgoingNumber, key)
+    if not reservation or reservation.invoice_id or reservation.actor_id != actor:
+        raise HTTPException(409, 'Die Nummernreservierung ist nicht mehr verfügbar.')
+    result, xml, pdf, report = generated
+    fields = document_fields(doc, format_, report)
+    fields['document_data']['_artifacts'] = {key: result[key] for key in ('pdf_sha256', 'xml_sha256')}
+    suffix = safe_number(doc.rechnungsnummer)
+    from core.customer_refunds import label
+    name = label(command.kind)
+    credit = OutgoingCredit(invoice_id=invoice.id, original_version=invoice.version, number_key=key, created_by=actor,
+        invoice_number=doc.rechnungsnummer, amount=abs(doc.gross), kind=command.kind,
+        inputs=position | {'request': command.model_dump(mode='json')}, document_format=format_,
+        document_data=fields['document_data'], validation_report=fields['validation_report'], file_blob=pdf, xml_blob=xml,
+        file_name=f'{name}_{suffix}.pdf', xml_name=f'{name}_{suffix}.xml', created_at=utcnow())
+    db.add(credit)
+    db.flush()
+    response = draft_payload(db, invoice, credit)
+    db.commit()
+    return response
+
+
+@router.post('/invoice/{invoice_id}/draft')
+async def draft(invoice_id: InvoiceId, command: CreditDraft, request: Request, db: Session = Depends(get_db)):
+    pending = await run_in_threadpool(prepare_credit, db, request, invoice_id, command)
+    if isinstance(pending, dict):
+        return pending
+    document, position, format_, header = pending
+    generated = await checked_document(document, format_, header)
+    return await run_in_threadpool(save_credit, db, request, invoice_id, command, document, position, format_, generated)
+
+
+@router.post('/invoice/{invoice_id}/credit/{credit_id}/dispatch')
+def dispatch(invoice_id: InvoiceId, credit_id: InvoiceId, command: CreditDispatch, request: Request,
+             db: Session = Depends(get_db)):
+    _, invoice, actor = editable_credit_context(db, request, invoice_id, command.expected_invoice_version)
+    credit = outgoing_credits(db, invoice).filter_by(id=credit_id, created_by=actor, state='draft', original_version=invoice.version).first()
+    if not credit or balance(db, invoice).correction_pending:
+        raise HTTPException(409, 'Der Entwurf oder Rechnungsstand wurde geändert. Bitte eine neue Vorschau erstellen.')
+    from core.customer_refunds import default_refund_mail, label, payout_amount, submit
+    require_intact(credit, label=label(credit.kind))
+    inputs = CreditDraft.model_validate(credit.inputs['request'])
+    stored = InvoiceDocument.model_validate({key: value for key, value in credit.document_data.items() if not key.startswith('_')})
+    if inputs.kind == 'partial' and inputs.intro is None:
+        inputs = inputs.model_copy(update={'intro': stored.einleitung})
+    document, position = correction_document(db, invoice, credit.invoice_number, stored.rechnungsdatum, inputs)
+    if position != {key: value for key, value in credit.inputs.items() if key != 'request'} or document != stored or abs(document.gross) != credit.amount:
+        raise HTTPException(409, 'Der verfügbare Minderungsbetrag wurde geändert. Bitte neu prüfen.')
+    if (command.method == 'approval') != (invoice.status in PAID):
+        raise HTTPException(409, 'Nach Zahlungseingang muss die Korrektur zur Freigabe und Auszahlung eingereicht werden.')
+    if command.method == 'approval':
+        if command.mail is None:
+            command.mail = MailContent.model_validate(default_refund_mail(invoice, credit, payout_amount(balance(db, invoice), credit)))
+        submit(db, invoice, credit, document, actor, command)
+        db.commit()
+        return credit_payload(credit)
+    cancel_stale_reminders(db, invoice)
+    if command.method == 'manual':
+        if len(command.evidence) < 10:
+            raise HTTPException(422, 'Bitte den bereits erfolgten Versand dokumentieren.')
+        issue(db, invoice, credit, utcnow(), actor)
+        record_invoice_change(db, invoice, actor, 'invoice.credit_delivery_documented', increment=False, comment=command.evidence)
+    else:
+        from workflows.mail import Mail
+        try:
+            require_validated_outgoing(invoice, email=True)
+            content = command.mail or MailContent.model_validate(default_credit_mail(document))
+            mail = Mail(db=db, invoice_id=invoice.id, purpose='CREDIT', subject=content.subject, text_body=content.body)
+            mail.add_address('to', invoice.customer_email)
+            mail.add_document(credit.file_name, credit.file_blob)
+            mail.add_document(credit.xml_name, credit.xml_blob)
+            mail.send()
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        credit.state, credit.mail_id = 'queued', mail.outbox_id
+        record_invoice_change(db, invoice, actor, 'invoice.credit_queued', correction={'number': credit.invoice_number, 'mail_id': mail.outbox_id})
+    db.commit()
+    return credit_payload(credit)
+
+
+@router.get('/invoice/{invoice_id}/credit/{credit_id}/{kind}')
+def credit_document(credit_id: InvoiceId, kind: Literal['pdf', 'xml'], invoice: Invoice = Depends(get_accessible_invoice),
+                    claims=Depends(valid_access_token), db: Session = Depends(get_db)):
+    credit = outgoing_credits(db, invoice).filter_by(id=credit_id).first()
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    if not credit or (credit.state == 'draft' and (credit.created_by != actor or credit.original_version != invoice.version)):
+        raise HTTPException(404, 'Teilgutschrift nicht gefunden.')
+    require_intact(credit, label='Teilgutschrift')
+    name = credit.file_name if kind == 'pdf' else credit.xml_name
+    return Response(credit.file_blob if kind == 'pdf' else credit.xml_blob,
+                    media_type='application/pdf' if kind == 'pdf' else 'application/xml',
+                    headers={'Content-Disposition': "inline; filename*=UTF-8''" + quote(name, safe=''),
+                             'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+def counterparty(invoice):
+    return invoice.customer_name if invoice.is_outgoing else invoice.supplier_name
+
+
+def party_matches(left, right):
+    if not normalized(counterparty(left)) or normalized(counterparty(left)) != normalized(counterparty(right)):
+        return False
+    if left.is_outgoing:
+        tax_ids = [(invoice.document_data or {}).get('kunde_ust_idnr') for invoice in (left, right)]
+    else:
+        tax_ids = [left.vat_id, right.vat_id]
+    if all(tax_ids):
+        return normalized(tax_ids[0]).replace(' ', '') == normalized(tax_ids[1]).replace(' ', '')
+    prefix = 'customer_' if left.is_outgoing else 'supplier_'
+    return all(normalized(getattr(left, prefix + field)) and
+               normalized(getattr(left, prefix + field)) == normalized(getattr(right, prefix + field))
+               for field in ('address', 'zip_code', 'city', 'country'))
+
+
+def offset_candidate(db, invoice, target, actor):
+    return (invoice.id != target.id and not target.is_supplier_credit and invoice.is_outgoing == target.is_outgoing and
+            invoice.currency == target.currency and party_matches(invoice, target) and
+            balance(db, target).outstanding > 0 and for_receiving_payment(db, target, actor)[0])
+
+
+@router.get('/invoice/{invoice_id}/offset-candidates')
+def offset_candidates(search: str = Query('', max_length=100), invoice: Invoice = Depends(get_accessible_invoice),
+                      claims=Depends(valid_access_token), db: Session = Depends(get_db)):
+    if 'treasurer' not in roles_for(claims):
+        raise HTTPException(403, 'Nur die Kasse kann Verrechnungen erfassen.')
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    column = Invoice.customer_name if invoice.is_outgoing else Invoice.supplier_name
+    candidates = db.query(Invoice).filter_by(is_outgoing=invoice.is_outgoing, currency=invoice.currency, is_archived=False).filter(
+        Invoice.id != invoice.id, column.ilike(counterparty(invoice) or '', escape='\\'))
+    if search.strip():
+        term = search.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        candidates = candidates.filter(Invoice.invoice_number.ilike('%' + term + '%', escape='\\'))
+    results = []
+    for target in candidates.order_by(Invoice.created_at.desc(), Invoice.id):
+        if offset_candidate(db, invoice, target, actor):
+            results.append(dict(id=target.id, version=target.version, number=target.invoice_number,
+                                outstanding=str(balance(db, target).outstanding)))
+            if len(results) == 20:
+                break
+    return {'items': results}
+
+
+@router.post('/invoice/{invoice_id}/settle')
+def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoice), claims=Depends(valid_access_token),
+           db: Session = Depends(get_db)):
+    if 'treasurer' not in roles_for(claims):
+        raise HTTPException(403, 'Nur die Kasse kann Zahlungen und Verrechnungen erfassen.')
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    check_revision(invoice, str(command.expected_invoice_version))
+    outgoing_payment = invoice.is_outgoing and command.kind == 'payment'
+    supplier = invoice.is_supplier_credit
+    if not supplier and command.expense_reduction is not None:
+        raise HTTPException(422, 'Die Ausgabenminderung gilt nur für eigenständige Lieferantengutschriften.')
+    if supplier:
+        if command.kind == 'refund' or command.confirm_overpayment:
+            raise HTTPException(422, 'Für eine Lieferantengutschrift sind nur Zahlungseingang und Verrechnung möglich.')
+        if invoice.cash_paid_amount is not None and command.expense_reduction not in (None, invoice.expense_reduction):
+            raise HTTPException(409, 'Nach dem ersten Ausgleich bleibt die Buchungsart unverändert.')
+    if not outgoing_payment and not (supplier and command.kind == 'payment') and len(command.evidence) < 10:
+        raise HTTPException(422, 'Bitte einen Nachweis mit mindestens 10 Zeichen eingeben.')
+    if (command.kind == 'offset') != bool(command.offset_invoice_id and command.offset_invoice_version):
+        raise HTTPException(422, 'Für die Verrechnung sind Zielrechnung und Belegversion erforderlich.')
+    if command.kind != 'offset' and (command.offset_invoice_id or command.offset_invoice_version):
+        raise HTTPException(422, 'Eine Zielrechnung ist nur für die Verrechnung zulässig.')
+    from core import budget_year
+    if command.booking_date > budget_year.today() or (invoice.invoice_date and command.booking_date < invoice.invoice_date.date()):
+        raise HTTPException(422, 'Das Buchungsdatum muss zwischen Rechnungsdatum und heute liegen.')
+    value = balance(db, invoice)
+    if value.correction_pending:
+        raise HTTPException(409, 'Zuerst den ausstehenden Korrekturversand bestätigen.')
+    if command.booking_date.year != budget_year.today().year and (
+            command.kind != 'payment' or command.amount < value.outstanding or invoice.is_archived):
+        raise HTTPException(422, 'Nur eine abschließende Zahlung darf ins Vorjahr zurückdatiert werden.')
+    target = None
+    overpayment = None
+    if command.kind == 'payment' or supplier:
+        allowed, reason = for_receiving_payment(db, invoice, actor)
+        if not allowed:
+            raise HTTPException(409, reason)
+        if not value.outstanding:
+            raise HTTPException(409, 'Für diese Rechnung ist kein Betrag mehr offen.')
+        if command.amount > value.outstanding:
+            if not outgoing_payment:
+                raise HTTPException(422, 'Die Zahlung überschreitet den noch offenen Betrag.')
+            if not command.confirm_overpayment:
+                raise HTTPException(422, 'Bitte bestätigen, dass der höhere Betrag tatsächlich eingegangen ist.')
+            overpayment = command.amount - value.outstanding
+        if supplier and invoice.cash_paid_amount is None:
+            invoice.expense_reduction = command.expense_reduction is True
+        invoice.cash_paid_amount = value.paid + (command.amount if command.kind == 'payment' else 0)
+    else:
+        manual_maximum = manual_refundable(db, invoice, value)
+        if command.amount > manual_maximum:
+            raise HTTPException(422, 'Der Ausgleich überschreitet das noch offene Guthaben.')
+    if command.kind == 'offset':
+        target = validate_invoice_access(db, command.offset_invoice_id, actor, True, for_update=True)
+        check_revision(target, str(command.offset_invoice_version))
+        if not offset_candidate(db, invoice, target, actor) or command.amount > balance(db, target).outstanding:
+            raise HTTPException(422, 'Die Zielrechnung muss einen ausreichenden offenen Betrag für dieselbe Partei und Währung haben.')
+        if target.invoice_date and command.booking_date < target.invoice_date.date():
+            raise HTTPException(422, 'Das Buchungsdatum liegt vor dem Datum der Verrechnungsrechnung.')
+    if command.kind == 'payment':
+        cancel_stale_reminders(db, invoice)
+    if target:
+        cancel_stale_reminders(db, target)
+    event = record_settlement(db, invoice, actor, command.kind, command.amount,
+                              command.booking_date, command.evidence, offset=target)
+    if supplier:
+        from core.supplier_credit import book
+        book(db, invoice, event, actor)
+    elif command.kind != 'payment' and not invoice.is_outgoing:
+        apply_incoming_settlement(db, invoice, command.amount)
+        full = incoming_cases(db, invoice).filter_by(kind='storno', state='refund_pending').first()
+        if full:
+            full.version += 1
+            if not balance(db, invoice).refundable:
+                full.state, full.confirmed_at, full.confirmed_by = 'settled', utcnow(), actor
+                full.booking_date = command.booking_date
+    details = dict(id=event.id, kind=event.kind, amount=str(event.amount), booking_date=event.booking_date.isoformat(),
+                   offset_invoice_number=event.offset_number)
+    if supplier:
+        details['expense_reduction'] = invoice.expense_reduction
+    if overpayment is not None:
+        details['overpayment'] = str(overpayment)
+    record_invoice_change(db, invoice, actor, 'invoice.settlement_' + command.kind, correction=details, comment=command.evidence)
+    if target:
+        record_invoice_change(db, target, actor, 'invoice.settlement_offset_received',
+                              correction=details | {'source_invoice_number': invoice.invoice_number}, comment=command.evidence)
+        confirm_adjusted_closure(db, target, actor, command.booking_date)
+    if command.kind == 'payment' or supplier:
+        confirm_adjusted_closure(db, invoice, actor, command.booking_date, allow_refundable=overpayment is not None)
+    result = dict(balance=balance(db, invoice).payload(), version=invoice.version)
+    db.commit()
+    return result
+
+
+@router.get('/settlements')
+def settlements(page: int = Query(1, ge=1), direction: Literal['all', 'incoming', 'outgoing'] = 'all',
+                db: Session = Depends(get_db), claims=Depends(valid_access_token)):
+    if 'treasurer' not in roles_for(claims):
+        return {'items': [], 'total': 0, 'can_settle': False}
+    incoming = db.query(IncomingCancellation.original_invoice_id).filter(IncomingCancellation.original_invoice_id.is_not(None))
+    credits = db.query(OutgoingCredit.invoice_id).filter_by(state='issued')
+    full = db.query(OutgoingCancellation.invoice_id).filter(OutgoingCancellation.delivered_at.is_not(None))
+    offset_received = select(func.coalesce(func.sum(InvoiceSettlement.amount), 0)).where(
+        InvoiceSettlement.offset_invoice_id == Invoice.id).scalar_subquery()
+    overpaid = Invoice.is_outgoing.is_(True) & (
+        Invoice.cash_paid_amount + offset_received > func.coalesce(Invoice.payment_amount, Invoice.amount))
+    query = db.query(Invoice).options(load_only(Invoice.id, Invoice.version, Invoice.is_outgoing, Invoice.status,
+        Invoice.currency, Invoice.invoice_number, Invoice.supplier_name, Invoice.customer_name, Invoice.invoice_date,
+        Invoice.cash_paid_amount, Invoice.payment_amount, Invoice.amount)).filter(or_(
+        Invoice.id.in_(incoming), Invoice.id.in_(credits), Invoice.id.in_(full), overpaid))
+    if direction != 'all':
+        query = query.filter(Invoice.is_outgoing.is_(direction == 'outgoing'))
+    items = []
+    for invoice in query.order_by(Invoice.updated_at.desc(), Invoice.id):
+        value = balance(db, invoice)
+        remaining = manual_refundable(db, invoice, value)
+        if remaining > 0 and not value.correction_pending:
+            data = value.payload() | {'refundable': str(remaining)}
+            items.append(dict(id=invoice.id, version=invoice.version, is_outgoing=invoice.is_outgoing,
+                              number=invoice.invoice_number, party=counterparty(invoice), currency=invoice.currency,
+                              balance=data))
+    return {'items': items[(page - 1) * 25:page * 25], 'total': len(items), 'can_settle': True}

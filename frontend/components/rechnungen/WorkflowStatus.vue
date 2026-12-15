@@ -1,0 +1,800 @@
+<template>
+  <section class="workflow-panel" :aria-busy="isLoading" aria-label="Prüfung und Freigabe">
+    <header class="workflow-header">
+      <p>{{ supplierCredit ? 'Lieferantengutschrift ' + invoiceNumber : 'Rechnung #' + invoiceId + ' · ' + (nextStepInfo.isOutgoing ? 'Ausgangsrechnung' : 'Eingangsrechnung') }}</p>
+      <h2>Prüfung und Freigabe</h2>
+      <div v-if="menuAvailable" ref="workflowMenu" class="workflow-menu" @keydown.esc.stop="closeWorkflowMenu(true)">
+        <button type="button" class="workflow-menu-trigger" aria-label="Weitere Vorgangsaktionen" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><AppIcon name="more" /></button>
+        <div v-if="menuOpen" class="workflow-menu-items">
+          <NuxtLink v-if="creditEditLink" :to="creditEditLink" @click="closeWorkflowMenu()">Gutschrift überarbeiten</NuxtLink>
+          <button v-if="corrections?.can_create_credit" type="button" @click="openAction('credit')">Teilgutschrift erstellen</button>
+          <button v-if="corrections?.can_create_full_refund" type="button" @click="openAction('full-refund')">Stornorechnung erstellen</button>
+          <button v-if="corrections?.balance.tracked || corrections?.balance.correction_pending" type="button" @click="openAction('history')">Korrekturen und Zahlungen</button>
+          <button v-if="!closed && nextStepInfo.canCancel" type="button" class="workflow-cancel-action" @click="openAction('cancel')">Workflow abbrechen</button>
+        </div>
+      </div>
+    </header>
+    <div v-if="corrections && (corrections.balance.tracked || corrections.can_create_credit || corrections.can_record_payment)" class="workflow-balance">
+      <span>{{ Number(corrections.balance.refundable) ? 'Guthaben' : 'Offener Betrag' }}</span>
+      <strong>{{ invoiceMoney(Number(corrections.balance.refundable) ? corrections.balance.refundable : corrections.balance.outstanding, currency) }}</strong>
+    </div>
+    <p v-if="awaitingBudget" class="workflow-empty awaiting-budget">{{ supplierCredit ? 'Die Gutschrift' : 'Die Rechnung' }} wartet im Sekretariat auf eine Budgetzuordnung. Freigabe und Zahlung sind pausiert.</p>
+    <div v-else class="workflow-content">
+      <div class="workflow-section-heading">
+        <h3>Workflow-Schritte</h3><HelpHint label="Workflow-Schritte" :text="helpText" hover /><span class="workflow-progress">{{ progressLabel }}</span>
+      </div>
+      <p v-if="isLoading" class="workflow-empty" role="status">Prozessschritte werden geladen …</p>
+      <div v-else-if="error" class="error-box" role="alert">{{ error }} <button type="button" class="secondary-button" @click="loadWorkflowData">Erneut laden</button></div>
+      <p v-else-if="!workflowSteps.length" class="workflow-empty">Für diesen Vorgang sind keine Prozessschritte hinterlegt.</p>
+      <template v-else>
+        <p v-if="budgetControlError" class="error-box" role="alert">{{ budgetControlError }} <button type="button" class="secondary-button" @click="emit('status-changed')">Neu laden</button></p>
+        <p v-if="correctionError" class="error-box" role="alert">Korrekturen und Zahlungen konnten nicht geladen werden. <button type="button" class="secondary-button" @click="loadCorrections">Neu laden</button></p>
+        <div v-if="nextStepInfo.cancelled" class="workflow-cancellation" role="status">
+          <strong>Workflow abgebrochen</strong>
+          <p v-if="nextStepInfo.cancellationMode === 'internal'">Der Vorgang wurde intern beendet. Es wurde keine Stornorechnung versendet.</p>
+          <template v-else><p>Stornorechnung {{ nextStepInfo.cancellationNumber }} · {{ cancellationDeliveryLabel }}</p><button type="button" class="secondary-button" @click="cancellationPreview = true">Stornorechnung ansehen</button></template>
+        </div>
+        <p v-else-if="closed" class="workflow-result" :class="{ rejected: hasRejection }" role="status"><AppIcon :name="hasRejection ? 'close' : 'check'" />{{ hasRejection ? 'Vorgang abgelehnt' : 'Vorgang abgeschlossen' }}</p>
+        <p v-else-if="draft" class="workflow-empty" role="status">Die Rechnung ist wieder im Entwurf. Nach dem Speichern beginnt die Freigabe von vorn.</p>
+        <ol class="workflow-steps">
+          <template v-for="row in timeline" :key="row.key">
+          <li v-if="row.failure" class="workflow-step" :data-state="row.failure.resolution ? 'done' : 'current'">
+            <span class="workflow-step-icon" aria-hidden="true"><AppIcon :name="row.failure.resolution ? 'check' : 'mail'" /></span>
+            <div class="workflow-step-main delivery-issue">
+              <div class="workflow-step-heading">
+                <h4>E-Mail nicht zugestellt</h4>
+                <span class="workflow-step-status">{{ row.failure.resolution ? 'Geklärt' : row.failure.retry_id ? 'Vorgemerkt' : 'Offen' }}</span>
+              </div>
+              <p class="workflow-responsibility">{{ invoiceTimestamp(row.failure.at, 'Europe/Berlin') }} · {{ row.failure.recipient }}</p>
+              <p class="delivery-reason">{{ row.failure.reason }}</p>
+              <a class="report-file" :href="`/api/v1/inbox/invoices/${invoiceId}/originals/${row.failure.document_id}/file`">
+                <AppIcon name="download" /> Zustellbericht herunterladen (.eml)
+              </a>
+              <template v-if="row.failure.resolution">
+                <p class="delivery-result">{{ resolutionLabels[row.failure.resolution] }}</p>
+                <p v-if="row.failure.retry_recipient" class="delivery-reason">An {{ row.failure.retry_recipient }}</p>
+                <p v-if="row.failure.manual_note" class="delivery-reason">{{ row.failure.manual_note }}</p>
+                <p v-if="row.failure.resolved_at" class="workflow-responsibility">
+                  {{ invoiceTimestamp(row.failure.resolved_at, 'Europe/Berlin') }}<template v-if="row.failure.actor_name"> · {{ row.failure.actor_name }}</template>
+                </p>
+                <p v-if="row.failure.comment" class="delivery-reason">{{ row.failure.comment }}</p>
+              </template>
+              <p v-else-if="row.failure.retry_id || !nextStepInfo.canExecute" class="workflow-action-notice">
+                {{ nextStepInfo.permissionReason || 'Bestätigung durch den Mailserver ausstehend.' }}
+              </p>
+              <template v-else-if="!closed">
+                <button type="button" class="primary-button" :disabled="isExecuting || mailOpen" @click="manualMail = false; mailOpen = true">
+                  <AppIcon name="send" /> Rechnung erneut versenden
+                </button>
+                <details class="receipt">
+                  <summary>Rechnung bereits zugegangen?</summary>
+                  <form @submit.prevent="confirmReceipt">
+                    <label>Wie wurde der Zugang bestätigt? (Pflichtfeld)
+                      <textarea
+                        v-model="receiptComment" rows="3" maxlength="2000" required :disabled="isExecuting"
+                        placeholder="z. B. Empfang heute telefonisch bestätigt" />
+                    </label>
+                    <p v-if="receiptError" role="alert" class="error-box">{{ receiptError }}</p>
+                    <button class="secondary-button" type="submit" :disabled="isExecuting || !receiptComment.trim()">
+                      Zugang ohne erneuten Versand bestätigen
+                    </button>
+                  </form>
+                </details>
+              </template>
+            </div>
+          </li>
+          <li v-else-if="row.event" class="workflow-step" :data-state="correctionStep(row.event)">
+            <span class="workflow-step-icon" aria-hidden="true"><AppIcon :name="correctionStep(row.event) === 'rejected' ? 'close' : correctionStep(row.event) === 'pending' ? 'clock' : 'check'" /></span>
+            <div class="workflow-step-main">
+              <div class="workflow-step-heading"><h4>{{ eventTitle(row.event) }}</h4><span class="workflow-step-status">{{ creditDocuments[row.event.id]?.refund_invoice_id ? creditStatus(creditDocuments[row.event.id]!) : 'Erfolgt' }}</span></div>
+              <p class="workflow-responsibility">{{ eventDate(row.event) }}</p>
+              <p class="workflow-step-detail">{{ invoiceMoney(row.event.amount, currency) }}<template v-if="row.event.number"> · {{ row.event.number }}</template></p>
+              <NuxtLink
+                v-if="creditDocuments[row.event.id]?.refund_invoice_id" class="secondary-button"
+                :to="`/rechnungen/RechnungseingangEinzelansicht?id=${creditDocuments[row.event.id]?.refund_invoice_id}`">Freigabevorgang öffnen</NuxtLink>
+              <RechnungenInvoiceCreditPdf
+                v-if="row.event.kind === 'credit' && creditDocuments[row.event.id]"
+                :invoice-id="invoiceId" :credit="creditDocuments[row.event.id]!" :label="creditDocuments[row.event.id]?.kind === 'storno' ? 'Stornorechnung ansehen' : 'Teilgutschrift ansehen'" />
+            </div>
+          </li>
+          <li v-else-if="row.step" class="workflow-step" :data-state="stepState(row.step)" :class="{ 'budget-exception-step':row.step.budget_control && isCurrentStep(row.step), 'budget-rejected-step':row.step.rejected }" :aria-current="isCurrentStep(row.step) ? 'step' : undefined">
+            <span class="workflow-step-icon" aria-hidden="true"><AppIcon v-if="stepState(row.step) === 'rejected' || stepState(row.step) === 'cancelled'" name="close" /><AppIcon v-else-if="row.step.completed" name="check" /><AppIcon v-else-if="row.step.budget_control" name="lock" /><AppIcon v-else-if="isCurrentStep(row.step)" name="arrow" /><template v-else>{{ row.step.step_position }}</template></span>
+            <div class="workflow-step-main">
+              <div class="workflow-step-heading"><h4 :title="row.step.description">{{ stepTitle(row.step) }}</h4><span class="workflow-step-status">{{ stateLabel(row.step) }}</span></div>
+              <p class="workflow-responsibility">{{ workflowRole(row.step) }}</p>
+              <p v-if="workflowDetail(row.step) && !(supplierCredit && ['MARK_AS_PAID','PAID'].includes(row.step.step_id))" class="workflow-step-detail">{{ workflowDetail(row.step) }}</p>
+              <WorkflowStepEvidence :entries="evidence(row.step)" />
+              <p v-if="isCurrentStep(row.step) && !row.step.budget_control && actionCopy(row.step)" class="workflow-action-copy">{{ actionCopy(row.step) }}</p>
+              <template v-if="isCurrentStep(row.step) && !row.step.budget_control">
+                <p v-if="blockedActionReason" class="workflow-action-notice" role="status"><AppIcon name="clock" />{{ blockedHint }}</p>
+                <RechnungenInvoiceSettlementForm
+                  v-if="creditPayment && corrections?.can_record_payment && !budgetControlError && !closed"
+                  :key="invoiceId + ':' + version + ':' + corrections.balance.outstanding"
+                  :invoice-id="invoiceId" :version="version" :currency="currency" :maximum="corrections.balance.outstanding"
+                  :document-date="documentDate" :budget-start-date="budgetStartDate"
+                  payment review-payment supplier-credit :expense-reduction="expenseReduction" :booking-locked="corrections.balance.tracked"
+                  :budget-label="budgetLabel" @busy="paymentBusy = $event" @saved="correctionChanged" />
+                <label v-if="shouldShowActionButtons && showPaymentDate" class="form-field">Bezahldatum
+                  <input
+                    v-model="paymentDate" type="date" required :min="(Number(todayBerlin.slice(0,4))-1) + '-01-01'" :max="todayBerlin"
+                    :aria-invalid="!!dateError" :aria-describedby="dateError ? dateErrorId : undefined" :disabled="isExecuting || isCompleting">
+                  <small v-if="dateError" :id="dateErrorId" class="field-error" role="alert">{{ dateError }}</small>
+                </label>
+                <ActionCommentField v-if="shouldShowActionButtons" v-model="actionComment" :disabled="isExecuting || isCompleting || isDeclining" />
+                <WorkflowActions v-if="shouldShowActionButtons" v-model:open="showSecondaryActions" :primary="primaryButtonAction" :secondary="secondaryButtonActions" :busy="isExecuting || isCompleting || isDeclining" />
+              </template>
+              <p v-if="awaitingDelivery && row.step.step_id === 'SENT2CUSTOMER'" class="workflow-action-notice"><AppIcon name="clock" />Bestätigung durch den Mailserver ausstehend.</p>
+              <button
+                v-if="!mailOpen && nextStepInfo.canReturn && isCurrentStep(row.step)"
+                type="button" class="draft-button" :disabled="isExecuting || returning" @click="openDraft(version)">
+                <AppIcon name="undo" />Zurück zum Entwurf
+              </button>
+              <BudgetInvoiceControl v-if="row.step.budget_control && isCurrentStep(row.step) && budgetControl" :invoice-id="invoiceId" :control="budgetControl" @updated="budgetDecisionChanged" />
+            </div>
+          </li>
+          </template>
+        </ol>
+      </template>
+    </div>
+    <footer v-if="workflowSteps[0]?.process_version_number" class="workflow-footer"><AppIcon name="check" />Prozessversion {{ workflowSteps[0].process_version_number }} · signiert</footer>
+    <Teleport to="body"><div v-if="notification.show" class="workflow-notification" :class="notification.type" :role="notification.type === 'error' ? 'alert' : 'status'"><AppIcon :name="notification.type === 'error' ? 'alert' : 'check'" /><span>{{ notification.message }}</span><button type="button" aria-label="Meldung schließen" @click="notification.show=false"><AppIcon name="close" /></button></div></Teleport>
+  </section>
+  <InvoiceMailComposer
+    v-if="mailOpen && (openFailure || currentStep)" v-model:comment="actionComment" :invoice-id="invoiceId"
+    :manual="manualMail" :invoice-number="invoiceNumber" :customer-name="customerName" :version="version"
+    :lead-approved="leadApproved" :step-id="openFailure ? 'SENT2CUSTOMER' : currentStep!.step_id"
+    :failure-id="openFailure?.message_id" :can-return="!openFailure && nextStepInfo.canReturn"
+    @close="mailClosed" @sent="mailSent" @return-to-draft="openDraft" />
+  <RechnungenInvoiceWorkflowDialog
+    v-if="draftVersion" title="Zurück zum Entwurf?" :invoice-number="invoiceNumber"
+    :busy="returning" @close="draftVersion = undefined">
+    <div class="draft-confirmation">
+      <p>Sie können die Rechnung anschließend bearbeiten. Beim erneuten Einreichen müssen alle erforderlichen Freigaben neu erteilt werden.</p>
+      <p class="draft-tip"><AppIcon name="info" />Bei aktiviertem E-Mail-Versand können Sie die Adresse im Versanddialog ändern. Die Freigabe bleibt dabei erhalten.</p>
+      <p v-if="draftError" class="error-box" role="alert">{{ draftError }}</p>
+      <button type="button" class="primary-button" :disabled="returning" @click="returnToDraft">{{ returning ? 'Wird zurückgesetzt …' : 'Als Entwurf bearbeiten' }}</button>
+      <button type="button" class="secondary-button" :disabled="returning" @click="draftVersion = undefined">Abbrechen</button>
+    </div>
+  </RechnungenInvoiceWorkflowDialog>
+  <InvoiceCancellationDialog v-if="!closed && activeAction === 'cancel'" :invoice-id="invoiceId" @close="closeAction" @cancelled="correctionChanged" />
+  <RechnungenInvoicePreviewDialog
+    v-if="cancellationPreview" :title="`Stornorechnung ${nextStepInfo.cancellationNumber}`"
+    :pdf-url="`${cancellationBase}/pdf`" :xml-url="`${cancellationBase}/xml`" close-label="Schließen" @close="cancellationPreview = false" />
+  <RechnungenInvoiceCreditDialog
+    v-if="(activeAction === 'credit' || activeAction === 'full-refund') && corrections" :invoice-id="invoiceId" :invoice-number="invoiceNumber"
+    :full="activeAction === 'full-refund'" :requires-approval="corrections.needs_refund_approval"
+    :version="version" :currency="currency" :positions="corrections.positions" :balance="corrections.balance" :default-intro="corrections.intro || ''" @close="closeAction" @saved="correctionChanged" />
+  <RechnungenInvoiceWorkflowDialog v-if="activeAction === 'payment' && corrections" title="Zahlung erfassen" :invoice-number="invoiceNumber" :busy="paymentBusy" @close="closeAction">
+    <RechnungenInvoiceSettlementForm
+      :invoice-id="invoiceId" :version="version" :currency="currency" :maximum="corrections.balance.outstanding"
+      :document-date="documentDate" :budget-start-date="budgetStartDate"
+      payment review-payment @busy="paymentBusy = $event" @saved="correctionChanged" />
+  </RechnungenInvoiceWorkflowDialog>
+  <RechnungenInvoiceWorkflowDialog v-if="activeAction === 'history'" title="Korrekturen und Zahlungen" :invoice-number="invoiceNumber" @close="closeAction">
+    <RechnungenInvoiceCorrections :invoice-id="invoiceId" :version="version" :currency="currency" outgoing @changed="correctionChanged" />
+  </RechnungenInvoiceWorkflowDialog>
+</template>
+
+<script setup lang="ts">
+import { describeNextStep } from "~/services/workflowService";
+import InvoiceMailComposer from './InvoiceMailComposer.vue';
+import InvoiceCancellationDialog from './InvoiceCancellationDialog.vue';
+import ActionCommentField from './ActionCommentField.vue';
+import WorkflowStepEvidence from './WorkflowStepEvidence.vue';
+import WorkflowActions from './WorkflowActions.vue';
+import HelpHint from '../HelpHint.vue';
+import { workflowTitle, workflowRole, workflowDetail, workflowStepState, workflowStateLabel, workflowActionCopy, workflowEvidence, workflowHelp } from '~/utils/workflowPresentation';
+
+import { ref, onMounted, onBeforeUnmount, computed, watch, useId } from "vue";
+import { berlinDay, paymentDateError } from '~/utils/paymentDates';
+import { projectBudgetWorkflow, type DisplayWorkflowStep } from '~/utils/budgetWorkflow';
+import type { InvoiceBudgetControl } from '~/types/budgetMonitoring';
+import type { CorrectionEvent, InvoiceCorrections } from '~/types/invoiceCorrection';
+import { creditStatus, invoiceDate, invoiceMoney, invoiceTimestamp } from '~/utils/invoiceDisplay';
+import {
+  useWorkflowService,
+  type WorkflowStep, type DeliveryFailure,
+} from "~/services/workflowService";
+const mailOpen = ref(false);
+const manualMail = ref(false);
+type WorkflowAction = 'credit' | 'full-refund' | 'payment' | 'history' | 'cancel';
+const activeAction = ref<WorkflowAction>();
+const paymentBusy = ref(false);
+const workflowMenu = ref<HTMLElement>();
+const menuOpen = ref(false);
+function closeWorkflowMenu(restoreFocus = false) {
+  menuOpen.value = false;
+  if (restoreFocus) workflowMenu.value?.querySelector('button')?.focus();
+}
+function openAction(action: WorkflowAction) {
+  closeWorkflowMenu();
+  activeAction.value = action;
+}
+async function closeAction() {
+  const action = activeAction.value;
+  paymentBusy.value = false;
+  activeAction.value = undefined;
+  await nextTick();
+  if (action !== 'payment') workflowMenu.value?.querySelector('button')?.focus();
+}
+function menuPointerDown(event: PointerEvent) {
+  const menu = workflowMenu.value;
+  if (menuOpen.value && event.target instanceof Node && !menu?.contains(event.target)) {
+    closeWorkflowMenu();
+  }
+}
+function menuFocusIn(event: FocusEvent) {
+  const target = event.target;
+  if (menuOpen.value && target instanceof HTMLElement && target !== document.body && !workflowMenu.value?.contains(target)) {
+    closeWorkflowMenu();
+  }
+}
+const actionComment = ref('');
+const dateErrorId = useId();
+const todayBerlin = ref(berlinDay());
+const paymentDate = ref(todayBerlin.value);
+const emit = defineEmits<{ 'status-changed': []; 'corrections-loaded': [InvoiceCorrections] }>();
+function mailSent() {
+  // InvoiceDetail remounts this panel with the new invoice version and its
+  // delivery state. Don't combine the next steps with stale delivery props.
+  isLoading.value = true;
+  mailOpen.value = false;
+  actionComment.value = '';
+  emit('status-changed');
+}
+async function mailClosed() { mailOpen.value = false; await loadWorkflowData(); emit("status-changed"); }
+async function correctionChanged() {
+  actionComment.value = '';
+  await closeAction();
+  await loadWorkflowData();
+  emit('status-changed');
+}
+const cancellationPreview = ref(false);
+const cancellationBase = computed(() => `/api/v1/workflows/invoice/${props.invoiceId}/cancellation-document`);
+
+// Props
+const props = defineProps<{
+  invoiceId: string;
+  invoiceNumber: string;
+  documentDate?: string;
+  budgetStartDate?: string;
+  customerName?: string | null;
+  draft?: boolean;
+  awaitingDelivery?: boolean;
+  version: number;
+  currency: string;
+  outgoing: boolean;
+  closed?: boolean;
+  supplierCredit?: boolean;
+  creditEditLink?: string;
+  awaitingBudget?: boolean;
+  expenseReduction?: boolean;
+  budgetLabel?: string;
+  paymentMethod?: 'transfer' | 'direct_debit';
+  budgetControl?: InvoiceBudgetControl | null;
+  budgetControlError?: string;
+}>();
+
+// State
+const nativeSteps = ref<WorkflowStep[]>([]);
+const deliveryFailures = ref<DeliveryFailure[]>([]);
+const openFailure = computed(() => deliveryFailures.value.find(item => !item.resolution));
+const receiptComment = ref(''), receiptError = ref('');
+async function confirmReceipt() {
+  const step = nativeSteps.value.find(item => item.step_id === 'SENT2CUSTOMER' && item.completed);
+  if (!step || !openFailure.value || isExecuting.value || !receiptComment.value.trim()) return;
+  isExecuting.value = true;
+  receiptError.value = '';
+  try {
+    await $fetch(`/api/v1/workflows/invoice/${props.invoiceId}/redeliver`, {
+      method:'POST', retry:0, body:{ expected_invoice_version:props.version, expected_step_id:step.step_id,
+        expected_step_position:step.step_position, failure_id:openFailure.value.message_id,
+        received:true, comment:receiptComment.value.trim() },
+    });
+    receiptComment.value = '';
+    mailSent();
+  } catch (e) {
+    const detail = (e as { data?: { detail?: unknown } }).data?.detail;
+    receiptError.value = typeof detail === 'string' ? detail : 'Zugang konnte nicht bestätigt werden. Bitte erneut prüfen.';
+  } finally { isExecuting.value = false; }
+}
+const resolutionLabels = {
+  received:'Zugang ohne erneuten Versand bestätigt',
+  manual:'Anderweitiger Versand dokumentiert',
+  email:'Erneuter Versand vom Mailserver bestätigt',
+};
+const leadApproved = computed(() => nativeSteps.value.some(step => step.step_id === 'LEAD_APPROVAL' && step.completed));
+const workflowSteps = computed(() => projectBudgetWorkflow(nativeSteps.value, props.budgetControl));
+const boardStepActive = computed(() => workflowSteps.value.find(step => !step.completed)?.budget_control === true);
+async function budgetDecisionChanged() { await loadWorkflowData(); emit('status-changed'); }
+const isLoading = ref(false);
+const isExecuting = ref(false);
+const isDeclining = ref(false);
+const isCompleting = ref(false);
+const error = ref<string | null>(null);
+const showSecondaryActions = ref(false);
+const corrections = ref<InvoiceCorrections>();
+const creditDocuments = computed(() => Object.fromEntries((corrections.value?.credits || []).map(credit => [credit.id, credit])));
+const canRecordPayment = computed(() => props.outgoing && corrections.value?.can_record_payment === true);
+const correctionError = ref(false);
+const correctionBase = computed(() => `/api/v1/invoice-corrections/invoice/${props.invoiceId}`);
+const menuAvailable = computed(() => !isLoading.value && !error.value && (
+  props.creditEditLink || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
+  corrections.value?.balance.tracked || corrections.value?.balance.correction_pending));
+let correctionPoll: ReturnType<typeof setTimeout> | undefined;
+let disposed = false;
+
+async function loadCorrections() {
+  if (!props.outgoing && !props.supplierCredit) return;
+  clearTimeout(correctionPoll);
+  correctionError.value = false;
+  const pending = corrections.value?.balance.correction_pending;
+  try {
+    const result = await $fetch<InvoiceCorrections>(correctionBase.value);
+    if (disposed) return;
+    corrections.value = result;
+    emit('corrections-loaded', result);
+    if (result.balance.correction_pending) correctionPoll = setTimeout(loadCorrections, 8000);
+    else if (pending) emit('status-changed');
+  } catch { if (!disposed) correctionError.value = true; }
+}
+
+// Enhanced state for better UX
+const nextStepInfo = ref({
+  permissionReason: "",
+  canExecute: false,
+  canDecline: false,
+  canComplete: false,
+  canReturn: false,
+  canCancel: false,
+  cancelled: false,
+  cancellationMode: '',
+  cancellationNumber: '',
+  cancellationDeliveryState: '',
+  nextStepLabel: "Nächsten Schritt ausführen",
+  declineLabel: "Workflow abbrechen",
+  completeLabel: "Als abgeschlossen markieren",
+  isOutgoing: false,
+});
+
+// Notification
+const notification = ref({
+  show: false,
+  message: "",
+  type: "success" as "success" | "error" | "info",
+});
+
+// Services
+const workflowService = useWorkflowService();
+const draftVersion = ref<number>();
+const returning = ref(false);
+const draftError = ref('');
+function openDraft(version: number) {
+  draftError.value = '';
+  draftVersion.value = version;
+}
+async function returnToDraft() {
+  if (!draftVersion.value || returning.value || !nextStepInfo.value.canReturn) return;
+  returning.value = true;
+  try {
+    await workflowService.returnToDraft(props.invoiceId, draftVersion.value);
+    draftVersion.value = undefined;
+    mailOpen.value = false;
+    actionComment.value = '';
+    emit('status-changed');
+    await navigateTo('/rechnungen/NeueRechnung?id=' + props.invoiceId);
+  } catch (e) {
+    draftError.value = (e as Error).message || 'Die Rechnung konnte nicht zurückgesetzt werden. Bitte laden Sie den Vorgang neu.';
+  } finally { returning.value = false; }
+}
+
+// Computed properties
+const isWorkflowCompleted = computed(() => {
+  return (
+    workflowSteps.value.length > 0 &&
+    workflowSteps.value.every((step) => step.completed)
+  );
+});
+
+const shouldShowActionButtons = computed(() => {
+  if (boardStepActive.value || props.budgetControlError || isLoading.value || (props.closed || isWorkflowCompleted.value)) {
+    return false;
+  }
+
+  return !!primaryButtonAction.value || secondaryButtonActions.value.length > 0;
+});
+const cancellationDeliveryLabel = computed(() => ({ sent: 'Versand vom Mailserver bestätigt', queued: 'Zum Versand vorgemerkt',
+  sending: 'Versand läuft', uncertain: 'Versand ungeklärt – bitte den Postausgang prüfen' }[nextStepInfo.value.cancellationDeliveryState] || 'Versandstatus im Postausgang prüfen'));
+
+const currentStep = computed<WorkflowStep | undefined>(() => {
+  if (isWorkflowCompleted.value) return undefined;
+  return workflowSteps.value.find((step) => isCurrentStep(step));
+});
+watch([() => props.invoiceId, () => currentStep.value?.step_id, () => currentStep.value?.step_position], () => {
+  actionComment.value = '';
+  todayBerlin.value = berlinDay();
+  paymentDate.value = todayBerlin.value;
+});
+const paymentStep = computed(() => ['MARK_AS_PAID', 'PAID', 'PROCESS_CLOSED'].includes(currentStep.value?.step_id || ''));
+const creditPayment = computed(() => props.supplierCredit && paymentStep.value && !boardStepActive.value);
+const showPaymentDate = computed(() => !creditPayment.value && !canRecordPayment.value && (paymentStep.value && nextStepInfo.value.canExecute ||
+  !props.outgoing && nextStepInfo.value.canComplete && !isGenericExecuteStep.value));
+const dateError = computed(() => showPaymentDate.value ? paymentDateError(paymentDate.value, todayBerlin.value, props) : '');
+const blockedActionReason = computed(() => !boardStepActive.value && !isLoading.value && !error.value && !props.closed && currentStep.value &&
+  !nextStepInfo.value.cancelled && !nextStepInfo.value.canExecute && !nextStepInfo.value.canComplete && !canRecordPayment.value
+  ? nextStepInfo.value.permissionReason : '');
+const legacyProcess = computed(() => workflowSteps.value.some(step => ['PENDIG', 'SEND2CHECK', 'SEND2CHECK51', 'ASSIGNED', 'INVOICE_OK', 'INVOICE_OK_NOTIFY'].includes(step.step_id)));
+
+const isAwaitingPaymentStep = computed(() => currentStep.value?.step_id === 'REMINDER_1_SENT');
+const isFirstReminderSent = computed(() => workflowSteps.value.some(step => step.step_id === 'REMINDER_1_SENT' && step.completed));
+const isSecondReminderStep = computed(() => currentStep.value?.step_id === 'REMINDER_2_SENT');
+const isDunningProcedureStep = computed(() => currentStep.value?.step_id === 'DUNNING');
+
+const isGenericExecuteStep = computed(() =>
+  !boardStepActive.value && nextStepInfo.value.canExecute && !!currentStep.value &&
+  !['REMINDER_1_SENT', 'REMINDER_2_SENT', 'DUNNING', 'PROCESS_CLOSED'].includes(currentStep.value.step_id)
+);
+const primaryButtonAction = computed(() => {
+  if (creditPayment.value) return undefined;
+  if (canRecordPayment.value) {
+    return {
+      label: 'Zahlung erfassen',
+      handler: () => openAction('payment'),
+      disabled: paymentBusy.value,
+      loading: false,
+    };
+  }
+  if (isGenericExecuteStep.value) {
+    const disabled = isExecuting.value || !nextStepInfo.value.canExecute || !!dateError.value;
+    return {
+      label: isExecuting.value
+        ? "Wird verarbeitet..."
+        : currentStep.value?.step_id === 'SENT2CUSTOMER' ? 'Rechnung versenden' :
+          props.supplierCredit && currentStep.value?.step_id === 'BUDGET_APPROVAL' && nextStepInfo.value.nextStepLabel === 'Zur Zahlung freigeben' ? 'Gutschrift freigeben' : nextStepInfo.value.nextStepLabel,
+      handler: handleExecuteNextStep,
+      disabled,
+      loading: isExecuting.value,
+      tooltip:
+        disabled && !nextStepInfo.value.canExecute
+          ? "Sie haben keine Berechtigung, diesen Workflow-Schritt auszuführen"
+          : undefined,
+    };
+  }
+  if (!props.outgoing && nextStepInfo.value.canComplete) {
+    const disabled = isCompleting.value || !nextStepInfo.value.canComplete || !!dateError.value;
+    return {
+      label: isCompleting.value
+        ? "Wird abgeschlossen..."
+        : "Rechnung als bezahlt markieren",
+      handler: handleCompleteWorkflow,
+      disabled,
+      loading: isCompleting.value,
+      tooltip:
+        disabled && !nextStepInfo.value.canComplete
+          ? "Sie haben keine Berechtigung, die Rechnung als bezahlt zu markieren"
+          : undefined,
+    };
+  }
+  return undefined;
+});
+
+const secondaryButtonActions = computed(() => {
+  const actions = [];
+  if (nextStepInfo.value.canExecute && ['REMINDER_1_SENT', 'REMINDER_2_SENT'].includes(currentStep.value?.step_id || '')) {
+    actions.push({ label: 'Zahlungserinnerung anderweitig versenden',
+      description: 'Dokumente herunterladen und den tatsächlichen Versand dokumentieren',
+      handler: () => { closeSecondaryActions(); manualMail.value = true; mailOpen.value = true; }, disabled: isExecuting.value, loading: false,
+      iconPath: 'M5 12h14m-6-6 6 6-6 6', iconColor: 'text-blue-600', tooltip: undefined });
+  }
+
+  // Zeige "2. Erinnerung senden" immer, wenn der aktuelle Step die Aktion ist
+  if (isSecondReminderStep.value && nextStepInfo.value.canExecute) {
+    actions.push({
+      label: isExecuting.value ? "Wird gesendet..." : "2. Erinnerung senden",
+      description: "Zweite Mahnung an den Kunden schicken",
+      handler: handleExecuteNextStep,
+      disabled: isExecuting.value,
+      loading: isExecuting.value,
+      iconPath: "M13 7l5 5m0 0l-5 5m5-5H6",
+      iconColor: "text-blue-600",
+      tooltip: isExecuting.value ? "Aktion läuft..." : undefined,
+    });
+  }
+
+  // Zeige "Mahnverfahren einleiten" immer, wenn der aktuelle Step die Aktion ist
+  if (isDunningProcedureStep.value && nextStepInfo.value.canExecute) {
+    actions.push({
+      label: isExecuting.value ? "Wird eingeleitet..." : "Mahnverfahren dokumentieren",
+      description: "Ein außerhalb der App eingeleitetes Mahnverfahren dokumentieren",
+      handler: handleExecuteNextStep,
+      disabled: isExecuting.value,
+      loading: isExecuting.value,
+      iconPath: "M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4",
+      iconColor: "text-red-600",
+      tooltip: isExecuting.value ? "Aktion läuft..." : undefined,
+    });
+  }
+
+  // Vor der 1. Mahnung: "1. Erinnerung senden" als Option
+  if (isAwaitingPaymentStep.value && nextStepInfo.value.canExecute && !isFirstReminderSent.value) {
+    actions.push({
+      label: isExecuting.value ? "Wird gesendet..." : "1. Erinnerung senden",
+      description: "Mahnung an den Kunden schicken",
+      handler: handleExecuteNextStep,
+      disabled: isExecuting.value,
+      loading: isExecuting.value,
+      iconPath: "M13 7l5 5m0 0l-5 5m5-5H6",
+      iconColor: "text-blue-600",
+      tooltip: isExecuting.value ? "Aktion läuft..." : undefined,
+    });
+  }
+
+  if (!nextStepInfo.value.isOutgoing && nextStepInfo.value.canDecline) {
+    const disabled = isDeclining.value || !nextStepInfo.value.canDecline;
+    actions.push({
+      label: isDeclining.value
+        ? "Wird abgebrochen..."
+        : props.supplierCredit ? 'Gutschrift ablehnen' : nextStepInfo.value.declineLabel,
+      description: "Workflow vorzeitig beenden",
+      handler: handleDeclineWorkflow,
+      disabled,
+      loading: isDeclining.value,
+      iconPath: "M6 18L18 6M6 6l12 12",
+      iconColor: "text-red-600",
+      tooltip:
+        disabled && !nextStepInfo.value.canDecline
+          ? "Sie haben keine Berechtigung, den Workflow abzubrechen"
+          : undefined,
+    });
+  }
+
+  return actions;
+});
+
+const visibleWorkflowSteps = computed(() => {
+  if (workflowSteps.value.length === 0) return [];
+  if (props.closed) return workflowSteps.value.filter(step => step.completed);
+
+  return workflowSteps.value;
+});
+
+type TimelineRow = { key: string; when: string; step?: DisplayWorkflowStep; event?: CorrectionEvent; failure?: DeliveryFailure };
+function instantKey(value: string) {
+  const stamp = new Date(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : value + 'Z');
+  return Number.isNaN(stamp.getTime()) ? '' : berlinDay(stamp) + '|' + stamp.toISOString();
+}
+function eventKey(event: CorrectionEvent) {
+  if (event.kind === 'credit') return instantKey(event.date);
+  const recorded = event.recorded_at ? instantKey(event.recorded_at) : '';
+  return recorded.startsWith(event.date + '|') ? recorded : event.date + '|~' + recorded;
+}
+const timeline = computed(() => {
+  const steps: TimelineRow[] = visibleWorkflowSteps.value.map(step => ({
+    key: step.step_id + ':' + step.step_position, when: step.completed_at ? instantKey(step.completed_at) : '', step,
+  }));
+  const events = corrections.value?.timeline || [];
+  if (!events.length && !deliveryFailures.value.length) return steps;
+  const done = steps.filter(row => row.step?.completed);
+  done.push(...events.map(event => ({ key: event.kind + ':' + event.id, when: eventKey(event), event })));
+  done.push(...deliveryFailures.value.map(failure => ({ key:'report:' + failure.message_id, when:instantKey(failure.at), failure })));
+  done.sort((a, b) => a.when < b.when ? -1 : a.when > b.when ? 1 : 0);
+  return [...done, ...steps.filter(row => !row.step?.completed)];
+});
+function eventTitle(event: CorrectionEvent) {
+  const credit = creditDocuments.value[event.id];
+  if (credit?.refund_invoice_id) return credit.kind === 'storno' ? 'Vollstorno zur Rückzahlung' : 'Teilgutschrift zur Rückzahlung';
+  if (event.kind === 'payment') {
+    return Number(event.amount) < Number(corrections.value?.balance.original) ? 'Teilzahlung erfasst' : 'Zahlung erfasst';
+  }
+  return { credit: 'Teilstorno ausgelöst', refund: 'Rückzahlung erfasst', offset: 'Verrechnung erfasst' }[event.kind];
+}
+function correctionStep(event: CorrectionEvent) {
+  const credit = creditDocuments.value[event.id];
+  if (credit?.refund_status === 'rejected') return 'rejected';
+  return credit?.refund_invoice_id && credit.refund_status !== 'PAID' ? 'pending' : 'done';
+}
+const eventDate = (event: CorrectionEvent) => event.kind === 'credit' ? invoiceTimestamp(event.date, 'Europe/Berlin') : invoiceDate(event.date);
+
+const isCurrentStep = (step: WorkflowStep): boolean => {
+  return !openFailure.value && !props.closed && !props.draft && !props.awaitingDelivery && step === workflowSteps.value.find(candidate => !candidate.completed);
+};
+
+
+const helpText = computed(() => workflowHelp({outgoing:nextStepInfo.value.isOutgoing,
+  directDebit:props.paymentMethod === 'direct_debit',budgetLock:!!(props.budgetControl?.rows.length || props.budgetControl?.history.length || props.budgetControl?.rejection),legacy:legacyProcess.value}));
+const hasRejection = computed(() => workflowSteps.value.some(step => step.rejected || step.step_id === 'DECLINED'));
+const progressLabel = computed(() => nextStepInfo.value.cancelled ? 'Beendet' : hasRejection.value ? 'Abgelehnt' :
+  props.closed && !isWorkflowCompleted.value ? 'Abgeschlossen' : `${workflowSteps.value.filter(step => step.completed).length} / ${workflowSteps.value.length}`);
+const stepState = (step:DisplayWorkflowStep) => workflowStepState(step,isCurrentStep(step));
+const stateLabel = (step:DisplayWorkflowStep) => props.awaitingDelivery && step.step_id === 'SENT2CUSTOMER' ? 'Vorgemerkt' : workflowStateLabel(step,isCurrentStep(step));
+const stepTitle = (step:DisplayWorkflowStep) =>
+  props.supplierCredit && step.step_id === 'BUDGET_APPROVAL' ? 'Gutschrift freigeben' :
+  props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? 'Ausgleich durch die Kasse' : workflowTitle(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
+const actionCopy = (step:DisplayWorkflowStep) => props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? '' : workflowDetail(step) && props.paymentMethod !== 'direct_debit' ? '' : workflowActionCopy(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
+const evidence = (step:DisplayWorkflowStep) => {
+  const entries = workflowEvidence(step,props.budgetControl);
+  return (props.awaitingDelivery || deliveryFailures.value.length > 0) && step.step_id === 'SENT2CUSTOMER'
+    ? entries.map(entry => ({ ...entry, label:'Versand beauftragt' })) : entries;
+};
+const blockedHint = computed(() => /^Keine der verknüpften|^Keine Berechtigung/.test(blockedActionReason.value || '')
+  ? 'Sie haben hier Lesezugriff. Die zuständige Person übernimmt diesen Schritt.' : blockedActionReason.value);
+
+const showNotification = (
+  message: string,
+  type: "success" | "error" | "info" = "success"
+) => {
+  notification.value = { show: true, message, type };
+  setTimeout(() => {
+    notification.value.show = false;
+  }, 4000);
+};
+
+const closeSecondaryActions = () => {
+  showSecondaryActions.value = false;
+};
+
+// Check for server acknowledgement of either an initial or repeat delivery.
+let deliveryPoll: ReturnType<typeof setTimeout> | undefined;
+async function checkDelivery(remaining = 6) {
+  if (disposed || (!props.awaitingDelivery && !openFailure.value?.retry_id)) return;
+  if (!activeAction.value) {
+    try {
+      const actions = await workflowService.checkActionRequired(props.invoiceId);
+      if (disposed) return;
+      if (!activeAction.value) {
+        if (actions.invoice_version && actions.invoice_version !== props.version) {
+          emit('status-changed');
+          return;
+        }
+        nextStepInfo.value = describeNextStep(nativeSteps.value, actions);
+      }
+    } catch { /* Keep the last known state until the next check. */ }
+  }
+  if (remaining > 1 && !disposed) deliveryPoll = setTimeout(() => checkDelivery(remaining - 1), 5000);
+}
+
+const loadWorkflowData = async () => {
+  isLoading.value = true;
+  error.value = null;
+
+  try {
+    const [steps, actionRequiredResponse] = await Promise.all([
+      workflowService.getWorkflowsForInvoice(props.invoiceId),
+      workflowService.checkActionRequired(props.invoiceId),
+      loadCorrections(),
+    ]);
+
+    nativeSteps.value = steps.sort(
+      (a, b) => a.step_position - b.step_position
+    );
+
+    deliveryFailures.value = actionRequiredResponse.delivery_failures || [];
+    if (openFailure.value?.retry_id) {
+      clearTimeout(deliveryPoll);
+      deliveryPoll = setTimeout(checkDelivery, 2500);
+    }
+    nextStepInfo.value = describeNextStep(steps, actionRequiredResponse);
+
+  } catch (e) {
+    error.value =
+      (e as Error)?.message || "Fehler beim Laden der Workflow-Daten";
+  } finally {
+    isLoading.value = false;
+  }
+};
+
+const handleExecuteNextStep = async () => {
+  if (dateError.value) return;
+  if (['SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT'].includes(workflowSteps.value.find(step => !step.completed)?.step_id || '')) { closeSecondaryActions(); manualMail.value = false; mailOpen.value = true; return; }
+  isExecuting.value = true;
+  closeSecondaryActions();
+
+  try {
+    const actionLabel = isAwaitingPaymentStep.value
+      ? "1. Erinnerung senden"
+      : nextStepInfo.value.nextStepLabel;
+    await workflowService.executeNextStep(props.invoiceId, nativeSteps.value.find(step => !step.completed), actionComment.value, showPaymentDate.value && paymentStep.value ? paymentDate.value : undefined);
+    actionComment.value = '';
+    showNotification(`${actionLabel} wurde erfolgreich ausgeführt`, "success");
+    await loadWorkflowData();
+    emit("status-changed");
+  } catch (e) {
+    const errorMessage =
+      (e as Error)?.message || "Fehler beim Ausführen des nächsten Schritts";
+    showNotification(errorMessage, "error");
+  } finally {
+    isExecuting.value = false;
+  }
+};
+
+const handleCompleteWorkflow = async () => {
+  if (dateError.value) return;
+  isCompleting.value = true;
+  closeSecondaryActions();
+
+  try {
+    await workflowService.completeWorkflow(props.invoiceId, workflowSteps.value[0]?.invoice_version, actionComment.value, showPaymentDate.value ? paymentDate.value : undefined);
+    actionComment.value = '';
+    showNotification(`Rechnung wurde als bezahlt markiert`, "success"); // Text angepasst
+    await loadWorkflowData();
+    emit("status-changed");
+  } catch (e) {
+    const errorMessage =
+      (e as Error)?.message || "Fehler beim Abschließen des Workflows";
+    showNotification(errorMessage, "error");
+  } finally {
+    isCompleting.value = false;
+  }
+};
+
+const handleDeclineWorkflow = async () => {
+  isDeclining.value = true;
+  closeSecondaryActions();
+
+  try {
+    await workflowService.declineWorkflow(props.invoiceId, workflowSteps.value[0]?.invoice_version, actionComment.value);
+    actionComment.value = '';
+    showNotification("Workflow wurde abgelehnt", "success");
+    await loadWorkflowData();
+    emit("status-changed");
+  } catch (e) {
+    const errorMessage =
+      (e as Error)?.message || "Fehler beim Ablehnen des Workflows";
+    showNotification(errorMessage, "error");
+  } finally {
+    isDeclining.value = false;
+  }
+};
+
+onMounted(() => {
+  document.addEventListener('pointerdown', menuPointerDown, true);
+  document.addEventListener('focusin', menuFocusIn);
+  if (props.awaitingBudget) return;
+  if (props.awaitingDelivery) deliveryPoll = setTimeout(checkDelivery, 2500);
+  return loadWorkflowData();
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  clearTimeout(deliveryPoll);
+  clearTimeout(correctionPoll);
+  document.removeEventListener('pointerdown', menuPointerDown, true);
+  document.removeEventListener('focusin', menuFocusIn);
+});
+</script>
+<style scoped>
+.delivery-issue {font-size:13px;line-height:1.55}
+.delivery-reason {margin:10px 0 6px;white-space:pre-wrap}
+.delivery-result {margin:12px 0 0;color:var(--success-text);font-weight:600}
+.report-file {display:inline-flex;align-items:center;gap:6px;color:var(--accent-text);padding:6px 0}
+.delivery-issue svg {width:15px;height:15px;flex-shrink:0}
+.delivery-issue button {width:100%;height:auto;min-height:44px;margin-top:12px;white-space:normal;line-height:1.45}
+.receipt {margin-top:8px}
+.receipt summary {padding:8px 0;cursor:pointer;color:var(--muted)}
+.receipt label {display:grid;gap:6px;font-weight:600}
+.receipt textarea {width:100%;resize:vertical;font:inherit;font-weight:400;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text)}
+
+.draft-button,.draft-tip {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px}
+.draft-button {width:100%;justify-content:center;min-height:44px;margin-top:6px;border-radius:8px}
+.draft-button:hover {background:var(--surface-hover);color:var(--text)}
+.draft-button svg,.draft-tip svg {flex:none;width:16px;height:16px}
+.draft-confirmation {display:grid;gap:14px;font-size:14px;line-height:1.55}
+.draft-tip {align-items:flex-start;padding:12px;background:var(--surface-subtle);border-radius:8px}
+.draft-tip svg {margin-top:2px}
+
+.workflow-panel{container:invoice-workflow/inline-size;min-width:0;max-width:100%;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere;box-shadow:0 5px 18px #17223308}.workflow-header{padding:20px 22px 18px;border-bottom:1px solid var(--line)}.workflow-header p{font-size:12px;line-height:1.6;color:var(--muted);margin:0 0 6px}.workflow-header h2{font-size:22px;line-height:1.35;letter-spacing:-.35px;font-weight:600;margin:0;color:var(--heading)}.workflow-content{padding:20px 22px 0}.workflow-section-heading{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:25px}.workflow-section-heading h3{margin:0;font-family:inherit;font-size:12px;letter-spacing:.055em;text-transform:uppercase;font-weight:600;line-height:1.5;color:var(--muted)}.workflow-progress{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}.workflow-steps{list-style:none;margin:0;padding:0}.workflow-step{position:relative;display:grid;grid-template-columns:23px minmax(0,1fr);gap:14px;padding-bottom:27px;min-width:0}.workflow-step:not(:last-child)::before{content:'';position:absolute;left:11px;top:26px;bottom:4px;width:1px;background:var(--line)}.workflow-step-icon{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;width:23px;height:23px;flex-shrink:0;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}.workflow-step-icon svg{width:13px;height:13px;flex-shrink:0}.workflow-step[data-state=done] .workflow-step-icon{background:var(--success-bg);border-color:transparent;color:var(--success-text)}.workflow-step[data-state=current] .workflow-step-icon{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.workflow-step[data-state=rejected] .workflow-step-icon,.workflow-step[data-state=cancelled] .workflow-step-icon{background:var(--danger-bg);border-color:var(--danger-line);color:var(--danger-text)}.workflow-step-main{padding-top:1px;min-width:0}.workflow-step[data-state=current] .workflow-step-main{padding:14px;margin:-4px -3px 0 -1px;border-radius:10px;background:var(--surface-subtle)}.workflow-step-heading{display:flex;align-items:baseline;gap:8px 12px;flex-wrap:wrap;justify-content:space-between;min-width:0}.workflow-step-heading h4{margin:0;font-family:inherit;font-size:15px;font-weight:600;line-height:1.5;letter-spacing:-.12px;color:var(--heading)}.workflow-step-status{font-size:11px;line-height:1.6;font-weight:500;white-space:nowrap;color:var(--muted)}.workflow-step[data-state=done] .workflow-step-status{color:var(--success-text)}.workflow-step[data-state=current] .workflow-step-status{color:var(--accent-text)}.workflow-step[data-state=rejected] .workflow-step-status,.workflow-step[data-state=cancelled] .workflow-step-status{color:var(--danger-text)}.workflow-responsibility{font-size:12px;line-height:1.6;color:var(--muted);margin:3px 0 0}.workflow-action-copy{font-size:12px;line-height:1.7;color:var(--muted);margin:12px 0 0}.workflow-action-notice{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.7;color:var(--muted);margin:14px 0 0}.workflow-action-notice svg{width:15px;height:15px;flex-shrink:0;margin-top:3px}.budget-exception-step[data-state=current] .workflow-step-main{background:var(--danger-bg);border:1px solid var(--danger-line);border-left:3px solid var(--danger-text)}.workflow-result{display:flex;gap:8px;align-items:center;margin:0 0 22px;font-size:13px;color:var(--success-text)}.workflow-result.rejected{color:var(--danger-text)}.workflow-result svg{width:16px;height:16px;flex-shrink:0}.workflow-cancellation{padding:14px;margin-bottom:22px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.7}.workflow-cancellation p{margin:6px 0}.workflow-cancellation button{margin-top:6px;font-size:12px}.workflow-empty{font-size:13px;color:var(--muted);padding-bottom:24px}.workflow-footer{display:flex;align-items:center;gap:7px;padding:15px 22px;border-top:1px solid var(--line);font-size:11px;line-height:1.6;color:var(--muted)}.workflow-footer svg{width:13px;height:13px;flex-shrink:0}.workflow-notification{position:fixed;right:20px;bottom:20px;z-index:1000;display:flex;gap:10px;align-items:flex-start;width:min(380px,calc(100vw - 40px));padding:15px;border:1px solid var(--success-line);border-radius:10px;background:var(--success-bg);color:var(--success-text);font-size:13px;line-height:1.6;box-shadow:0 5px 25px #0002}.workflow-notification.error{background:var(--danger-bg);color:var(--danger-text);border-color:var(--danger-line)}.workflow-notification>svg{width:17px;height:17px;flex-shrink:0;margin-top:2px}.workflow-notification button{margin-left:auto;border:0;background:transparent;color:inherit;padding:0;flex-shrink:0}.workflow-notification button svg{width:17px;height:17px}.workflow-content>.workflow-actions{margin:0 0 24px}
+@container invoice-workflow (max-width:22rem){.workflow-header{padding:18px 17px 16px}.workflow-content{padding:18px 17px 0}.workflow-step{gap:11px}.workflow-step-heading{gap:3px 8px}.workflow-footer{padding:14px 17px}.workflow-header h2{font-size:21px}}
+
+.workflow-step-detail{font-size:12px;line-height:1.65;margin:10px 0 0;color:var(--muted)}
+.workflow-balance{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 22px;background:var(--surface-subtle);font-size:13px;font-variant-numeric:tabular-nums}
+
+.workflow-header { position: relative; padding-inline-end: 70px; }
+.workflow-empty.awaiting-budget { padding: 18px 22px; }
+.workflow-menu { position: absolute; inset-block-start: 14px; inset-inline-end: 16px; z-index: 5; }
+.workflow-menu-trigger { display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: transparent; cursor: pointer; border-radius: 8px; }
+.workflow-menu-trigger:hover, .workflow-menu-trigger[aria-expanded=true] { background: var(--surface-subtle); }
+.workflow-menu-trigger svg { width: 24px; height: 24px; stroke-width: 3; }
+.workflow-menu-items { position: absolute; inset-inline-end: 0; min-width: max-content; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #10182822; }
+.workflow-menu-items :is(button, a) { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; color: var(--text); border-radius: 5px; text-decoration: none; }
+.workflow-menu-items .workflow-cancel-action { color: var(--danger-text); }
+.workflow-menu-items :is(button, a):is(:hover, :focus-visible) { background: var(--surface-subtle); }
+</style>

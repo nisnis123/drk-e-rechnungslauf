@@ -1,0 +1,19 @@
+import type { DocumentValidationReport } from './documentValidation';
+export interface InboxDocument {
+  can_reassign: boolean; read_only?: boolean; ai_assignment?: { status: string; decision?: { reason: string } }; last_assignment?: { reason: string };
+  id: string; filename: string; media_type: string; status: string; error_code: string | null; budget_id: number | null;
+  budget_name: string | null; invoice_id: string | null; version: number; created_at: string; buyer_reference: string | null;
+  duplicate_count: number; message_id: string | null; validation_report?: DocumentValidationReport; validation_error?: string;
+  related_to?: string | null; source_kind: string; original_count: number; needs_attachment_review: boolean;
+  incoming_cancellation_id?: string;
+}
+export interface BundleOriginal {
+  id: string; version: number; filename: string; media_type: string; kind: string; related_to: string | null;
+  invoice_id: string | null; role: string; evidence: string[]; metadata: Record<string, unknown>; selectable?: boolean;
+  validation_report?: DocumentValidationReport;
+}
+export interface InboxBundle {
+  document: InboxDocument; primary_id: string; can_choose: boolean; needs_review: boolean; can_resolve: boolean;
+  originals: BundleOriginal[]; pending: BundleOriginal[]; targets: BundleOriginal[]; versions: Record<string, number>;
+}
+export const originalLabel = (kind: string) => ({ zugferd: 'ZUGFeRD', xml: 'XML · E-Rechnung', pdf: 'PDF', uncertain: 'Prüfung offen' }[kind] || 'Anhang');

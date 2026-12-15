@@ -1,0 +1,290 @@
+name: drk-invoices-local
+x-test-smtp: &test-smtp
+  SMTP_HOST: mailpit
+  SMTP_PORT: '1025'
+  SMTP_STARTTLS: 'false'
+  SMTP_USER: ''
+  SMTP_PASS: ''
+services:
+  postgres:
+    build: ./infra/postgres
+    user: postgres
+    cap_drop: [ALL]
+    networks: [default, test_mail]
+    environment:
+      POSTGRES_DB: drk_local
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run scripts/bootstrap_local.py}
+      APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:?Run scripts/bootstrap_local.py}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --data-checksums
+      TZ: UTC
+    command: [postgres, -c, timezone=UTC, -c, password_encryption=scram-sha-256]
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    shm_size: 128m
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d drk_local']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  db:
+    profiles: [legacy-mysql]
+    build: ./infra/mysql
+    environment:
+      MYSQL_DATABASE: drk_local
+      MYSQL_USER: drk_local
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run scripts/bootstrap_local.py}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run scripts/bootstrap_local.py}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u$$MYSQL_USER $$MYSQL_DATABASE -e "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  keycloak:
+    networks: [default, test_mail]
+    build:
+      context: .
+      dockerfile: infra/keycloak/Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 256
+    command: [start-dev, --import-realm]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: local-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Run scripts/bootstrap_local.py}
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true'
+      KC_HEALTH_ENABLED: 'true'
+      KC_HTTP_MAX_QUEUED_REQUESTS: '100'
+      KC_HTTP_POOL_MAX_THREADS: '30'
+    ports: ['127.0.0.1:8080:8080']
+    volumes:
+      - ./.local/realm:/opt/keycloak/data/import:ro
+      - keycloak_data:/opt/keycloak/data
+    healthcheck:
+      test: [CMD, bash, -ec, "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; head -1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+  mailpit:
+    image: axllent/mailpit:latest
+    # No relay, forwarding, published SMTP port or route to external servers.
+    command: [--disable-version-check, --block-remote-css-and-fonts, --database, /data/mailpit.db]
+    networks: [test_mail]
+    volumes: [mailpit_data:/data]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  mailpit-web:
+    # Docker Desktop cannot publish ports on an internal-only container.
+    # Expose only the Mailpit HTTP UI/API through a fixed upstream.
+    image: caddy:2-alpine
+    command: [caddy, reverse-proxy, --from, ':8025', --to, 'http://mailpit:8025']
+    networks: [default, test_mail]
+    ports: ['127.0.0.1:8025:8025']
+    depends_on:
+      mailpit: {condition: service_healthy}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  backend:
+    build: ./backend
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=128m,mode=1777']
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 128
+    env_file: .local/backend.env
+    environment:
+      <<: *test-smtp
+      UPLOAD_DIR: /tmp/uploads
+    ports: ['127.0.0.1:8000:8000']
+    networks: [default, documents, test_mail]
+    depends_on:
+      postgres: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      mailpit-web: {condition: service_started}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  frontend:
+    build: ./frontend
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=64m,mode=1777']
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+    environment:
+      NUXT_API_INTERNAL_URL: http://backend:8000
+    ports: ['127.0.0.1:3000:3000']
+    depends_on:
+      backend: {condition: service_healthy}
+  mail-worker:
+    build: ./backend
+    command: [python, -m, app.mail_worker]
+    # Only local SMTP, identity, database and document preparation are needed.
+    networks: [test_mail, documents]
+    environment: *test-smtp
+    env_file: .local/backend.env
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      backend: {condition: service_healthy}
+      mailpit: {condition: service_healthy}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=128m,mode=1777']
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+  notification-worker:
+    build: ./backend
+    command: [python, -m, app.notification_worker]
+    env_file: .local/backend.env
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=128m,mode=1777']
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+  inbox-worker:
+    build: ./backend
+    command: [python, -m, app.inbox_worker]
+    env_file: .local/backend.env
+    networks: [default, documents]
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=128m,mode=1777']
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 64
+  retention-worker:
+    build: ./backend
+    command: [python, -m, app.retention_worker]
+    env_file: .local/backend.env
+    depends_on:
+      backend: {condition: service_healthy}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=64m,mode=1777']
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+  ocr:
+    init: true
+    build:
+      context: .
+      dockerfile: ocr-service/Dockerfile
+    networks: [documents]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=256m,mode=1777']
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 64
+    environment:
+      OLLAMA_HOST: ollama
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:5000/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # No host port, DB/provider secrets or default-network/internet access.
+  ai:
+    profiles: [llm]
+    init: true
+    build:
+      context: .
+      dockerfile: ocr-service/Dockerfile
+    command: [uvicorn, ocrmypdf.ai_main:app, --host, 0.0.0.0, --port, '5001', --no-access-log]
+    networks: [documents]
+    environment:
+      OLLAMA_HOST: ollama
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=32m,mode=1777']
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 32
+  ollama:
+    build: ./infra/ollama
+    image: drk-invoices-local-ollama
+    profiles: [llm]
+    networks: [documents]
+    environment:
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /models
+      OLLAMA_MAX_LOADED_MODELS: '1'
+      OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_MAX_QUEUE: '1'
+      OLLAMA_KEEP_ALIVE: 5m
+      HOME: /tmp
+    user: '10001:10001'
+    volumes: [ollama_data:/models:ro]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=128m,mode=1777']
+    mem_limit: 4g
+    cpus: 4
+    pids_limit: 128
+  # Explicit model installation has download access, never invoice data or
+  # application credentials. It is stopped before the offline runtime starts.
+  ollama-install:
+    build: ./infra/ollama
+    image: drk-invoices-local-ollama
+    profiles: [llm-install]
+    environment:
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_MODELS: /models
+    volumes: [ollama_data:/models]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 64
+
+volumes:
+  db_data:
+  postgres_data:
+  keycloak_data:
+  mailpit_data:
+  ollama_data:
+networks:
+  test_mail:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  documents:
+    internal: true

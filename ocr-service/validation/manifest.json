@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "artifacts": [
+    {
+      "name": "kosit-validator",
+      "version": "1.6.3",
+      "url": "https://github.com/itplr-kosit/validator/releases/download/v1.6.3/validator-1.6.3-standalone.jar",
+      "sha256": "799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9",
+      "path": "kosit/validator.jar"
+    },
+    {
+      "name": "xrechnung-rules",
+      "version": "3.0.2-2026-08-31",
+      "url": "https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v2026-08-31/xrechnung-3.0.2-validator-configuration-2026-08-31.zip",
+      "sha256": "2530cd107c414511c5d0462ec10f886910395abfca820db82e83d70bf01221a8",
+      "unpack": "kosit/configuration"
+    },
+    {
+      "name": "mustang-validator",
+      "version": "2.26.0",
+      "url": "https://github.com/ZUGFeRD/mustangproject/releases/download/core-2.26.0/Mustang-CLI-2.26.0.jar",
+      "sha256": "42d7868cb68264874a7b8cab4c3587b03b23ccc7cd72373da917f66758bb9736",
+      "path": "mustang/validator.jar"
+    },
+    {
+      "name": "kosit-license",
+      "version": "1.6.3",
+      "url": "https://raw.githubusercontent.com/itplr-kosit/validator/v1.6.3/LICENSE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+      "path": "licenses/kosit-LICENSE.txt"
+    },
+    {
+      "name": "xrechnung-license",
+      "version": "2026-08-31",
+      "url": "https://raw.githubusercontent.com/itplr-kosit/validator-configuration-xrechnung/v2026-08-31/LICENSE",
+      "sha256": "73f2898ad26e1fcb9ec4649cdf8466ea0bda47644b7c12efc10a703bdfb94a9f",
+      "path": "licenses/xrechnung-LICENSE.txt"
+    },
+    {
+      "name": "mustang-license",
+      "version": "2.26.0",
+      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.26.0/LICENSE",
+      "sha256": "ba98dd76bda1e82034791438bb931145f85e5db3975852a015344ad5990fa21b",
+      "path": "licenses/mustang-LICENSE.txt"
+    },
+    {
+      "name": "jackson-core",
+      "version": "2.22.3",
+      "url": "https://repo.maven.apache.org/maven2/com/fasterxml/jackson/core/jackson-core/2.22.3/jackson-core-2.22.3.jar",
+      "sha256": "8a501126a385b25841915d839508f8a66e2a0dbc8a6709d055ef3b3e852b094c",
+      "path": "patches/jackson-core.jar"
+    },
+    {
+      "name": "jackson-databind",
+      "version": "2.22.3",
+      "url": "https://repo.maven.apache.org/maven2/com/fasterxml/jackson/core/jackson-databind/2.22.3/jackson-databind-2.22.3.jar",
+      "sha256": "556db5439e206114346043f68d200497dc96a0bca62a360a81784092ebd0e0a9",
+      "path": "patches/jackson-databind.jar"
+    },
+    {
+      "name": "assertj-core",
+      "version": "3.27.7",
+      "url": "https://repo.maven.apache.org/maven2/org/assertj/assertj-core/3.27.7/assertj-core-3.27.7.jar",
+      "sha256": "c4a445426c3c2861666863b842cc4ec7bbb1c4226fefd370b6d2fe83d6c4ff0f",
+      "path": "patches/assertj-core.jar"
+    },
+    {
+      "name": "byte-buddy",
+      "version": "1.18.3",
+      "url": "https://repo.maven.apache.org/maven2/net/bytebuddy/byte-buddy/1.18.3/byte-buddy-1.18.3.jar",
+      "sha256": "d78396e3c5bce3f2865c9186647481e5589d34cacc632484715b686108d17c66",
+      "path": "patches/byte-buddy.jar"
+    }
+  ],
+  "mustang_dependency_replacements": [
+    {
+      "name": "jackson-core",
+      "version": "2.22.3",
+      "path": "patches/jackson-core.jar",
+      "sha256": "8a501126a385b25841915d839508f8a66e2a0dbc8a6709d055ef3b3e852b094c",
+      "namespace": "com/fasterxml/jackson/core/",
+      "metadata": "META-INF/maven/com.fasterxml.jackson.core/jackson-core/"
+    },
+    {
+      "name": "jackson-databind",
+      "version": "2.22.3",
+      "path": "patches/jackson-databind.jar",
+      "sha256": "556db5439e206114346043f68d200497dc96a0bca62a360a81784092ebd0e0a9",
+      "namespace": "com/fasterxml/jackson/databind/",
+      "metadata": "META-INF/maven/com.fasterxml.jackson.core/jackson-databind/"
+    },
+    {
+      "name": "assertj-core",
+      "version": "3.27.7",
+      "path": "patches/assertj-core.jar",
+      "sha256": "c4a445426c3c2861666863b842cc4ec7bbb1c4226fefd370b6d2fe83d6c4ff0f",
+      "namespace": "org/assertj/",
+      "metadata": "META-INF/maven/org.assertj/assertj-core/"
+    },
+    {
+      "name": "byte-buddy",
+      "version": "1.18.3",
+      "path": "patches/byte-buddy.jar",
+      "sha256": "d78396e3c5bce3f2865c9186647481e5589d34cacc632484715b686108d17c66",
+      "namespace": "net/bytebuddy/",
+      "metadata": "META-INF/maven/net.bytebuddy/byte-buddy/"
+    }
+  ]
+}

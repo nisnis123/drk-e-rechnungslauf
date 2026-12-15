@@ -1,0 +1,11 @@
+**/*.pdf
+**/*.txt
+!ocrmypdf/requirements.txt
+**/__pycache__
+.DS_Store
+node_modules
+output
+scribe.js
+tesseract.js
+layoutlm
+ollama

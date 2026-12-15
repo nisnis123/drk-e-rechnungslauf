@@ -1,0 +1,35 @@
+{
+  "description": "Public upstream test specimens; never production invoices. KoSIT v2026-08-31 and Mustang core-2.26.0.",
+  "fixtures": [
+    {
+      "name": "kosit-01.01a-INVOICE_ubl.xml",
+      "url": "https://projekte.kosit.org/xrechnung/xrechnung-testsuite/-/raw/44c3905c69ca236aa3b94c04be1b7e9bd066ba03/src/test/business-cases/standard/01.01a-INVOICE_ubl.xml",
+      "sha256": "74fb09c609d5fba15a8c543060998d3b92858f56a81fb5b0ed244d6794e498d1"
+    },
+    {
+      "name": "kosit-01.01a-INVOICE_uncefact.xml",
+      "url": "https://projekte.kosit.org/xrechnung/xrechnung-testsuite/-/raw/44c3905c69ca236aa3b94c04be1b7e9bd066ba03/src/test/business-cases/standard/01.01a-INVOICE_uncefact.xml",
+      "sha256": "727b51982a84c9b406599a7384783570910440ed405c9bb6d918b22442636886"
+    },
+    {
+      "name": "01.01a-INVOICE_ubl.xml",
+      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.26.0/validator/src/test/resources/01.01a-INVOICE_ubl.xml",
+      "sha256": "0f5439b43c1dcb487fc7b800deb3cde074ed701181acc36bdd27937250eb82e5"
+    },
+    {
+      "name": "validV2Basic.xml",
+      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.26.0/validator/src/test/resources/validV2Basic.xml",
+      "sha256": "53d990e38f07a28c49c8e7f8a691db7add4233c4ade92b945876796f5e2792a7"
+    },
+    {
+      "name": "zugferd_2p1_EXTENDED_PDFA-3A.pdf",
+      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.26.0/validator/src/test/resources/zugferd_2p1_EXTENDED_PDFA-3A.pdf",
+      "sha256": "969455201a87007cc423acfd246a1c7960325697a18a040e2f943837c004bd50"
+    },
+    {
+      "name": "validAvoir_FR_type380_BASICWL.pdf",
+      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.26.0/validator/src/test/resources/validAvoir_FR_type380_BASICWL.pdf",
+      "sha256": "f4cebb9862fa74260103f6c50f971faaf55d95bf178c3ef00df774473a5077f4"
+    }
+  ]
+}

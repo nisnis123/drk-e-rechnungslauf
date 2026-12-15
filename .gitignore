@@ -1,0 +1,70 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+.local/
+.venv/
+venv/
+**/.aws/
+**/.codex/
+**/.agents/
+
+# Imported realm contains a client credential; local realms are generated.
+keycloak/realms/*.json
+
+# Invoice data and local fixtures may contain personal data.
+backend/testdata/
+backend/uploads/
+frontend/public/pdf/
+*.db
+*.sqlite
+*.sqlite3
+ocr-service/output/
+output/pdf/
+ocr-service/ollama/*.txt
+ocr-service/**/*.pdf
+ocr-service/**/*.png
+ocr-service/**/*.jpg
+
+# Dependencies, builds and caches
+node_modules/
+.nuxt/
+.output/
+dist/
+coverage/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.log
+*.tsbuildinfo
+.DS_Store
+.vscode/
+
+# Private review evidence is never part of a publication.
+docs/audit/
+
+# Generated source-export inventory; regenerated from sources for each export.
+/SOURCE-MANIFEST.json
+/frontend/app-version.json
+
+# Local installation, backups and generated packages
+/backups/
+/secrets/
+/releases/
+**/.ssh/
+*.dump
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql
+*.zip
+*.tar
+*.tar.gz
+*.bak
+*.eml
+*.pdf
+ZUGANG.txt

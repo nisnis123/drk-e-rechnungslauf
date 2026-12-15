@@ -1,0 +1,22 @@
+{
+  "frontend/public/apple-touch-icon.png": "b5ee9bc2104bbd84692e6f939b1e4452ff4454f89c4f2576d33f93ad1ee621f4",
+  "frontend/public/branding/drk-dark.png": "edaaba29d01b0020f302a3219c00c3053b560db60b39203ee77791074a2faaa1",
+  "frontend/public/branding/drk-light.png": "d65d5d9008d1347c725e063ca661a8933c4ae57ba9cc0960a15d8f7c3d649129",
+  "frontend/public/branding/favicon-32.png": "32aeebba3a4f9ca1de16317843482d86eb12ea082fdd935cc8dcf1d23bcdd4ba",
+  "frontend/public/branding/login-default.png": "0993feffb3bd9cee49bd78fa75be3022904898b69e32cfd5a388d52aaa5c0e4a",
+  "frontend/public/favicon.ico": "20c40b4a91c0744533b332efa93155965688d7b0d84110e7b39557ead7e0658f",
+  "frontend/public/fonts/Merriweather-Bold.ttf": "1c043c7e4e31bef13751f8c14a55b6cd731130501eb726cdf87354da8c4c3c46",
+  "frontend/public/fonts/Merriweather-Regular.ttf": "06a2eb39176db59b9b7b0ddafee5748f4c032450c048ac99174a59f0b31997b9",
+  "frontend/public/fonts/dejavu/DejaVuSans-Bold.ttf": "a4c5bc453ca281d90ea079e596da7ae0dfeb5777497c29ec254e76d97ff6f890",
+  "frontend/public/fonts/dejavu/DejaVuSans-BoldOblique.ttf": "c35383d5e56add5cc9cdc9f4e4a899f9e540f7c7e49f1901074c2d03af194eff",
+  "frontend/public/fonts/dejavu/DejaVuSans-Oblique.ttf": "e2f09289f4276309a36b9a93e5a0ac64957ef3eb7158151b243d41f667151ee4",
+  "frontend/public/fonts/dejavu/DejaVuSans.ttf": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e",
+  "frontend/public/fonts/dejavu/DejaVuSansMono-Bold.ttf": "0d3c03d1b667192f91223660a3163325cf83132662fe4d9f7d6e596bf7a995c2",
+  "frontend/public/fonts/dejavu/DejaVuSansMono-BoldOblique.ttf": "2084995adab143b149258f5944b7f863804796b753014526bd7f7915b1b20770",
+  "frontend/public/fonts/dejavu/DejaVuSansMono-Oblique.ttf": "710323dd803666c37988df68e736c233d96efdf5c770c8ee28f4c4f4b84fb32d",
+  "frontend/public/fonts/dejavu/DejaVuSansMono.ttf": "54bf827eb99404e8f430c330ad30f063334f637eba0109b6a18d4f566a8e9dd8",
+  "frontend/public/fonts/dejavu/DejaVuSerif-Bold.ttf": "aac3f559445d23f0f567a243f91f3f6ad6cb4b5cafa1521a3479fffe0637f0bd",
+  "frontend/public/fonts/dejavu/DejaVuSerif-BoldItalic.ttf": "ed336a3d81f5a2d6a3d12c16dda400b28ba7304792254fc9e96c0d6835fbeab2",
+  "frontend/public/fonts/dejavu/DejaVuSerif-Italic.ttf": "d843bf414381dd64b89e6c7c954075657b74168521f02b30e11d308558eda1d2",
+  "frontend/public/fonts/dejavu/DejaVuSerif.ttf": "8cb29f7db250ebb2551a6ce2c1e0bfd5a0eb520e9e233370db0493e82e1f36f7"
+}

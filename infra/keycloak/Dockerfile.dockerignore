@@ -1,0 +1,19 @@
+# Deliberate allowlist: never send .local, realm exports or invoices to a build.
+**
+!infra
+!infra/keycloak
+!infra/keycloak/Dockerfile
+!infra/keycloak/block_compromised_ca.py
+!infra/keycloak/themes
+!infra/keycloak/themes/**
+!frontend
+!frontend/public
+!frontend/public/favicon.ico
+!frontend/public/fonts
+!frontend/public/fonts/Merriweather-*.ttf
+!frontend/public/fonts/OFL.txt
+!frontend/public/branding
+!frontend/public/branding/rechnung.svg
+!frontend/public/branding/login-default.png
+!frontend/public/branding/drk-light.png
+!frontend/public/branding/drk-dark.png

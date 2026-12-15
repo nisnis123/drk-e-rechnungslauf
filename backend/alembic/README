@@ -1,0 +1,9 @@
+Datenbankmigrationen mit Alembic
+
+Dieses Verzeichnis enthält die Konfiguration und die versionierten Migrationen
+für die Anwendungsdatenbank. Bestehende Migrationsdateien bleiben unverändert;
+Schemaänderungen werden als neue Migration ergänzt.
+
+Anleitung für Entwicklung, Migration und Wiederherstellung:
+- ../../docs/ENTWICKLUNG.md
+- ../../docs/DATENBANKBETRIEB.md
