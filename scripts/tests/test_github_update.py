@@ -82,6 +82,25 @@ class UpdateTests(unittest.TestCase):
                     update(self.root, self.current)
             run.assert_not_called()
 
+    def test_nightly_check_avoids_unchanged_zip_and_only_runs_newer_releases(self):
+        installed = dict(self.installed, version=VERSION)
+        with patch('installer.github.fetch', side_effect=response()[1]) as fetch, \
+                patch('installer.github.inspect_bundle', return_value=installed), \
+                patch('installer.github.subprocess.run') as run:
+            update(self.root, self.current, scheduled=True)
+            fetch.assert_called_once()
+            run.assert_not_called()
+            installed['version'] = 'old'
+            with patch('installer.github.inspect_bundle', side_effect=[installed, TARGET]):
+                run.return_value.returncode = 0
+                update(self.root, self.current, scheduled=True)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][-2:], ['--non-interactive', '--scheduled'])
+            run.return_value.returncode = 1
+            with patch('installer.github.inspect_bundle', side_effect=[installed, TARGET]), \
+                    self.assertRaisesRegex(ValueError, 'fehlgeschlagen'):
+                update(self.root, self.current, scheduled=True)
+
     def test_bad_release_metadata_and_digests_fail_before_execution(self):
         for change in ('draft', 'prerelease', 'tag_name', 'size', 'missing', 'duplicate', 'digest', 'checksum'):
             info, fetch = response(checksum=b'wrong' if change == 'checksum' else None)

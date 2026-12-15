@@ -49,7 +49,7 @@ def fetch(url, limit):
     return data
 
 
-def download(repository, destination):
+def download(repository, destination, *, installed_version=None):
     repository_name(repository)
     info = json.loads(fetch(f'https://api.github.com/repos/{repository}/releases/latest', 1024 * 1024))
     if (not isinstance(info, dict) or info.get('draft') is not False or info.get('prerelease') is not False
@@ -57,6 +57,9 @@ def download(repository, destination):
             or not re.fullmatch(r'v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[a-f0-9]{12}', str(info.get('tag_name')))):
         raise ValueError('Kein unterstütztes stabiles GitHub-Release gefunden.')
     tag = info['tag_name']
+    if tag[1:] == installed_version:
+        # Scheduled checks need no ZIP download on days without a release.
+        return None
     base = f'https://github.com/{repository}/releases/download/{tag}/'
 
     def asset(name, limit):
@@ -88,16 +91,18 @@ def download(repository, destination):
     return manifest
 
 
-def update(root, current, *, check_only=False):
+def update(root, current, *, check_only=False, scheduled=False):
     installed = inspect_bundle(current / 'rechnungen.zip')
     if installed['release'] != current.name:
         raise ValueError('Aktive Version und Paket stimmen nicht überein.')
+    if scheduled and installed.get('development') is not False:
+        raise ValueError('Automatische Updates sind bei Entwicklungspaketen deaktiviert.')
     repository = repository_name(installed.get('repository'))
     print(f'Prüfe GitHub-Release von {repository} …', flush=True)
     with tempfile.TemporaryDirectory(dir=root, prefix='.update-') as folder:
         package = Path(folder) / 'rechnungen.zip'
-        target = download(repository, package)
-        if target['release'] == installed['release']:
+        target = download(repository, package, installed_version=installed['version'] if scheduled else None)
+        if target is None or target['release'] == installed['release']:
             print('Bereits aktuell:', installed['version'])
             return
         before, after = installed.get('source_time'), target.get('source_time')
@@ -107,7 +112,10 @@ def update(root, current, *, check_only=False):
         if check_only:
             return
         # The new installer owns the lock and checks the active release again under it.
-        result = subprocess.run([sys.executable, '-I', str(package), 'update', '--directory', str(root),
-                                 '--expected-current', current.name, '--non-interactive'])
+        command = [sys.executable, '-I', str(package), 'update', '--directory', str(root),
+                   '--expected-current', current.name, '--non-interactive']
+        if scheduled:
+            command.append('--scheduled')
+        result = subprocess.run(command)
         if result.returncode:
             raise ValueError('Update fehlgeschlagen. Status prüfen und bei unterbrochener Wartung recover verwenden.')

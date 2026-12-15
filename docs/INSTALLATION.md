@@ -4,6 +4,8 @@ Der [Schnellstart](SCHNELLSTART.md) beschreibt die Installation auf einem eigene
 
 Der Installer kann Docker auf Debian 12 und 13 sowie Ubuntu 24.04 und 26.04 für amd64 und arm64 einrichten. Falls bereits Container-Pakete installiert sind, bleiben sie erhalten. Für den Betrieb brauchst du Python ab 3.11, einen lokalen Docker-Dienst mit Unix-Socket und Docker Compose ab Version 2.30.
 
+Für [automatische Updates](BETRIEB.md#automatische-updates) benötigt der Server systemd. Bei einer Neuinstallation aus einem stabilen GitHub-Release gilt auch mit `--non-interactive` die Voreinstellung „täglich um 04:00 Uhr nach Serverzeit“. Mit `--timezone Europe/Berlin` legst du die deutsche Ortszeit für den Update-Lauf fest, ohne die Systemuhr zu ändern. Wenn du selbst über den Zeitpunkt entscheiden möchtest oder kein systemd einsetzt, ergänze beim Installieren `--no-auto-update`.
+
 ## Betrieb am Vereinsanschluss mit DynDNS
 
 Wenn der Internetanbieter eurem Anschluss regelmäßig eine neue öffentliche IP-Adresse zuweist, soll die App trotzdem unter derselben Adresse erreichbar bleiben. Dafür meldet der Router oder ein DynDNS-Client jede Änderung an den DNS-Anbieter. Dieser aktualisiert den Eintrag für eure Domain, beispielsweise `rechnungen.example.org`.
