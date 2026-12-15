@@ -1,5 +1,6 @@
 """Idempotent synthetic fixture for compose.local.yml; never run on a real realm."""
 from datetime import datetime
+from decimal import Decimal
 from core.config import settings
 from database import SessionLocal
 from models.user import User
@@ -28,7 +29,9 @@ def seed():
         for name in ['Lokaler Testverein', 'Test-Bereitschaft', 'Test-Jugend']:
             org = db.query(OrganizationalUnit).filter_by(name=name).first()
             if org is None:
-                org = OrganizationalUnit(name=name, parent_id=orgs[0].id if orgs else None)
+                # The sole treasurer needs an independent elected leadership.
+                org = OrganizationalUnit(name=name, parent_id=orgs[0].id if orgs else None,
+                                         voted=not orgs)
                 db.add(org)
                 db.flush()
             orgs.append(org)
@@ -46,12 +49,16 @@ def seed():
                 db.add(budget)
                 db.flush()
             budgets.append(budget)
-        for number, amount, outgoing, index in [('DEMO-IN-001', 119, False, 0),
-                                                ('DEMO-OUT-001', 238, True, 0), ('DEMO-OTHER-001', 59.5, False, 1)]:
+        current = db.get(ProcessHead, 1)
+        process_ready = bool(current and current.active_id)
+        for number, amount, outgoing, index in [
+            ('DEMO-IN-001', Decimal('119.00'), False, 0),
+            ('DEMO-OUT-001', Decimal('238.00'), True, 0),
+            ('DEMO-OTHER-001', Decimal('59.50'), False, 1),
+        ]:
             if db.query(Invoice).filter_by(invoice_number=number).first():
                 continue
-            current = db.get(ProcessHead, 1)
-            if not current or not current.active_id:
+            if not process_ready:
                 # Even demo invoices require an administrator's actual login
                 # and signature. Startup must never fabricate that evidence.
                 continue
@@ -70,7 +77,11 @@ def seed():
         db.commit()
     from app.identity_bootstrap import initialize
     initialize()
-    print('Synthetic local users, organizational units, budgets and invoices are ready.')
+    print('Lokale Benutzer, Organisationseinheiten und Budgets sind eingerichtet.')
+    if process_ready:
+        print('Die drei Demorechnungen stehen bereit.')
+    else:
+        print('Bitte als Admin den Standardprozess aktivieren und danach app.seed_local erneut ausführen.')
 
 
 if __name__ == '__main__':

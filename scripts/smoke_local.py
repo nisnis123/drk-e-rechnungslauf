@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise the real local MySQL/Keycloak/API stack using synthetic accounts only."""
+"""Exercise the real local database/Keycloak/API stack using synthetic accounts only."""
 import json
 from pathlib import Path
-import sys
 import time
 import subprocess
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from smoke_outgoing import check_smoke_environment, invoice_data
 
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / '.local/audit').mkdir(parents=True, exist_ok=True)
@@ -73,6 +74,7 @@ try:
             if time.monotonic() > deadline:
                 raise RuntimeError('Startup timeout: ' + url)
             time.sleep(2)
+    check_smoke_environment()
     tokens = {}
     for username in access['users']:
         form = urlencode({'grant_type': 'password', 'client_id': 'backend', 'username': username,
@@ -89,8 +91,11 @@ try:
     # Other smoke tests deliberately retain archived evidence. Search for the
     # seeded fixtures instead of assuming they remain on the newest first page.
     invoices = json.loads(check('Treasurer invoice list', request(API + '/api/v1/invoices/?search=DEMO-', token=tokens['treasurer'])))
-    outsider_invoice = next(x for x in invoices['items'] if x['invoice_number'] == 'DEMO-OTHER-001')
-    own_invoice = next(x for x in invoices['items'] if x['invoice_number'] == 'DEMO-IN-001')
+    samples = {x['invoice_number']: x for x in invoices['items']}
+    if not {'DEMO-OTHER-001', 'DEMO-IN-001'} <= samples.keys():
+        raise RuntimeError('Demobelege fehlen. Bitte den Standardprozess aktivieren und app.seed_local erneut ausführen.')
+    outsider_invoice = samples['DEMO-OTHER-001']
+    own_invoice = samples['DEMO-IN-001']
     check('Own invoice readable', request(API + f'/api/v1/invoices/{own_invoice["id"]}', token=tokens['member']))
     check('Other organization denied', request(API + f'/api/v1/invoices/{outsider_invoice["id"]}', token=tokens['member']), 403)
     check('Workflow for treasurer', request(API + f'/api/v1/workflows/invoice/{own_invoice["id"]}', token=tokens['treasurer']))
@@ -101,11 +106,8 @@ try:
     check('Workflow action permissions', request(API + f'/api/v1/workflows/invoice/{own_invoice["id"]}/actionrequired/', token=tokens['treasurer']))
     check('Keycloak user synchronization', request(API + '/api/v1/users/sync', 'POST', token=tokens['admin']))
     # Reuse synthetic data; no real bank account or implicit organization data.
-    sys.path.insert(0, str(ROOT / 'backend'))
-    from tests.invoice_samples import invoice_data
-    from uuid import uuid4
-    metadata = invoice_data()
-    reservation = json.loads(check('Reserve automatic number', request(API + '/api/v1/outgoing/number', 'POST', {'budget_id': own_invoice['budget_id'], 'invoice_date': metadata['rechnungsdatum'], 'key': str(uuid4())}, tokens['treasurer'])))
+    metadata = invoice_data(betreff="DEMO – keine echte Forderung")
+    reservation = json.loads(check('Reserve automatic number', request(API + '/api/v1/outgoing/number', 'POST', {'budget_id': own_invoice['budget_id'], 'invoice_date': metadata['rechnungsdatum'], 'key': str(uuid.uuid4())}, tokens['treasurer'])))
     metadata['rechnungsnummer'] = reservation['number']
     pdf = check('Generate PDF with embedded XML', request(API + '/api/v1/outgoing-e-invoices/generate-einvoice-pdf?budget_id=' + str(own_invoice['budget_id']), 'POST', metadata, tokens['treasurer']))
     assert pdf.startswith(b'%PDF-')

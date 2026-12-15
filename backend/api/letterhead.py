@@ -139,7 +139,7 @@ def clear_source(request:Request,revision:int=Query(...,ge=1),db:Session=Depends
 def sample_document(profile):
     today=date.today()
     values=dict(lieferant_name='Musterverein e.V.',lieferant_adresse='Musterstraße 1',lieferant_plz='12345',lieferant_ort='Musterstadt',lieferant_land='DE',
-                lieferant_id='MUSTER-VEREIN',lieferant_email='rechnung@example.org',lieferant_kontakt_name='Rechnungsstelle',lieferant_telefon='+49 30 123456',steuernummer='123/456/78901')
+                lieferant_id='MUSTER-VEREIN',lieferant_email='rechnung@example.org',lieferant_kontakt_name='Rechnungsstelle',lieferant_telefon='+49 30 23125 000',steuernummer='000/000/00000')
     if profile: values.update(profile)
     return InvoiceDocument(**values,waehrung='EUR',rechnungsnummer='VORSCHAU-2026-B1-10-0001',rechnungsdatum=today,faelligkeitsdatum=today+timedelta(days=30),
         kunde_name='Musterempfänger GmbH',kunde_adresse='Beispielweg 2',kunde_plz='54321',kunde_ort='Beispielstadt',kunde_land='DE',kunde_email='beispiel@example.org',

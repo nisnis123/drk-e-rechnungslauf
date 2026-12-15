@@ -9,13 +9,12 @@ from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from smoke_outgoing import API, call, invoice_data
+from smoke_outgoing import API, call, check_smoke_environment, invoice_data
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,15 +40,10 @@ def upload(path, token, content, filename, data=None, expected=200):
 
 
 def main():
-    subprocess.run([str(ROOT / "scripts/local.sh"), "exec", "-T", "backend", "python", "-c",
-        "from models import registry; from core.config import settings; "
-        "from database import SessionLocal; from core.mailbox_state import transport; "
-        "assert settings.LOCAL_DEMO_MODE and settings.KEYCLOAK_REALM == 'DRK-local'; "
-        "assert settings.SMTP_HOST == 'mailpit'; "
-        "db=SessionLocal(); assert transport(db) is None; db.close()"], check=True)
+    check_smoke_environment()
     access = json.loads((ROOT / ".local/access.json").read_text())
     tokens = {}
-    for user in ["member", "treasurer", "outsider"]:
+    for user in ["admin", "member", "treasurer", "outsider"]:
         form = urlencode({"grant_type": "password", "client_id": "backend", "username": user,
             "password": access["users"][user]["password"], "scope": "openid profile email"}).encode()
         with urlopen(Request("http://localhost:8080/realms/DRK-local/protocol/openid-connect/token", data=form,
@@ -76,10 +70,13 @@ def main():
                 "notes": "Automatisierter lokaler Eingangstest; kein externer Versand.",
                 "budget_id": budget["id"], "is_outgoing": False}}
             upload("/incoming-e-invoices/invoice", member, content, filename,
-                   {**value, "invoice": {**value["invoice"], "amount": "1.00"}}, expected=422)
-            created = upload("/incoming-e-invoices/invoice", member, content, filename, value, expected=201)
+                   {**value, "reviewed": False}, expected=422)
+            corrected = {**value, "invoice": {**value["invoice"], "amount": "118.99"}}
+            created = upload("/incoming-e-invoices/invoice", member, content, filename, corrected, expected=201)
             invoice_id = created["id"]
             created_ids.append(invoice_id)
+            detail = call(f"/invoices/{invoice_id}", member)
+            assert detail["source_corrections"]["amount"] == {"original": "119.00", "value": "118.99"}
             assert created["validation_report"]["input_sha256"] == hashlib.sha256(content).hexdigest()
             assert call(f"/invoices/{invoice_id}/xml", member) == xml
             if extension == "pdf":
@@ -94,12 +91,22 @@ def main():
                            data=value, version=created["version"])
             call(f"/incoming-e-invoices/invoice/{invoice_id}", member, method="PUT",
                  data=value, version=created["version"], expected=409)
-            for who, step, position, expected in [
-                (member, "SEND2CHECK", 1, 200), (member, "INVOICE_OK", 2, 403), (treasurer, "INVOICE_OK", 2, 200)]:
-                latest = call(f"/invoices/{invoice_id}", member)
-                call(f"/workflows/invoice/{invoice_id}/execute", who, method="POST", expected=expected,
-                     data={"expected_step_id": step, "expected_step_position": position,
-                           "expected_invoice_version": latest["version"]})
+            assert Decimal(str(updated["amount"])) == Decimal("119.00")
+            # A sole treasurer's own budget approval triggers independent leadership review.
+            workflow = f"/workflows/invoice/{invoice_id}"
+            for step_id, actor, expected in [
+                ("BUDGET_APPROVAL", treasurer, 200),
+                ("LEAD_APPROVAL", treasurer, 403),
+                ("LEAD_APPROVAL", tokens["admin"], 200),
+            ]:
+                step = next(s for s in call(workflow, actor) if not s["completed"])
+                assert step["step_id"] == step_id
+                result = call(workflow + "/execute", actor, method="POST", expected=expected,
+                              data={"expected_step_id": step_id, "expected_step_position": step["step_position"],
+                                    "expected_invoice_version": step["invoice_version"]})
+                if expected == 403:
+                    assert "andere Person" in result["detail"]
+            assert next(s for s in call(workflow, treasurer) if not s["completed"])["step_id"] == "MARK_AS_PAID"
             call(f"/incoming-e-invoices/invoice/{invoice_id}", member, method="PUT",
                  data=value, version=updated["version"], expected=409)
             print("PASS", format_, "original, report, exact totals, editing locks and incoming four-eyes")

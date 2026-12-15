@@ -1,4 +1,8 @@
-"""Synthetic issuer/recipient data; the checksum-valid IBAN is a KoSIT test dummy."""
+"""Synthetic organizations, example.org addresses and a KoSIT dummy IBAN.
+
+The phone number belongs to the Bundesnetzagentur's reserved Berlin range
+for media productions (030 23125 000–999). Never use real contact details.
+"""
 
 
 def enable_test_mailbox(db):
@@ -26,8 +30,8 @@ def invoice_data(**changes):
         lieferant_land="DE",
         lieferant_email="rechnung@example.org",
         lieferant_kontakt_name="Rechnungsstelle",
-        lieferant_telefon="+49 30 123456",
-        steuernummer="123/456/78901",
+        lieferant_telefon="+49 30 23125 000",
+        steuernummer="000/000/00000",
         lieferant_id="MUSTER-SELLER",
         kunde_name="Beispielkunde GmbH",
         kunde_adresse="Beispielweg 2",
