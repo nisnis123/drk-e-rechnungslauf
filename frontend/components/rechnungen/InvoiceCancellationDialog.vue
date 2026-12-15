@@ -25,7 +25,8 @@
                 <label class="form-field">Betreff<input v-model="draft.subject" required maxlength="200"></label>
                 <label class="form-field">Nachricht<textarea v-model="draft.body" required maxlength="10000" rows="8" /></label>
               </fieldset>
-              <p class="subtle">Anhänge: {{ draft.attachments.join(' · ') }}</p>
+              <RechnungenMailAttachments v-model="draft.attachment_options.include_additional_file"
+                :options="draft.attachment_options" :disabled="busy" />
               <p class="subtle">Der Versand erfolgt über das Rechnungspostfach. Den Versandstatus finden Sie anschließend am Vorgang und im Postausgang.</p>
             </template>
           </template>
@@ -44,8 +45,8 @@
   </Teleport>
   <RechnungenInvoicePreviewDialog
     v-if="previewOpen && draft" :title="`Geprüfte Stornorechnung ${draft.cancellation_number}`"
-    :pdf-url="`${base}/cancellation-document/pdf`" :pdf-name="draft.attachments[0]"
-    :xml-url="`${base}/cancellation-document/xml`" :xml-name="draft.attachments[1]" :busy="busy" @close="previewOpen = false">
+    :pdf-url="`${base}/cancellation-document/pdf`" :pdf-name="draft.file_name"
+    :xml-url="`${base}/cancellation-document/xml`" :xml-name="draft.xml_name" :busy="busy" @close="previewOpen = false">
     <template #subtitle><p class="subtle">Zur Rechnung {{ draft.original_invoice_number }} · {{ invoiceMoney(draft.totals.gross, draft.document.waehrung) }}</p></template>
     <EInvoiceValidationReport v-if="draft.validation_report" :report="draft.validation_report" context="outgoing" compact />
     <p v-if="confirmDispatch">Versand an {{ draft.recipient }}</p>
@@ -63,7 +64,8 @@ const confirmed = ref(false);
 
 interface Options { cancel: boolean; cancellation_available: boolean; cancellation_reason: string | null; invoice_version: number }
 interface Draft {
-  recipient: string; subject: string; body: string; attachments: string[];
+  recipient: string; subject: string; body: string; file_name: string; xml_name: string;
+  attachment_options: import('~/utils/invoiceDispatch').AttachmentOptions;
   cancellation_number: string; original_invoice_number: string; expected_invoice_version: number;
   totals: { gross: string }; document: { waehrung: string };
   validation_report?: DocumentValidationReport;
@@ -119,7 +121,7 @@ async function submit() {
     const d = draft.value;
     await $fetch(`${base}/cancel`, { method: 'POST', retry: 0, body: { comment: comment.value.trim(), confirmed: confirmed.value, ...(mode.value === 'storno' && d ? {
       expected_invoice_version: d.expected_invoice_version, send_cancellation: true,
-      cancellation_number: d.cancellation_number, mail: { subject: d.subject, body: d.body },
+      cancellation_number: d.cancellation_number, mail: { subject: d.subject, body: d.body, include_additional_file: d.attachment_options.include_additional_file },
     } : { expected_invoice_version: options.value.invoice_version, send_cancellation: false }) } });
     emit('cancelled');
   } catch (e) { error.value = message(e); }

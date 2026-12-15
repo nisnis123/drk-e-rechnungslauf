@@ -113,6 +113,18 @@ class OutgoingCancellationTests(unittest.TestCase):
             id = self.outgoing()
             self.assertEqual(self.cancel(id,username='outsider',roles=roles).status_code,403)
 
+    def test_optional_storno_reading_copy_is_not_part_of_the_default(self):
+        id = self.outgoing()
+        draft = self.draft(id)
+        self.assertEqual(draft['attachments'], [draft['xml_name']])
+        result = self.cancel(id, send_cancellation=True, cancellation_number=draft['cancellation_number'],
+            mail={'subject': 'Test', 'body': 'Storno', 'include_additional_file': True})
+        self.assertEqual(result.status_code, 200, result.text)
+        with database.SessionLocal() as db:
+            mail = db.get(MailOutbox, db.get(OutgoingCancellation, id).mail_id)
+            mime = BytesParser(policy=policy.default).parsebytes(mail.message)
+            self.assertEqual([p.get_filename() for p in mime.iter_attachments()], [draft['xml_name'], draft['file_name']])
+
     def test_storno_keeps_original_and_queues_only_the_derived_document_with_edited_mail(self):
         id = self.outgoing()
         with database.SessionLocal() as db:
@@ -139,7 +151,7 @@ class OutgoingCancellationTests(unittest.TestCase):
             self.assertEqual(str(mime['Subject']),'Individueller Betreff')
             self.assertIn('Bitte entschuldigen',mime.get_body(preferencelist=('plain',)).get_content())
             self.assertEqual([part.get_payload(decode=True) for part in mime.iter_attachments()],
-                [cancellation.file_blob,cancellation.xml_blob])
+                [cancellation.xml_blob])
             self.assertEqual(mime.get('Bcc'),None)
             # A reserved cancellation number is never reusable for a new invoice.
             from core.outgoing import require_number, reserve_number

@@ -197,6 +197,7 @@ class SaveDocument(BaseModel):
     budget_id: int = Field(gt=0)
     issuer_revision: int = Field(ge=1)
     save_recipient: StrictBool = False
+    include_additional_file: StrictBool = False
     notes: str | None = Field(None, max_length=5000)
     budget_distribution: list[DistributionLine] | None = Field(None, max_length=200)
     payment_days: PaymentDays | None = None

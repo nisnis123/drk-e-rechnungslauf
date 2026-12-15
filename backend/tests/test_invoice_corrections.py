@@ -143,6 +143,7 @@ class InvoiceCorrectionTests(unittest.TestCase):
         draft = response.json()
         self.assertEqual(Decimal(draft['amount']), Decimal('59.50'))
         self.assertTrue(draft['file_name'].startswith('Teilgutschrift_'))
+        self.assertEqual(draft['attachments'], [draft['xml_name']])
         response = self.dispatch_credit(invoice_id, draft)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['state'], 'queued')
@@ -156,6 +157,8 @@ class InvoiceCorrectionTests(unittest.TestCase):
             self.assertEqual(db.query(MailOutbox).filter_by(invoice_id=invoice_id, purpose='REMINDER_1_SENT').one().state, 'cancelled')
             self.assertFalse(db.query(Workflows).filter_by(invoice_id=invoice_id, step_id='REMINDER_1_SENT').one().completed)
             mail = db.query(MailOutbox).filter_by(invoice_id=invoice_id, purpose='CREDIT').one()
+            from core.invoice_attachments import sent_files
+            self.assertEqual(sent_files(mail), [draft['xml_name']])
             mail.state, mail.sent_at = 'sent', datetime(2026, 12, 1)
             accepted(db, mail)
             accepted(db, mail)
@@ -187,6 +190,21 @@ class InvoiceCorrectionTests(unittest.TestCase):
         settlements = self.client.get('/api/v1/invoice-corrections/settlements', headers=self.headers('treasurer')).json()
         self.assertNotIn(invoice_id, [item['id'] for item in settlements['items']])
         self.assertEqual(self.dispatch_credit(invoice_id, draft).status_code, 409)
+        # Each issued credit remains a separate document, even in single-file mode.
+        with database.SessionLocal() as db:
+            from core.invoice_attachments import workflow_documents, attachment_options, attach_documents
+            from workflows.mail import Mail
+            invoice = db.get(Invoice, invoice_id)
+            docs = workflow_documents(db, invoice, 'REMINDER_1_SENT')
+            self.assertEqual(len(docs), 2)
+            for extra in (False, True):
+                mail = Mail('Erinnerung', text_body='Test')
+                attach_documents(mail, docs, extra)
+                expected = [invoice.xml_name, draft['xml_name']]
+                if extra:
+                    expected += [invoice.file_name, draft['file_name']]
+                self.assertEqual([name for name, _ in mail.attachments], expected)
+                self.assertEqual(attachment_options(docs, extra)['attachments'], expected)
 
     def partial_supplier_credit(self, doc, number, quantity):
         data = doc.model_dump(mode='json')
@@ -384,7 +402,8 @@ class InvoiceCorrectionTests(unittest.TestCase):
                 self.assertIn(f'{expected:.2f}'.replace('.', ',') + ' EUR', preview.json()['mail']['body'])
                 self.assertEqual(self.dispatch_credit(original_id, preview.json(), username='treasurer').status_code, 409)
                 submitted = self.dispatch_credit(original_id, preview.json(), method='approval', username='treasurer',
-                    refund_iban='DE79000000001234567890', mail={'subject': 'Ihre Korrektur', 'body': 'Guten Tag, anbei Ihr Beleg.'})
+                    refund_iban='DE79000000001234567890', mail={'subject': 'Ihre Korrektur',
+                        'body': 'Guten Tag, anbei Ihr Beleg.', 'include_additional_file': True})
                 self.assertEqual(submitted.status_code, 200, submitted.text)
                 self.assertEqual(submitted.json()['state'], 'review')
                 refund_id = submitted.json()['refund_invoice_id']
@@ -421,7 +440,10 @@ class InvoiceCorrectionTests(unittest.TestCase):
                     self.assertEqual(Decimal(self.get_balance(original_id)['credit']), Decimal(0))
                     with database.SessionLocal() as db:
                         mail = db.query(MailOutbox).filter_by(invoice_id=refund_id, purpose='SELF_BILLING').one()
-                        self.assertEqual(BytesParser(policy=policy.default).parsebytes(mail.message)['Subject'], 'Ihre Korrektur')
+                        mime = BytesParser(policy=policy.default).parsebytes(mail.message)
+                        self.assertEqual(mime['Subject'], 'Ihre Korrektur')
+                        self.assertEqual([p.get_content_type() for p in mime.iter_attachments()],
+                                         ['application/xml', 'application/pdf'])
                         mail.state, mail.sent_at = 'sent', datetime(2026, 12, 1)
                         accepted(db, mail)
                         accepted(db, mail)

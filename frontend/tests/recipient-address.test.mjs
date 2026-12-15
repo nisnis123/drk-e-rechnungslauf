@@ -53,3 +53,23 @@ test('changing to a legacy recipient clears the previous department and tracks e
     },
   }));
 });
+
+test('contact preferences are suggestions and cannot leak to a different customer', async () => {
+  await renderToString(createSSRApp({
+    setup(props, context) {
+      const state = exports.default.setup(props, context);
+      const data = { kunde_name: 'Beispielstadt', kunde_email: 'stadt@example.org' };
+      state.useRecipient({ id: 1, data, delivery_preference: { format: 'xrechnung', include_additional_file: true } });
+      assert.equal(state.format.value, 'xrechnung');
+      assert.equal(state.extraForRecipient.value, true);
+      assert.equal(state.recipientChanged.value, false);
+      assert.equal('delivery_preference' in state.document.value, false);
+      state.form.kunde_email = 'anderes-postfach@example.org';
+      assert.equal(state.extraForRecipient.value, false);
+      state.useRecipient({ id: 2, data: { kunde_name: 'Beispielverein', kunde_email: 'verein@example.org' } });
+      assert.equal(state.format.value, 'zugferd');
+      assert.equal(state.extraForRecipient.value, false);
+      return () => h('div');
+    },
+  }));
+});

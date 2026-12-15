@@ -90,6 +90,7 @@ class OutgoingDispatchTests(unittest.TestCase):
             params={'expected_version': prepared['expected_invoice_version']}).status_code, 409)
         self.assertEqual(self.manual(id, day + timedelta(days=1)).status_code, 200)
 
+    @patch.object(settings, 'LOCAL_MAILPIT_DELIVERY', False)
     def test_offline_send_and_both_reminders_need_no_mailbox_and_preserve_original(self):
         id = self.create()
         day = date(2026, 11, 15)
@@ -282,6 +283,68 @@ class OutgoingDispatchTests(unittest.TestCase):
                     self.assertEqual(invoice.document_data['zahlungsbedingung_text'], text)
                     self.assertEqual(extract_xml(invoice.xml_blob)['metadaten']['zahlungsbedingung_text'], text)
 
+    def test_attachment_defaults_overrides_and_queued_files_match_graph(self):
+        from core.mailbox_mime import outgoing_graph_message
+        from core.outgoing_dispatch import refresh_queued_document
+
+        self.enable_mailbox()
+        day = date(2026, 11, 15)
+        self._payload = self.prepare_generated_invoice()
+        for format_, preference, override in [
+            ('zugferd', False, None), ('xrechnung', False, None),
+            ('zugferd', True, None), ('xrechnung', True, False),
+            ('zugferd', False, True), ('xrechnung', False, True),
+        ]:
+            with self.subTest(format=format_, preference=preference, override=override):
+                id = self.create(format=format_, include_additional_file=preference)
+                draft = self.prepare(id, day)
+                pair = [draft['file_name'], draft['xml_name']]
+                if format_ == 'xrechnung':
+                    pair.reverse()
+                self.assertEqual(draft['attachments'], pair if preference else pair[:1])
+                self.assertEqual(draft['attachment_options']['additional'], pair[1:])
+                mail = {'subject': 'Test', 'body': 'Rechnung im Anhang'}
+                if override is not None:
+                    mail['include_additional_file'] = override
+                command = {k: v for k, v in draft.items() if k.startswith('expected_')}
+                with patch('core.outgoing_dispatch.dispatch_day', return_value=day):
+                    result = self.client.post(f'/api/v1/workflows/invoice/{id}/execute',
+                        headers=self.headers('treasurer'), json=command | {'mail': mail})
+                self.assertEqual(result.status_code, 200, result.text)
+                both = preference if override is None else override
+                with fixture.database.SessionLocal() as db:
+                    invoice = db.get(Invoice, id)
+                    row = db.query(MailOutbox).filter_by(invoice_id=id, purpose='SENT2CUSTOMER').one()
+                    for shift in (0, 1):
+                        with patch('core.outgoing_dispatch.dispatch_day', return_value=day + timedelta(days=shift)), patch(
+                                'api.e_invoices_outgoing.generate_invoice_document', side_effect=mock_generated):
+                            refresh_queued_document(db, row)
+                        expected = {invoice.file_name: invoice.file_blob, invoice.xml_name: invoice.xml_blob}
+                        message = BytesParser(policy=policy.default).parsebytes(row.message)
+                        parts = list(message.iter_attachments())
+                        self.assertEqual([p.get_filename() for p in parts], pair if both else pair[:1])
+                        self.assertTrue(all(p.get_content_type() == 'application/' + p.get_filename().split('.')[-1]
+                                            for p in parts))
+                        self.assertEqual([p.get_payload(decode=True) for p in parts], [expected[p.get_filename()] for p in parts])
+                        _, graph = outgoing_graph_message(row.sender, row.recipients, row.message, row.id)
+                        self.assertEqual([p['content'] for p in graph], [p.get_payload(decode=True) for p in parts])
+                    frozen = row.message
+                    row.attempt_count = 1
+                    with patch('core.outgoing_dispatch.dispatch_day', return_value=day + timedelta(days=2)):
+                        refresh_queued_document(db, row)
+                    self.assertEqual(row.message, frozen)
+
+    def test_mailpit_preview_requires_explicit_local_opt_in_and_isolated_transport(self):
+        from api.workflows import local_mailpit_delivery
+        with patch.multiple(settings, LOCAL_MAILPIT_DELIVERY=True, LOCAL_DEMO_MODE=True,
+                            KEYCLOAK_REALM='DRK-local', MAIL_ENABLED=True, SMTP_HOST='mailpit',
+                            SMTP_PORT=1025, SMTP_USER='', SMTP_STARTTLS=False):
+            self.assertTrue(local_mailpit_delivery())
+            for key, value in [('LOCAL_MAILPIT_DELIVERY', False), ('LOCAL_DEMO_MODE', False),
+                               ('KEYCLOAK_REALM', 'other'), ('SMTP_HOST', 'smtp.example.org'), ('SMTP_PORT', 25)]:
+                with patch.object(settings, key, value):
+                    self.assertFalse(local_mailpit_delivery())
+
     def test_unattempted_queue_crossing_midnight_gets_fresh_attachments(self):
         from core.outgoing_dispatch import refresh_queued_document
         from workflows.mail import Mail
@@ -387,7 +450,10 @@ class OutgoingDispatchTests(unittest.TestCase):
         files = {part.get_filename(): part.get_payload(decode=True) for part in parsed.iter_attachments()}
         with fixture.database.SessionLocal() as db:
             invoice = db.get(Invoice, id)
-            self.assertEqual(files, {invoice.file_name: invoice.file_blob, invoice.xml_name: invoice.xml_blob})
+            self.assertEqual(files, {invoice.file_name: invoice.file_blob})
+            self.assertTrue(invoice.xml_blob)
+            event = db.query(AuditEvent).filter_by(entity_id=str(id), action='mail.accepted_by_server').one()
+            self.assertEqual(event.data['sent_attachments'], [invoice.file_name])
             data = extract_xml(invoice.xml_blob)['metadaten']
             self.assertEqual((data['rechnungsdatum'], data['faelligkeitsdatum']), ('2026-11-16', '2026-11-30'))
             self.assertEqual(invoice.customer_email, 'buchhaltung@example.org')

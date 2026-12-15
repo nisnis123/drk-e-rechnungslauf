@@ -59,7 +59,7 @@ def accepted(db, mail):
             if mail.purpose != 'SENT2CUSTOMER':
                 invoice.status = (InvoiceStatus.OUT_PAYMENT_REMINDER_1_SENT if mail.purpose == 'REMINDER_1_SENT'
                                   else InvoiceStatus.OUT_PAYMENT_REMINDER_2_SENT)
-            record_invoice_change(db, invoice, None, 'mail.accepted_by_server' if mail.purpose == 'SENT2CUSTOMER' else 'invoice.delivery_confirmed')
+            record_invoice_change(db, invoice, None, 'mail.accepted_by_server' if mail.purpose == 'SENT2CUSTOMER' else 'invoice.delivery_confirmed', sent_mail=mail)
 
 
 @operation("mail-worker")

@@ -24,7 +24,7 @@ from workflows.approval_policy import payment_permission
 from workflows.labels import action_label
 from core.access import roles_for
 from core import budget_distribution as distribution
-from core.invoice_balance import balance, finalize_legacy_payment, outgoing_credits, reminder_balance, REMINDERS
+from core.invoice_balance import balance, finalize_legacy_payment, reminder_balance, REMINDERS
 
 from workflows.workflow_executor import WorkflowExecutor # Prüfe diesen Importpfad!
 
@@ -48,10 +48,20 @@ def require_delivery_settled(db, invoice, *, allow_redelivery=False):
 MAIL_STEPS = {'SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT'}
 
 
+def local_mailpit_delivery():
+    from core.config import settings
+    return (settings.LOCAL_MAILPIT_DELIVERY and settings.LOCAL_DEMO_MODE
+            and settings.KEYCLOAK_REALM == 'DRK-local' and settings.MAIL_ENABLED
+            and settings.SMTP_HOST == 'mailpit' and settings.SMTP_PORT == 1025
+            and not settings.SMTP_USER and not settings.SMTP_STARTTLS)
+
+
 def email_unavailable_reason(db, *, locked=False):
     """Local SMTP capture alone must never enable customer delivery."""
     from core.mailbox_state import transport
     active = transport(db, locked=locked)
+    if local_mailpit_delivery():
+        return 'Für den lokalen Testversand muss das Rechnungspostfach inaktiv sein.' if active else None
     if not active:
         return 'Der E-Mail-Versand ist nicht möglich, weil kein Rechnungspostfach aktiv ist.'
     if not active.get('outgoing_enabled'):
@@ -80,16 +90,15 @@ def mail_draft(db: Session = Depends(get_db), token_data: dict = Depends(valid_a
     if available and not recipient and step.step_id in REMINDERS:
         reason = 'Für diese Zahlungserinnerung ist keine E-Mail-Adresse hinterlegt.'
     amounts = reminder_balance(db, invoice) if step.step_id in REMINDERS else None
-    names = [invoice.file_name, invoice.xml_name]
-    if amounts and amounts.credit:
-        for credit in outgoing_credits(db, invoice).filter_by(state='issued'):
-            names.extend([credit.file_name, credit.xml_name])
+    from core.invoice_attachments import attachment_options, additional_file, workflow_documents
+    documents = workflow_documents(db, invoice, step.step_id)
     return {**default_content(invoice, step.step_id, amounts=amounts), 'recipient':recipient,
-            'attachments':names, 'expected_invoice_version':invoice.version,
+            'file_name': invoice.file_name, 'xml_name': invoice.xml_name,
+            **attachment_options(documents, additional_file(invoice)), 'expected_invoice_version':invoice.version,
             'failure_id': issue['message_id'] if issue else None,
             'expected_step_id':step.step_id, 'expected_step_position':step.step_position,
             'email_transport_available': available, 'email_available': bool(recipient and available),
-            'email_unavailable_reason': reason,
+            'email_unavailable_reason': reason, 'local_mailpit': local_mailpit_delivery(),
             'dispatch_data': invoice.dispatch_data, 'document_format': invoice.document_format,
             'invoice_date': invoice.invoice_date, 'due_date': invoice.due_date}
 

@@ -24,6 +24,8 @@ def scheduling_data(value, actor):
             'manual_date': value.document.rechnungsdatum.isoformat() if value.manual_invoice_date else None,
             'manual_date_confirmed_by': actor if value.manual_invoice_date else None,
             'manual_date_confirmed_at': utcnow().isoformat() if value.manual_invoice_date else None}
+    if value.include_additional_file:
+        settings['include_additional_file'] = True
     if value.custom_payment_terms is not None:
         settings['custom_payment_terms'] = value.custom_payment_terms
     return settings
@@ -226,7 +228,9 @@ def refresh_queued_document(db, mail):
         message.replace_header('Date', formatdate(localtime=False))
     old_deadline = invoice.due_date.strftime('%d.%m.%Y') if invoice.due_date else None
     apply_final_document(invoice, document, generated, None, day)
-    replaced = set()
+    # Messages queued before single-file delivery always contained both parts.
+    expected = invoice.dispatch_data.get('queued_attachment_kinds', ['pdf', 'xml'])
+    replaced = []
     for part in message.walk():
         name = part.get_filename()
         if name in {invoice.file_name, invoice.xml_name}:
@@ -234,10 +238,12 @@ def refresh_queued_document(db, mail):
             part.set_content(invoice.file_blob if kind == 'pdf' else invoice.xml_blob,
                              maintype='application', subtype=kind)
             part.add_header('Content-Disposition', 'attachment', filename=name)
-            replaced.add(kind)
+            replaced.append(kind)
+        elif name or part.get_content_disposition() == 'attachment':
+            raise ValueError('Unerwarteter Anhang in der Versandwarteschlange.')
         elif part.get_content_type() == 'text/plain' and not name and old_deadline:
             part.set_content(part.get_content().replace(old_deadline, invoice.due_date.strftime('%d.%m.%Y')))
-    if replaced != {'pdf', 'xml'}:
+    if sorted(replaced) != sorted(expected):
         raise ValueError('Die Versandanhänge stimmen nicht mit der Rechnung überein.')
     mail.message = message.as_bytes(policy=SMTP)
     record_invoice_change(db, invoice, None, 'invoice.dispatch_dates_refreshed')

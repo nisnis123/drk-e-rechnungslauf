@@ -9,6 +9,7 @@ type Delivery = {
   reason: string; recipient: string | null; delivery_at: string | null;
   method: 'manual' | 'email' | null; evidence: string | null; mail_state: string | null;
   document_label?: string;
+  attachment_options: import('~/utils/invoiceDispatch').AttachmentOptions;
 };
 const api = useApi();
 const endpoint = computed(() => `/api/v1/self-billing/invoices/${props.invoiceId}/delivery`);
@@ -32,7 +33,11 @@ async function load() {
 async function confirm(method: 'manual' | 'email') {
   busy.value = true; error.value = '';
   try {
-    await api.post(endpoint.value, { version: props.version, method, evidence: method === 'manual' ? evidence.value : '' });
+    await api.post(endpoint.value, { version: props.version, method,
+      ...(method === 'manual' ? { evidence: evidence.value } : {
+        include_additional_file: delivery.value?.attachment_options.include_additional_file,
+      }),
+    });
     preview.value = undefined;
     emit('changed');
   } catch (issue) { error.value = documentError(issue); }
@@ -77,7 +82,11 @@ onMounted(load);
     v-if="preview" :title="`${documentLabel} ${invoiceNumber}`" :pdf-url="`${fileBase}/file`"
     :pdf-name="pdfName" :xml-url="xmlName ? `${fileBase}/xml` : undefined" :xml-name="xmlName"
     :busy="busy" close-label="Schließen" @close="preview = undefined">
-    <p v-if="preview === 'send'">Versand an {{ delivery?.recipient }}</p>
+    <template v-if="preview === 'send' && delivery">
+      <p>Versand an {{ delivery.recipient }}</p>
+      <RechnungenMailAttachments v-model="delivery.attachment_options.include_additional_file"
+        :options="delivery.attachment_options" :disabled="busy" />
+    </template>
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
     <template v-if="preview === 'send'" #actions="{ loading }">
       <button type="button" class="primary-button" :disabled="busy || loading" @click="confirm('email')">E-Mail senden</button>

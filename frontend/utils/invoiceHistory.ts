@@ -12,6 +12,7 @@ export interface HistoryEntry {
   created_at: string;
   changes: { field: string; label: string; before: unknown; after: unknown }[];
   data: {
+    sent_attachments?: string[];
     version?: number; invoice_number?: string; amount?: string; currency?: string;
     budget_id?: number | null; status?: string; action_comment?: string;
     budget_control?: { reason: string };
@@ -63,6 +64,7 @@ export function historyValue(field: string, value: unknown, event: HistoryEntry,
 }
 export function historyComments(event: HistoryEntry) {
   return [
+    { label: 'Versendete Anhänge', text: event.data.sent_attachments?.join(' · ') },
     { label: 'Kommentar', text: event.data.action_comment },
     { label: 'Begründung', text: event.data.budget_control?.reason },
     { label: 'Begründung der Zuordnung', text: event.data.routing?.reason },

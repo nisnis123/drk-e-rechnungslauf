@@ -153,7 +153,7 @@ def build_credit(db, invoice, number, issued, inputs):
                           budget_shares={str(key): str(value) for key, value in combined.items()})
 
 
-def issue(db, invoice, credit, issued_at, actor):
+def issue(db, invoice, credit, issued_at, actor, *, sent_mail=None):
     from api.invoices import lock_budgets
     if credit.state == 'issued':
         return
@@ -166,7 +166,7 @@ def issue(db, invoice, credit, issued_at, actor):
     if not invoice.is_archived and not value.outstanding:
         invoice.cash_paid_amount = value.paid
         invoice.status, invoice.is_archived = InvoiceStatus.OUT_PROCESS_CLOSED, True
-    record_invoice_change(db, invoice, actor, 'invoice.customer_credit', correction={
+    record_invoice_change(db, invoice, actor, 'invoice.customer_credit', sent_mail=sent_mail, correction={
         'id': credit.id, 'number': credit.invoice_number, 'original_invoice_number': invoice.invoice_number,
         'amount': str(credit.amount), 'artifacts': credit.document_data.get('_artifacts')})
 
@@ -175,10 +175,10 @@ def confirmed_correction_delivery(db, invoice, mail):
     if mail.purpose == 'CREDIT':
         credit = db.query(OutgoingCredit).filter_by(mail_id=mail.id, state='queued').first()
         if credit:
-            issue(db, invoice, credit, mail.sent_at, credit.created_by)
+            issue(db, invoice, credit, mail.sent_at, credit.created_by, sent_mail=mail)
     elif mail.purpose == 'CANCELLATION':
         storno = db.get(OutgoingCancellation, invoice.id)
         if storno and storno.mail_id == mail.id and not storno.delivered_at:
             storno.delivered_at = mail.sent_at
-            record_invoice_change(db, invoice, None, 'invoice.storno_delivered', cancellation={
+            record_invoice_change(db, invoice, None, 'invoice.storno_delivered', sent_mail=mail, cancellation={
                 'invoice_number': storno.invoice_number, 'original_invoice_number': invoice.invoice_number})

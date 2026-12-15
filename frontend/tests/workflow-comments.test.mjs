@@ -261,9 +261,29 @@ async function renderMail(extra, props={}, wide=false) {
   const ctx = {};
   const app=vue.createSSRApp(view,{invoiceId:'7',invoiceNumber:'TEST',customerName:'Testkunde',version:4,stepId:draft.expected_step_id,leadApproved:true,canReturn:true,...props});
   app.component('AppIcon',{render:()=>vue.h('svg')});
+  app.component('RechnungenMailAttachments', component('../components/rechnungen/MailAttachments.vue', require, {computed: vue.computed}));
   await renderToString(app,ctx);
   return ctx.teleports.body;
 }
+
+test('the draft lists only the actual attachments and sends explicit per-message overrides', async () => {
+  for (const hybrid of [true, false]) {
+    const [main, other] = hybrid ? ['Demo.pdf', 'Demo.xml'] : ['Demo.xml', 'Demo.pdf'];
+    for (const extra of [true, false]) {
+      const draft = { recipient:'test@example.org', subject:'Rechnung', body:'Test', document_format:hybrid ? 'zugferd' : 'xrechnung',
+        attachment_options:{ primary:[main], additional:[other], include_additional_file:extra } };
+      const html = await renderMail(draft, {}, hybrid);
+      assert.ok(html.includes(main));
+      assert.equal(html.includes(other), extra);
+      assert.ok(html.includes(extra ? '2 Anhänge' : '1 Anhang'));
+      assert.ok(html.includes(hybrid ? 'XML-Datei zusätzlich anhängen' : 'PDF-Leseansicht zusätzlich anhängen'));
+      assert.match(html, /<details[^>]*><summary[^>]*>Weitere Versandoptionen/);
+      assert.equal(dispatch.emailDelivery(draft, draft.recipient).mail.include_additional_file, extra);
+      const manual = await renderMail(draft, {manual:true});
+      assert.ok(!manual.includes('Weitere Versandoptionen'));
+    }
+  }
+});
 
 test('missing address, disabled transport and an actual reminder are separate dialog states', async () => {
   const empty = await renderMail({});

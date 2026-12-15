@@ -22,6 +22,7 @@ from core.config import settings
 from core.financial_access import locked_financial_context
 from core.generated_invoices import document_fields, invoice_record, safe_number
 from core.invoice_balance import today
+from core.invoice_attachments import additional_file, attachment_options, attach_documents
 from core.invoice_document import DocumentModel, InvoiceDocument, InvoiceLine, IssuerProfile
 from core.invoice_ids import InvoiceId
 from core.invoice_integrity import check_revision
@@ -57,6 +58,7 @@ class Supplier(IssuerProfile):
 
 
 class SelfBillingDraft(DocumentModel):
+    include_additional_file: StrictBool = False
     reservation: UUID
     revision: int = Field(ge=1)
     budget_id: int = Field(ge=1)
@@ -82,6 +84,7 @@ class SaveSelfBilling(SelfBillingDraft):
 
 
 class DeliveryCommand(DocumentModel):
+    include_additional_file: StrictBool | None = None
     version: int = Field(ge=1)
     method: Literal['manual', 'email']
     evidence: str = Field('', max_length=500)
@@ -206,6 +209,8 @@ def create(value: SaveSelfBilling, request: Request, db: Session = Depends(get_d
     fields = document_fields(document, value.format, report)
     fields['file_name'] = f'Gutschrift_{safe_number(document.rechnungsnummer)}.pdf'
     fields['is_self_billed'] = True
+    if value.include_additional_file:
+        fields['dispatch_data'] = {'include_additional_file': True}
     fields['document_data']['_artifacts'] = hashes | ({'letterhead': result['letterhead']} if result.get('letterhead') else {})
     evidence = {'submission_sha256': input_hash}
     if value.agreement_date:
@@ -241,6 +246,7 @@ def delivery_payload(db, invoice, roles, actor):
     ))
     agreement = invoice.document_data.get('_self_billing', {})
     return {
+        **attachment_options([invoice], additional_file(invoice)),
         'agreement_date': agreement.get('agreement_date'), 'agreement_reference': agreement.get('agreement_reference'),
         'can_deliver': may_deliver, 'can_email': can_email, 'reason': reason,
         'recipient': invoice.supplier_email, 'delivery_at': data.get('at'), 'method': data.get('method'),
@@ -294,9 +300,7 @@ def confirm_delivery(invoice_id: InvoiceId, value: DeliveryCommand, request: Req
                         subject=content.get('subject') or defaults['subject'],
                         text_body=content.get('body') or defaults['body'])
             mail.add_address('to', invoice.supplier_email)
-            mail.add_document(invoice.file_name, invoice.file_blob)
-            if refund or invoice.document_format == 'xrechnung':
-                mail.add_document(invoice.xml_name, invoice.xml_blob)
+            attach_documents(mail, [invoice], additional_file(invoice, value.include_additional_file))
             mail.send()
         except (RuntimeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from None

@@ -315,7 +315,7 @@ class WorkflowExecutor:
             """
             Private Hilfsmethode, die das existierende PDF aus dem file_blob holt
             und es mit einem gegebenen Betreff und Text an einen Benutzer sendet.
-            Falls xml_blob vorhanden ist, wird auch das XML als Anhang mitgesendet.
+            Die zusätzliche Datei wird nur auf Wunsch angehängt.
 
             Args:
                 executing_user: Das User-Objekt des ausführenden Benutzers.
@@ -331,15 +331,16 @@ class WorkflowExecutor:
                         subject=subject, text_body=mail_body)
             mail.add_address('to', self.invoice.customer_email)
             from core.role_recipients import treasury_bcc
-            mail.add_document(self.invoice.file_name, self.invoice.file_blob)
-            mail.add_document(self.invoice.xml_name, self.invoice.xml_blob)
-            from core.invoice_balance import REMINDERS, outgoing_credits
-            if self.workflow_step.step_id in REMINDERS:
-                from core.outgoing_cancellation import require_intact
-                for credit in outgoing_credits(self.db, self.invoice).filter_by(state='issued'):
-                    require_intact(credit, label='Teilgutschrift')
-                    mail.add_document(credit.file_name, credit.file_blob)
-                    mail.add_document(credit.xml_name, credit.xml_blob)
+            from core.invoice_attachments import additional_file, attach_documents, document_parts, workflow_documents
+            from core.outgoing_cancellation import require_intact
+            documents = workflow_documents(self.db, self.invoice, self.workflow_step.step_id)
+            for credit in documents[1:]:
+                require_intact(credit, label='Teilgutschrift')
+            extra = additional_file(self.invoice, self.mail_content.include_additional_file if self.mail_content else None)
+            attach_documents(mail, documents, extra)
+            if mail.purpose == 'SENT2CUSTOMER':
+                kinds = list(document_parts(self.invoice)[:2 if extra else 1])
+                self.invoice.dispatch_data = {**(self.invoice.dispatch_data or {}), 'queued_attachment_kinds': kinds}
             mail.send()
             from core.notification_policy import effective_interval
             if effective_interval(self.db, 'sent_copy') != 'never':

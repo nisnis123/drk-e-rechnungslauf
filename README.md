@@ -6,13 +6,21 @@
 
 [Schritt für Schritt installieren](docs/SCHNELLSTART.md) · [Aktuelles Release herunterladen](https://github.com/nisnis123/drk-e-rechnungslauf/releases/latest) · [Mitmachen](CONTRIBUTING.md)
 
+[![Auf der Startseite stehen links drei offene Aufgaben und rechts die ausstehenden und bereits eingegangenen Zahlungen.](docs/screenshots/uebersicht.png)](docs/screenshots/uebersicht.png)
+
+*Die Screenshots zeigen die App mit fiktiven Vereinsdaten.*
+
 ## Eine Rechnung aus dem Vereinsalltag
 
-Für das Sommerfest hat euer Verein ein Zelt gemietet. Die Rechnung kommt als PDF im Vereinspostfach an.
+Für das Sommerfest hat euer Verein ein Zelt gemietet. Als die Rechnung über 357 Euro im Vereinspostfach eintrifft, ordnet **das Sekretariat** den Beleg dem Sommerfest zu. Die App reserviert den Betrag sofort im Budget. So sieht das Festteam schon vor der Überweisung, dass für weitere Einkäufe noch **418 Euro** zur Verfügung stehen.
 
-1. **Das Sekretariat** öffnet den Beleg und ordnet ihn dem Sommerfest zu. Der Betrag ist damit im Budget reserviert. Wer den nächsten Einkauf plant, sieht schon vor der Zahlung, wie viel noch verfügbar ist.
-2. **Die Verantwortliche für das Fest** sieht die Rechnung auf ihrer Startseite. Sie prüft, ob der Vermieter die vereinbarte Summe berechnet hat, und gibt die Ausgabe frei. Braucht es zusätzlich eine Entscheidung des Vorstands, erscheint die Aufgabe dort.
-3. **Die Kasse** prüft die Freigaben, überweist über das gewohnte Bankkonto und hält die Zahlung in der App fest. Die App selbst löst keine Überweisung aus.
+[![Budget für das Sommerfest von insgesamt 1.500 Euro. 725 Euro sind bezahlt, 357 Euro für die Zeltmiete reserviert und 418 Euro noch verfügbar.](docs/screenshots/budget.png)](docs/screenshots/budget.png)
+
+**Die Verantwortliche für das Fest** öffnet die Rechnung direkt auf ihrer Startseite. Sie vergleicht den Betrag mit dem Angebot und gibt die Rechnung zur Zahlung frei. Ist zusätzlich die Zustimmung des Vorstands nötig, erhält er die nächste Aufgabe.
+
+[![Links ist der Originalbeleg für die Zeltmiete zu sehen. Rechts kann die Verantwortliche einen Kommentar ergänzen und die Rechnung freigeben oder ablehnen.](docs/screenshots/freigabe.png)](docs/screenshots/freigabe.png)
+
+**Die Kasse** prüft die Freigaben, überweist über das gewohnte Bankkonto und hält die Zahlung in der App fest. Die App selbst löst keine Überweisung aus.
 
 Kommt bei der nächsten Sitzung eine Rückfrage auf, finden die Berechtigten Original, Freigaben und Zahlungsstand direkt am Vorgang. Auch eine Vertretung kann nachvollziehen, was bereits erledigt wurde.
 
@@ -26,7 +34,7 @@ Kommt bei der nächsten Sitzung eine Rückfrage auf, finden die Berechtigten Ori
 
 ## Was ihr für den Start braucht
 
-Die Anwendung läuft auf eurem eigenen Linux-Server. Für die tägliche Arbeit genügt ein Browser. Für die Einrichtung braucht ihr einen Domainnamen oder DynDNS, SSH-Zugang und Verwaltungsrechte. Plant zum Einstieg 4 CPU-Kerne, 8 GiB Arbeitsspeicher und mindestens 30 GiB freien Speicher ein.
+Die Anwendung läuft auf eurem eigenen Linux-Server (bzw. oder eine Linux VM, z.B. von einem Anbieter wie IONOS o.ä. - da gibt es viele, das soll jetzt keine Schleichwerbung sein ;-) ). Für die tägliche Arbeit genügt ein Browser. Für die Einrichtung braucht ihr einen Domainnamen, SSH-Zugang und Verwaltungsrechte sowie ggfs. DynDNS, wenn ihr plant, die App auf einem Server in eurem Verein ohne statische IP zu betreiben. Plant zum Einstieg 4 CPU-Kerne, 8 GiB Arbeitsspeicher und mindestens 30 GiB freien Speicher ein.
 
 Der [Schnellstart](docs/SCHNELLSTART.md) führt vom leeren Server über den geprüften Download bis zur ersten Anmeldung. Der Installer richtet die Datenbank und verschlüsselte Verbindungen ein. Für die Anmeldung könnt ihr eure [Microsoft-365-Konten über Entra ID](docs/SCHNELLSTART.md#5a-microsoft-365-mit-entra-id) nutzen oder die Konten mit dem [mitgelieferten Keycloak](docs/SCHNELLSTART.md#5b-keycloak-auf-dem-eigenen-server) selbst verwalten. Angebundene Anmelde- und Postfachdienste verarbeiten die dafür erforderlichen Daten.
 
@@ -55,4 +63,6 @@ Der [DRK-Ortsverein Herrenberg e.V.](https://drk-herrenberg.de) entwickelt die A
 
 Wenn ihr die Anwendung aus einem GitHub-Release installiert habt, könnt ihr unter **Hilfe & Abläufe** direkt bei der Versionsnummer den zugehörigen Quellcode herunterladen.
 
-DRK-Branding ist standardmäßig ausgeschaltet und erfordert eine gesonderte Berechtigung. Andere Vereine verwenden eigene Kennzeichen. Beachtet die [Drittanbieterhinweise](THIRD-PARTY-NOTICES.md). Server und externe Dienste können Kosten verursachen. Persönlicher Support ist kostenpflichtig und erfordert eine gesonderte Vereinbarung.
+DRK-Branding ist standardmäßig ausgeschaltet und steht ausschließlich anerkannten Gliederungen des Deutschen Roten Kreuzes zur Verfügung. Andere Vereine können eigene Logos etc. verwenden.
+
+Bitte beachtet die [Drittanbieterhinweise](THIRD-PARTY-NOTICES.md); Server und externe Dienste können (bzw. werden) Kosten verursachen. Persönlicher Support zur App ist kostenpflichtig und erfordert eine gesonderte Vereinbarung.

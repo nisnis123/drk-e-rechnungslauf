@@ -2,7 +2,7 @@
 # A known failing requirement must also fail the readiness gate.
 set -eu
 cd "$(dirname "$0")/.."
-exec ./scripts/local.sh exec -T backend python - <<'PY'
+exec ./scripts/local.sh exec -T -e LOCAL_MAILPIT_DELIVERY=false backend python - <<'PY'
 import sys
 import unittest
 

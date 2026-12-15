@@ -41,6 +41,7 @@ from models.outgoing_cancellation import OutgoingCancellation
 from models.user import User
 from schema.money import Money
 from schema.workflows import MailContent
+from core.invoice_attachments import additional_file, attachment_options, attach_documents
 
 router = APIRouter(prefix='/invoice-corrections', tags=['Korrekturen und Rückzahlungen'],
                    dependencies=[Depends(require_permission('invoice.read'))])
@@ -133,7 +134,7 @@ def draft_payload(db, invoice, credit):
     doc = InvoiceDocument.model_validate({key: value for key, value in credit.document_data.items() if not key.startswith('_')})
     current = balance(db, invoice) if invoice.status in PAID else None
     payout = payout_amount(current, credit) if current else None
-    return credit_payload(credit) | dict(
+    return credit_payload(credit) | attachment_options([credit], additional_file(invoice)) | dict(
         recipient=invoice.customer_email, email_available=email_available,
         format=credit.document_format, validation_report=credit.validation_report,
         expected_invoice_version=invoice.version, residual=str(-payout if payout is not None else doc.credit_balance),
@@ -311,8 +312,7 @@ def dispatch(invoice_id: InvoiceId, credit_id: InvoiceId, command: CreditDispatc
             content = command.mail or MailContent.model_validate(default_credit_mail(document))
             mail = Mail(db=db, invoice_id=invoice.id, purpose='CREDIT', subject=content.subject, text_body=content.body)
             mail.add_address('to', invoice.customer_email)
-            mail.add_document(credit.file_name, credit.file_blob)
-            mail.add_document(credit.xml_name, credit.xml_blob)
+            attach_documents(mail, [credit], additional_file(invoice, content.include_additional_file))
             mail.send()
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from exc

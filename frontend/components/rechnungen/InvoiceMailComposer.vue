@@ -35,6 +35,7 @@
                 </div>
                 <button type="button" :aria-pressed="manual" @click="manual = true"><AppIcon name="letters" />Anderweitig</button>
               </div>
+              <p v-if="!manual && draft.local_mailpit" class="hint">Lokaler Testversand an Mailpit. Die Nachricht verlässt die Testumgebung nicht.</p>
               <template v-if="!manual && initial">
                 <label class="field" for="delivery-address">E-Mail-Adresse des Empfängers</label>
                 <div class="entry" :class="{ failed:failureId && recipient.trim() === draft.recipient }">
@@ -67,7 +68,9 @@
                 <AppIcon name="calendar" />
                 <div>{{ failureId || draft.dispatch_data?.date_mode === 'manual' ? 'Rechnungsdatum' : 'Bei Versand am' }} <b>{{ dateLabel(draft.invoice_date) }}</b> <span>fällig am <b>{{ dateLabel(draft.due_date) }}</b></span></div>
               </div>
-              <h3 v-if="wide">Dokumente</h3>
+              <RechnungenMailAttachments v-if="!manual && draft.attachment_options"
+                v-model="draft.attachment_options.include_additional_file" :options="draft.attachment_options" />
+              <h3>Dokumente herunterladen</h3>
               <div class="files">
                 <button type="button" :aria-label="draft.document_format === 'xrechnung' ? 'PDF-Leseansicht herunterladen' : 'Rechnungs-PDF herunterladen'" @click="download('file')">
                   <AppIcon name="document" />{{ draft.document_format === 'xrechnung' ? 'Leseansicht' : 'Rechnung' }} <span>PDF</span><AppIcon name="download" />
@@ -96,7 +99,7 @@
         <p v-if="error" class="error-box" role="alert">{{ error }}</p>
         <footer v-if="draft">
           <button type="submit" class="primary-button" :disabled="!ready">
-            <AppIcon :name="manual ? 'check' : 'send'" />{{ busy ? 'Wird verarbeitet …' : manual ? 'Versand dokumentieren' : 'E-Mail versenden' }}
+            <AppIcon :name="manual ? 'check' : 'send'" />{{ busy ? 'Wird verarbeitet …' : manual ? 'Versand dokumentieren' : draft.local_mailpit ? 'An Mailpit senden' : 'E-Mail versenden' }}
           </button>
           <button v-if="initial && canReturn && !busy" type="button" class="quiet" @click="emit('returnToDraft', draft.expected_invoice_version)"><AppIcon name="undo" />Zurück zum Entwurf</button>
         </footer>
@@ -172,7 +175,7 @@ async function download(kind: 'file' | 'xml') {
   if (!draft.value) return;
   try {
     const blob = await $fetch<Blob>(`/api/v1/invoices/${props.invoiceId}/${kind}`, { responseType:'blob', query:{ expected_version:draft.value.expected_invoice_version } });
-    saveBlob(blob, draft.value.attachments[kind === 'file' ? 0 : 1] || `Rechnung_${props.invoiceId}.${kind === 'file' ? 'pdf' : 'xml'}`);
+    saveBlob(blob, (kind === 'file' ? draft.value.file_name : draft.value.xml_name) || `Rechnung_${props.invoiceId}.${kind === 'file' ? 'pdf' : 'xml'}`);
   } catch (e) { error.value = message(e); }
 }
 function downloadText() { if (draft.value) saveBlob(new Blob([draft.value.subject + '\n\n' + draft.value.body], { type:'text/plain;charset=utf-8' }), `Zahlungserinnerung_${props.invoiceId}.txt`); }
@@ -312,7 +315,8 @@ button.quiet {width:100%;font-size:13px;color:var(--muted)}
 .wide .select-box {display:grid;align-items:center}
 .wide .select-box select {grid-area:1/1;appearance:none;padding-right:36px}
 .wide .select-box svg {grid-area:1/1;justify-self:end;margin-right:12px;pointer-events:none;color:var(--muted)}
-.wide .delivery h3 {margin:auto 0 0;padding-top:15px;font-family:inherit;font-size:13px;font-weight:600}
+.delivery h3 {margin:0;padding-top:15px;font-family:inherit;font-size:13px;font-weight:600}
+.wide .delivery h3 {margin-top:auto}
 .wide .files {grid-template-columns:1fr;margin-top:7px;gap:7px}
 .wide .files button {background:var(--surface);gap:7px;padding:8px 12px;font-size:13px;min-height:40px}
 .wide .files button:enabled:hover {border-color:var(--field-border);background:var(--surface)}

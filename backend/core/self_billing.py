@@ -46,5 +46,5 @@ def accept_delivery(db, invoice, mail):
         from core.customer_refunds import delivered, reference
         timestamp = mail.sent_at or utcnow()
         set_delivery(invoice, {**evidence, 'at': timestamp.isoformat()})
-        delivered(db, invoice, evidence.get('actor_id'), timestamp)
-        record_invoice_change(db, invoice, None, 'invoice.customer_refund_delivered' if reference(invoice) else 'invoice.self_billing_delivered')
+        delivered(db, invoice, evidence.get('actor_id'), timestamp, sent_mail=mail)
+        record_invoice_change(db, invoice, None, 'invoice.customer_refund_delivered' if reference(invoice) else 'invoice.self_billing_delivered', sent_mail=mail)
