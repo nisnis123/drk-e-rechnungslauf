@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     SENDER_EMAIL: str = "invoices@example.org"
     SMTP_STARTTLS: bool = True
     MAIL_ENABLED: bool = False
+    LOCAL_MAILPIT_DELIVERY: bool = False
     MAIL_ALLOWED_PRIVATE_HOSTS: List[str] = []
     MAX_MAIL_MESSAGE_SIZE: int = Field(default=25 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     AI_SERVICE_URL: str = "http://ai:5001"

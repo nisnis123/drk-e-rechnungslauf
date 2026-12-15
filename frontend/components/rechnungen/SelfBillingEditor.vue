@@ -16,6 +16,7 @@ const lines = ref([newDocumentLine(1, taxDefaults)]);
 const multipleBudgets = ref(false);
 const sectionBudgets = ref<Record<string, number | null>>({});
 const supplierContact = ref<number | null>(null);
+const supplierPreference = ref<{ name: string; email: string; extra: boolean; format?: string | null }>();
 const form = reactive({
   budget_id: null as number | null, format: 'zugferd' as 'zugferd' | 'xrechnung', buyer_reference: '',
   subject: '', service_start: '', service_end: '', due_date: props.options.due_date || '',
@@ -53,6 +54,11 @@ function useSupplier(item: Choice) {
   for (const field of ['name', 'adresszusatz', 'adresse', 'plz', 'ort', 'land', 'email'] as const) {
     form.supplier[`lieferant_${field}`] = contact[`kunde_${field}`] || '';
   }
+  const preference = item.delivery_preference as import('~/utils/invoiceDispatch').DeliveryPreference | null;
+  if (preference?.format) form.format = preference.format;
+  else if (supplierPreference.value?.format === form.format) form.format = 'zugferd';
+  supplierPreference.value = { name: form.supplier.lieferant_name, email: form.supplier.lieferant_email,
+    extra: preference?.include_additional_file ?? false, format: preference?.format };
   form.supplier.ust_idnr = contact.kunde_ust_idnr || '';
   // These payment and tax details must refer to the newly selected party.
   form.supplier.steuernummer = '';
@@ -66,6 +72,8 @@ function command() {
   const { buyer_reference, notes, supplier, ...required } = form;
   return {
     ...required,
+    include_additional_file: !!supplierPreference.value?.extra &&
+      supplierPreference.value.name === supplier.lieferant_name && supplierPreference.value.email === supplier.lieferant_email,
     reservation: reservation ??= crypto.randomUUID(),
     revision: props.options.revision,
     buyer_reference: buyer_reference.trim() || null,

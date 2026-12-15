@@ -3,7 +3,8 @@ from datetime import date
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import Field
+from typing import Literal
+from pydantic import Field, StrictBool
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from database import get_db
@@ -161,7 +162,9 @@ def recipients(search: str = Query("", max_length=100), offset: int = Query(0, g
 
 
 def recipient_result(item):
-    return {"id": item.id, "name": item.name, "data": item.data,
+    data = dict(item.data)
+    preference = data.pop("_delivery", None)
+    return {"id": item.id, "name": item.name, "data": data, "delivery_preference": preference,
             "revision": item.revision, "budget_id": item.budget_id,
             "subtitle": " · ".join(filter(None, [item.data.get('kunde_adresszusatz'),
                 f"{item.data.get('kunde_plz', '')} {item.data.get('kunde_ort', '')}", item.data.get('kunde_email')]))}
@@ -176,7 +179,13 @@ def recipient(recipient_id: int, db: Session = Depends(get_db), claims=Depends(v
     return recipient_result(item)
 
 
+class DeliveryPreference(DocumentModel):
+    format: Literal["zugferd", "xrechnung"] | None = None
+    include_additional_file: StrictBool = False
+
+
 class RecipientUpdate(DocumentModel):
+    delivery_preference: DeliveryPreference | None = None
     budget_id: int = Field(gt=0)
     revision: int | None = Field(None, ge=1)
     data: RecipientData
@@ -204,6 +213,12 @@ def save_contact(value, request, db, recipient_id=None):
     if not item:
         item = Recipient(budget_id=value.budget_id, revision=0)
         db.add(item)
+    # Store options separately from the contact fields and their duplicate key.
+    # Older clients omit the property. Only explicit null clears the setting.
+    if value.delivery_preference:
+        data["_delivery"] = value.delivery_preference.model_dump(mode="json")
+    elif "delivery_preference" not in value.model_fields_set and (item.data or {}).get("_delivery"):
+        data["_delivery"] = item.data["_delivery"]
     item.name, item.data, item.fingerprint = value.data.kunde_name, data, digest
     item.revision += 1
     db.flush()

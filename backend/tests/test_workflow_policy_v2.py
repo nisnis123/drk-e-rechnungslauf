@@ -223,7 +223,8 @@ class WorkflowPolicyV2Tests(unittest.TestCase):
         draft=self.client.get(f'/api/v1/workflows/invoice/{id}/mail-draft',headers=self.headers())
         self.assertEqual(draft.status_code,200,draft.text)
         self.assertEqual(draft.json()['recipient'],'recipient@example.org')
-        result=self.execute(id,mail={'subject':'Ihr Sanitätsdienst','body':'Guten Tag,\n\nvielen Dank für die Zusammenarbeit.'})
+        self.assertEqual(draft.json()['attachments'], ['Synthetic.xml'])
+        result=self.execute(id,mail={'include_additional_file': True, 'subject':'Ihr Sanitätsdienst','body':'Guten Tag,\n\nvielen Dank für die Zusammenarbeit.'})
         self.assertEqual(result.status_code,200,result.text)
         with database.SessionLocal() as db:
             mail=db.query(MailOutbox).filter_by(invoice_id=id).one()
@@ -231,7 +232,7 @@ class WorkflowPolicyV2Tests(unittest.TestCase):
             self.assertEqual(parsed['Subject'],'Ihr Sanitätsdienst')
             self.assertEqual(parsed['To'],'recipient@example.org')
             self.assertIn('vielen Dank',parsed.get_body().get_content())
-            self.assertEqual(len(list(parsed.iter_attachments())),2)
+            self.assertEqual([p.get_filename() for p in parsed.iter_attachments()], ['Synthetic.xml', 'Synthetic.pdf'])
         replay=self.client.post(f'/api/v1/workflows/invoice/{id}/execute',headers=self.headers(),json={k:v for k,v in draft.json().items() if k.startswith('expected_')})
         self.assertEqual(replay.status_code,409)
 

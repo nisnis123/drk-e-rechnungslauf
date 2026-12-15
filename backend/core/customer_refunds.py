@@ -73,8 +73,11 @@ def submit(db, original, credit, document, actor, command):
     data = dict(credit.document_data) | {'_customer_refund': dict(original_id=original.id,
         original_number=original.invoice_number, credit_id=credit.id, kind=credit.kind,
         mail=command.mail.model_dump() if command.mail else None)}
+    from core.invoice_attachments import additional_file
+    include_extra = additional_file(original, command.mail.include_additional_file if command.mail else None)
     refund = create_invoice_record(db, record, actor, True, file_blob=credit.file_blob, xml_blob=credit.xml_blob,
         document_fields=dict(document_format=credit.document_format, document_data=data,
+            dispatch_data={'include_additional_file': True} if include_extra else None,
             file_name=credit.file_name, file_media_type='application/pdf', xml_name=credit.xml_name,
             validation_report=credit.validation_report), treasury_creator=True)
     credit.refund_invoice_id, credit.state = refund.id, 'review'
@@ -84,7 +87,7 @@ def submit(db, original, credit, document, actor, command):
     return refund
 
 
-def delivered(db, refund, actor, timestamp):
+def delivered(db, refund, actor, timestamp, *, sent_mail=None):
     from core.invoice_integrity import lock_invoice
     from core.outgoing_credit import issue
 
@@ -94,4 +97,4 @@ def delivered(db, refund, actor, timestamp):
     original = lock_invoice(db, info['original_id'])
     credit = db.query(OutgoingCredit).filter_by(id=info['credit_id'], invoice_id=original.id,
         refund_invoice_id=refund.id).one()
-    issue(db, original, credit, timestamp, actor)
+    issue(db, original, credit, timestamp, actor, sent_mail=sent_mail)

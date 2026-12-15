@@ -128,8 +128,8 @@ def finish(db, invoice, actor, command):
         if not recipient:
             raise HTTPException(422, 'Für den Versand der Stornorechnung fehlt die E-Mail-Adresse des Empfängers.')
         mail.add_address('to', recipient)
-        mail.add_document(cancellation.file_name, cancellation.file_blob)
-        mail.add_document(cancellation.xml_name, cancellation.xml_blob)
+        from core.invoice_attachments import attach_documents, additional_file
+        attach_documents(mail, [cancellation], additional_file(invoice, command.mail.include_additional_file))
         mail.send()
         cancellation.mail_id = mail.outbox_id
         from core.notification_policy import effective_interval

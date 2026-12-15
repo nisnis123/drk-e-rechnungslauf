@@ -189,7 +189,7 @@ class SelfBillingTests(unittest.TestCase):
             self.assertIn(row.invoice_number, body)
             self.assertTrue(body.endswith('Unser DRK-Ortsverein e.V.'))
             self.assertEqual([part.get_payload(decode=True) for part in mime.iter_attachments()],
-                             [row.file_blob, row.xml_blob])
+                             [row.xml_blob])
             mail.state, mail.sent_at = 'sent', utcnow()
             accepted(db, mail)
             version = row.version

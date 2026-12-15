@@ -1,4 +1,18 @@
+export interface AttachmentOptions {
+  primary: string[];
+  additional: string[];
+  include_additional_file: boolean;
+}
+
+export interface DeliveryPreference {
+  format: 'zugferd' | 'xrechnung' | null;
+  include_additional_file: boolean;
+}
+
 export interface DeliveryDraft {
+  file_name: string;
+  xml_name: string;
+  attachment_options: AttachmentOptions;
   recipient: string | null;
   failure_id?: string | null;
   subject: string;
@@ -9,6 +23,7 @@ export interface DeliveryDraft {
   expected_step_position: number;
   email_available: boolean;
   email_transport_available: boolean;
+  local_mailpit?: boolean;
   email_unavailable_reason: string | null;
   document_format: string;
   dispatch_data?: { date_mode: string };
@@ -39,7 +54,8 @@ export function emailDelivery(draft: DeliveryDraft, recipient: string) {
   const address = recipient.trim();
   const changed = draft.expected_step_id === 'SENT2CUSTOMER' && address !== draft.recipient;
   return {
-    mail: { subject: draft.subject, body: draft.body },
+    mail: { subject: draft.subject, body: draft.body,
+      ...(draft.attachment_options && { include_additional_file: draft.attachment_options.include_additional_file }) },
     ...(changed ? { recipient_email: address, expected_recipient_email: draft.recipient } : {}),
   };
 }

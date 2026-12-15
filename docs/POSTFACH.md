@@ -26,6 +26,14 @@ Das Sekretariat prüft unklare [Anhänge](POSTFACH-ANHAENGE.md) und ordnet sie e
 
 Unter **Posteingang → Nachrichten** lassen sich unbelegte Nachrichten begründet als irrelevant, Spam oder Betrugsverdacht abschließen. Irrelevante Nachrichten bleiben im externen Postfach unverändert. Spam und Betrugsverdacht führen zur Verschiebung nach **Spam**. Die Originaldaten bleiben in der App erhalten. Kontrolliere fehlgeschlagene Postfachaktionen direkt an der Nachricht.
 
+## Anhänge beim Versand
+
+Die App verschickt pro Beleg standardmäßig eine Datei. Bei **ZUGFeRD** ist das die PDF-Datei mit eingebetteter XML, bei **XRechnung** die XML-Datei. Beide Dateien bleiben im Vorgang abrufbar. Welche Formate eine öffentliche Stelle annimmt, erfährst du in ihren Einreichungsvorgaben.
+
+Prüfe vor dem Senden die Liste der Anhänge. Unter **Weitere Versandoptionen** kannst du die separate XML oder die PDF-Leseansicht für diese E-Mail hinzunehmen oder abwählen. Als Vorgabe dient die beim Erstellen übernommene [Versandpräferenz](ADRESSBUCH.md#versandpräferenz). Bei einer Zahlungserinnerung kommen bereits ausgestellte Teilgutschriften als eigene Belege hinzu.
+
+Im Rechnungsverlauf siehst du nach der Versandbestätigung, welche Dateien übergeben wurden. Eine Wiederholung aus der Warteschlange behält die Auswahl bei. Öffnest du nach einer Fehlzustellung den Versanddialog erneut, kannst du die Anhänge neu wählen.
+
 ## Ungeklärter Versand
 
 **Auch wenn der Server eine Nachricht angenommen hat, kann die Zustellung noch scheitern.** Bleibt ein Versand im Status `uncertain` oder `sending` stehen, prüfe zunächst beim Anbieter, was mit der Nachricht geschehen ist. Ein vorschneller zweiter Versuch kann zu einer doppelten Zustellung führen.

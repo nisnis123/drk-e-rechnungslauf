@@ -89,7 +89,10 @@ class Mail:
         if self.html_body:
             msg.add_alternative(self.html_body, subtype="html")
         for filename, content in self.attachments:
-            kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            # MIME databases differ between operating systems. Keep XML consistent
+            # with a message whose final documents are regenerated after midnight.
+            kind = "application/xml" if filename.lower().endswith(".xml") else mimetypes.guess_type(filename)[0]
+            kind = kind or "application/octet-stream"
             main, sub = kind.split("/", 1)
             msg.add_attachment(content, maintype=main, subtype=sub, filename=filename)
         raw = msg.as_bytes()

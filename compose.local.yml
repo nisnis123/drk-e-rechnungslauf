@@ -107,6 +107,7 @@ services:
     env_file: .local/backend.env
     environment:
       <<: *test-smtp
+      LOCAL_MAILPIT_DELIVERY: ${LOCAL_MAILPIT_DELIVERY:-false}
       UPLOAD_DIR: /tmp/uploads
     ports: ['127.0.0.1:8000:8000']
     networks: [default, documents, test_mail]

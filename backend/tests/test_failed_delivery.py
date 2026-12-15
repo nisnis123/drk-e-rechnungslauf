@@ -148,7 +148,9 @@ class FailedDeliveryTests(TestCase):
         raw = report(self.sent[0], '5.4.1', '550 Recipient address rejected: Access denied')
         key = self.ingest(raw)
         self.assertIn('abgelehnt', self.actions()['delivery_failures'][0]['reason'])
-        command = dict(self.command(self.id), failure_id=key, mail=self.content,
+        original = BytesParser(policy=policy.default).parsebytes(self.sent[0])
+        self.assertEqual([p.get_payload(decode=True) for p in original.iter_attachments()], [self.files[1]])
+        command = dict(self.command(self.id), failure_id=key, mail={**self.content, 'include_additional_file': True},
                        expected_recipient_email=self.preview['recipient'], recipient_email='new@example.org')
         denied = self.client.post(self.url + '/redeliver', headers=self.headers('outsider'), json=command)
         self.assertEqual(denied.status_code, 403)
@@ -162,7 +164,7 @@ class FailedDeliveryTests(TestCase):
             self.deliver()
         msg = BytesParser(policy=policy.default).parsebytes(self.sent[1])
         self.assertEqual(msg['To'], 'new@example.org')
-        self.assertEqual(tuple(p.get_payload(decode=True) for p in msg.iter_attachments()), self.files[:2])
+        self.assertEqual(tuple(p.get_payload(decode=True) for p in msg.iter_attachments()), (self.files[1], self.files[0]))
         self.ingest(raw)
         self.assertEqual([i['resolution'] for i in self.actions()['delivery_failures']], ['email'])
         second = self.ingest(report(self.sent[1], '5.2.2', 'Quota exceeded'))

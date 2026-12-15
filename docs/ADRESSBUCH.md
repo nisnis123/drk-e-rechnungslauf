@@ -4,6 +4,12 @@ Unter **Arbeitsplatz → Adressbuch** kannst du Empfänger suchen, anzeigen, anl
 
 Das optionale Feld **Abteilung / Adresszusatz** steht im Adressbuch und bei der Rechnungserstellung direkt unter dem Empfängernamen. Es wird im PDF auch bei eigenem Briefpapier unter dem Namen ausgegeben und in XRechnung und ZUGFeRD als zusätzliche Adresszeile (BT-51) übertragen. Die Käuferreferenz / Leitweg-ID bleibt eine separate Angabe.
 
+## Versandpräferenz
+
+Du kannst für jeden Kontakt ein bevorzugtes Rechnungsformat und die gewünschten E-Mail-Anhänge hinterlegen. Wenn eine Behörde ausschließlich XML annimmt, wähle **XRechnung** und **Nur XRechnung (XML)**. Für ZUGFeRD genügt in der Regel das PDF, da es die XML bereits enthält.
+
+Die Vorgaben werden übernommen, sobald du den Kontakt für einen neuen Beleg auswählst. Das Format kannst du beim Erstellen ändern. Unter **Weitere Versandoptionen** kannst du die [Anhänge](POSTFACH.md#anhänge-beim-versand) für eine einzelne E-Mail anpassen. Änderungen im Adressbuch wirken sich auf bereits erstellte Belege nicht aus.
+
 ## Zugriff und Bearbeitung
 
 - Personen mit den Rollen **Admin**, **Sekretariat** oder **Kassier** dürfen das Adressbuch verwalten. Die Adminrolle erhält dadurch keine zusätzlichen Rechnungsrechte.

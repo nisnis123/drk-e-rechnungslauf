@@ -47,6 +47,8 @@ Die [API-Dokumentation](http://localhost:8000/api/v1/docs) und [Mailpit](http://
 ./scripts/local.sh start
 ```
 
+Wenn du den Versanddialog ohne externes Postfach testen möchtest, ergänze `LOCAL_MAILPIT_DELIVERY=true` in `.local/compose.env` und starte das Backend mit `./scripts/local.sh up -d --wait backend` neu. Die Schaltfläche **An Mailpit senden** kennzeichnet den lokalen Testversand. Prüfe die Nachricht in [Mailpit](http://localhost:8025). Für die folgenden Tests ohne Postfach entfernst du die Zeile wieder und führst denselben Startbefehl aus.
+
 Die Verbindungsdaten in `.local/` gehören zu den Daten in den benannten Docker-Volumes. Bewahre beides gemeinsam auf. Mit `stop` kannst du die Demo unterbrechen, während `down -v` die Volumes löscht. Die Demo ist ausschließlich für den lokalen Zugriff vorgesehen.
 
 ## Änderungen prüfen

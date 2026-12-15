@@ -6,6 +6,7 @@ from core.invoice_ids import InvoiceId
 
 class MailContent(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    include_additional_file: StrictBool | None = None
     subject: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1, max_length=10000)
 

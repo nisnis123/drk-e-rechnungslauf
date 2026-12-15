@@ -100,6 +100,10 @@ const recipientId = ref<number | null>(null), templateId = ref<number | null>(nu
 const selectedTemplate = ref<InvoiceTemplate | null>(null);
 const recipientSnapshot = ref<Record<string, string | null> | null>(null);
 const saveRecipient = ref<boolean | null>(null);
+type Preference = import('~/utils/invoiceDispatch').DeliveryPreference;
+const deliveryPreference = ref<(Preference & { name: string; email: string }) | null>(null);
+const extraForRecipient = computed(() => !!deliveryPreference.value?.include_additional_file &&
+  deliveryPreference.value.name === (form.kunde_name || '') && deliveryPreference.value.email === (form.kunde_email || ''));
 const recipientChoiceError = ref(false);
 const recipientChoice = ref<HTMLFieldSetElement>();
 const recipientChanged = computed(() => !recipientSnapshot.value || Object.entries(recipientSnapshot.value).some(([key, value]) => (form[key] || '') !== (value || '')));
@@ -110,7 +114,12 @@ watch([budgetId, () => form.rechnungsdatum], () => {
 });
 watch([paymentDays, () => form.rechnungsdatum], () => { form.faelligkeitsdatum = dueDate(today(), Number(paymentDays.value)); });
 function useRecipient(item: Choice) {
-  const data = { kunde_adresszusatz: null, lieferant_id: null, ...item.data as Record<string, string | null> };
+  const data: Record<string, string | null> = { kunde_adresszusatz: null, lieferant_id: null, ...item.data as Record<string, string | null> };
+  const previous = deliveryPreference.value;
+  const preference = item.delivery_preference as Preference | null;
+  deliveryPreference.value = preference ? { ...preference, name: data['kunde_name'] || '', email: data['kunde_email'] || '' } : null;
+  if (deliveryPreference.value?.format) format.value = deliveryPreference.value.format;
+  else if (previous?.format === format.value) format.value = 'zugferd';
   recipientSnapshot.value = { ...data };
   for (const [key, value] of Object.entries(data)) if (key in form) form[key] = value || '';
   notice.value = 'Empfänger aus dem Adressbuch übernommen. Bitte Anschrift und E-Mail prüfen.';
@@ -167,7 +176,7 @@ const draft = useInvoiceDraft({
     multipleBudgets: multipleBudgets.value, sectionBudgets: sectionBudgets.value,
     notes: notes.value, paymentDays: paymentDays.value, customPaymentTerms: customPaymentTerms.value,
     manualInvoiceDate: manualInvoiceDate.value, recipientId: recipientId.value, templateId: templateId.value,
-    selectedTemplate: selectedTemplate.value, recipientSnapshot: recipientSnapshot.value, saveRecipient: saveRecipient.value,
+    selectedTemplate: selectedTemplate.value, recipientSnapshot: recipientSnapshot.value, deliveryPreference: deliveryPreference.value, saveRecipient: saveRecipient.value,
     reservationKey: reservationKey.value, version: version.value, issuer: issuer.value, defaults: defaults.value }),
   restore: state => {
     Object.assign(form, state.form); lines.value = state.lines; format.value = state.format; budgetId.value = state.budgetId;
@@ -176,7 +185,7 @@ const draft = useInvoiceDraft({
     form.lieferant_id = state.form.lieferant_id ?? '';
     form.einleitung = state.form.einleitung ?? '';
     notes.value = state.notes; paymentDays.value = state.paymentDays; manualInvoiceDate.value = state.manualInvoiceDate ?? false; recipientId.value = state.recipientId; templateId.value = state.templateId;
-    selectedTemplate.value = state.selectedTemplate; recipientSnapshot.value = state.recipientSnapshot; saveRecipient.value = state.saveRecipient;
+    selectedTemplate.value = state.selectedTemplate; recipientSnapshot.value = state.recipientSnapshot; deliveryPreference.value = state.deliveryPreference ?? null; saveRecipient.value = state.saveRecipient;
     reservationKey.value = state.reservationKey; version.value = state.version; issuer.value = state.issuer; defaults.value = state.defaults;
   },
 });
@@ -362,6 +371,7 @@ async function save() {
           budget_id: budgetId.value,
           budget_distribution: budgetAllocation.value.lines,
           issuer_revision: issuer.value?.revision,
+          include_additional_file: extraForRecipient.value,
           save_recipient: recipientChanged.value && saveRecipient.value === true,
           payment_days: Number(paymentDays.value),
           custom_payment_terms: customPaymentTerms.value,
@@ -405,7 +415,7 @@ onMounted(async () => {
         budget_id: number;
         budget_distribution?: DistributionLine[] | null;
         notes: string | null;
-        dispatch_data?: { payment_days: number; date_mode: string; custom_payment_terms?: boolean };
+        dispatch_data?: { include_additional_file?: boolean; payment_days: number; date_mode: string; custom_payment_terms?: boolean };
       }>(`/api/v1/outgoing-e-invoices/invoice/${invoiceId.value}`);
       if (!saved.document)
         throw {
@@ -426,6 +436,10 @@ onMounted(async () => {
       restorePaymentTerms(form.zahlungsbedingung_text || '', saved.dispatch_data?.custom_payment_terms);
       lines.value = saved.document.posten as DocumentLine[];
       format.value = saved.format;
+      if (saved.dispatch_data?.include_additional_file) {
+        deliveryPreference.value = { format: null, include_additional_file: true,
+          name: form.kunde_name || '', email: form.kunde_email || '' };
+      }
       version.value = saved.version;
       budgetId.value = saved.budget_id;
       multipleBudgets.value = !!saved.budget_distribution?.length;
@@ -516,6 +530,10 @@ onMounted(async () => {
         <section class="surface-card section">
           <h2 class="section-title">2. Empfänger</h2>
           <AutocompleteChoice v-model="recipientId" label="Aus dem Adressbuch übernehmen" endpoint="/api/v1/outgoing/recipients" resolve-url="/api/v1/outgoing/recipients" placeholder="Empfängername eingeben …" @select="useRecipient" />
+          <p v-if="deliveryPreference && !recipientChanged" class="subtle" role="status">
+            Das Adressbuch empfiehlt {{ deliveryPreference.format === 'xrechnung' ? 'XRechnung' : deliveryPreference.format === 'zugferd' ? 'ZUGFeRD' : 'kein bestimmtes Format' }}.
+            {{ extraForRecipient ? 'PDF und XML werden getrennt angehängt.' : 'Pro Beleg wird eine Datei angehängt.' }}
+          </p>
           <p class="subtle">Neue oder geänderte Empfängerdaten können Sie im abschließenden Prüfschritt ins Adressbuch übernehmen. Bestehende Rechnungen bleiben unverändert.</p>
           <div class="field-grid">
             <label

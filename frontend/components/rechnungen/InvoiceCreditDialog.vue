@@ -42,6 +42,8 @@
           </select></label>
           <template v-if="(requiresApproval || method === 'email') && draft?.email_available">
             <p class="subtle">Empfänger {{ draft.recipient }}</p>
+            <RechnungenMailAttachments v-model="draft.attachment_options.include_additional_file"
+              :options="draft.attachment_options" :disabled="busy" />
             <label class="form-field">Betreff<input v-model.trim="subject" required maxlength="200"></label>
             <label class="form-field">Nachricht<textarea v-model.trim="body" required maxlength="10000" rows="6" /></label>
           </template>
@@ -157,6 +159,7 @@ async function prepare(showPreview = false) {
         positions: selected.value.map(({ line, quantity, discount }) => ({ position: line.position, quantity,
           ...(priceMode.value ? { unit_discount: discount } : {}) })) }),
     } });
+    if (previous) draft.value.attachment_options.include_additional_file = previous.attachment_options.include_additional_file;
     if (!previous || !draft.value.email_available) method.value = draft.value.email_available ? 'email' : 'manual';
     if (!emailChanged) { subject.value = draft.value.mail.subject; body.value = draft.value.mail.body; }
   } catch (issue) { draft.value = undefined; error.value = documentError(issue); }
@@ -173,10 +176,11 @@ async function dispatch() {
   if (!draft.value || stale.value || !confirmDispatch.value || busy.value) return;
   error.value = ''; busy.value = true;
   try {
+    const mail = { subject: subject.value, body: body.value, include_additional_file: draft.value.attachment_options.include_additional_file };
     await $fetch(`${base}/credit/${draft.value.id}/dispatch`, { method: 'POST', retry: 0, body: {
       expected_invoice_version: draft.value.expected_invoice_version,
-      ...(props.requiresApproval ? { method: 'approval', refund_iban: refundIban.value || null, mail: { subject: subject.value, body: body.value } }
-        : method.value === 'manual' ? { method: 'manual', evidence: evidence.value } : { method: 'email', mail: { subject: subject.value, body: body.value } }),
+      ...(props.requiresApproval ? { method: 'approval', refund_iban: refundIban.value || null, mail }
+        : method.value === 'manual' ? { method: 'manual', evidence: evidence.value } : { method: 'email', mail }),
     } });
     emit('saved');
   } catch (issue) { error.value = documentError(issue); }

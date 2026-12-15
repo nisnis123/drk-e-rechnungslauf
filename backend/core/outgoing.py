@@ -194,7 +194,8 @@ class RecipientData(DocumentModel):
 
 def recipient_fingerprint(data):
     # Keep hashes of existing contacts stable when the optional field is empty.
-    data = {key: value for key, value in data.items() if key not in {"kunde_adresszusatz", "lieferant_id"} or value}
+    data = {key: value for key, value in data.items()
+            if key != "_delivery" and (key not in {"kunde_adresszusatz", "lieferant_id"} or value)}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

@@ -13,7 +13,7 @@ def serializable(value):
     return value
 
 
-def record_invoice_change(db, invoice, actor_id, action, *, increment=True, routing=None, cancellation=None, incoming_cancellation=None, budget_control=None, comment=None, workflow_step=None, correction=None):
+def record_invoice_change(db, invoice, actor_id, action, *, increment=True, routing=None, cancellation=None, incoming_cancellation=None, budget_control=None, comment=None, workflow_step=None, correction=None, sent_mail=None):
     if increment:
         invoice.version += 1
         if (action.startswith('invoice.') and action not in {'invoice.settlement_payment', 'invoice.settlement_offset_received'}
@@ -36,6 +36,9 @@ def record_invoice_change(db, invoice, actor_id, action, *, increment=True, rout
     data['budget_approvals'] = [
         {column.name: serializable(getattr(row, column.name)) for column in row.__table__.columns}
         for row in invoice.budget_allocations]
+    if sent_mail is not None:
+        from core.invoice_attachments import sent_files
+        data['sent_attachments'] = sent_files(sent_mail)
     if routing is not None:
         data["routing"] = routing
     if cancellation is not None:

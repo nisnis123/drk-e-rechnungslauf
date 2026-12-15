@@ -105,7 +105,7 @@ def accept_resend(db, mail):
     invoice = db.get(Invoice, mail.invoice_id)
     if invoice and (pending(invoice) or {}).get('retry_id') == mail.id:
         update_case(db, invoice, resolution='email')
-        record_invoice_change(db, invoice, None, 'mail.redelivered')
+        record_invoice_change(db, invoice, None, 'mail.redelivered', sent_mail=mail)
 
 
 def resolve(db, invoice, step, actor, command, executor):

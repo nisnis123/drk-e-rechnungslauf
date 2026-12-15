@@ -32,6 +32,7 @@ export interface IssuedCredit {
   tax?: string;
 }
 export interface CreditDraft extends IssuedCredit {
+  attachment_options: import('~/utils/invoiceDispatch').AttachmentOptions;
   recipient: string | null;
   email_available: boolean;
   format: 'zugferd' | 'xrechnung';

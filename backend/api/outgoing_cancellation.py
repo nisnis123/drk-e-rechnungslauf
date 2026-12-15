@@ -75,8 +75,10 @@ def prepare_draft(db, request, invoice_id, expected_version):
 def draft_response(invoice, cancellation):
     data = {k:v for k,v in cancellation.document_data.items() if k != '_artifacts'}
     document = InvoiceDocument.model_validate(data)
+    from core.invoice_attachments import attachment_options, additional_file
     return {**default_mail(invoice, cancellation), 'recipient':invoice.customer_email or document.kunde_email,
-        'attachments':[cancellation.file_name, cancellation.xml_name],
+        **attachment_options([cancellation], additional_file(invoice)),
+        'file_name': cancellation.file_name, 'xml_name': cancellation.xml_name,
         'cancellation_number':cancellation.invoice_number, 'original_invoice_number':invoice.invoice_number,
         'expected_invoice_version':invoice.version, 'document':data,
         'totals':dict(net=str(document.net), gross=str(document.gross)),

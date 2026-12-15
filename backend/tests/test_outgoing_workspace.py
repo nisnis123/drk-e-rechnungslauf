@@ -143,6 +143,28 @@ class OutgoingWorkspaceTests(unittest.TestCase):
         with fixture.database.SessionLocal() as db:
             self.assertEqual(db.query(Recipient).count(), 0)
 
+    def test_optional_delivery_preference_is_not_part_of_the_billing_address(self):
+        url = '/api/v1/outgoing/recipients'
+        headers = self.headers('admin')
+        data = {key: value for key, value in invoice_data().items() if key.startswith('kunde')}
+        base = {'budget_id': 1, 'data': data}
+        preference = {'format': 'xrechnung', 'include_additional_file': True}
+        result = self.client.post(url, headers=headers, json=base | {'delivery_preference': preference})
+        self.assertEqual(result.status_code, 201, result.text)
+        item = result.json()
+        self.assertNotIn('_delivery', item['data'])
+        self.assertEqual(item['delivery_preference'], preference)
+        self.assertEqual(self.client.post(url, headers=headers, json=base).status_code, 409)
+        path = f"{url}/{item['id']}"
+        def update(revision, **patch):
+            return self.client.put(path, headers=headers, json=base | {'revision': revision} | patch)
+        self.assertEqual(update(1, delivery_preference={'format': 'pdf'}).status_code, 422)
+        self.assertEqual(update(1, delivery_preference={'include_additional_file': 'true'}).status_code, 422)
+        self.assertEqual(update(1).json()['delivery_preference'], preference)
+        self.assertEqual(update(1, delivery_preference=None).status_code, 409)
+        self.assertEqual(self.client.get(path, headers=headers).json()['delivery_preference'], preference)
+        self.assertIsNone(update(2, delivery_preference=None).json()['delivery_preference'])
+
     def test_contact_crud_permissions_revision_duplicates_and_invoice_snapshot(self):
         data = {key: value for key, value in invoice_data().items() if key.startswith('kunde') or key == 'kundennummer'}
         payload = {'budget_id': 1, 'data': data}
