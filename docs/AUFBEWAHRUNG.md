@@ -68,6 +68,12 @@ Sperren gelten auch für verknüpfte Nachweise; eine Rechnungssperre schützt z.
 ihre Originalnachricht und das Buchungsjournal. Jahressperren schützen auch
 Datensätze, deren dokumentierter Zeitraum das gesperrte Jahr umfasst.
 
+Für eine Budgetsperre kannst du auch Vorjahresbudgets und archivierte Budgets
+nach Name oder B-Nummer suchen. Die Treffer zeigen Geschäftsjahr und Status.
+Beim Hinweis „Buchungsjournal bereits gelöscht“ schützt die Sperre weiterhin
+vorhandene, mit dem Budget verknüpfte Rechnungen und Nachrichten. In der
+Vorschau für Buchungsjournale erscheinen nur Budgets mit erhaltenem Journal.
+
 Eine Sperre endet ausschließlich durch eine begründete Aufhebung durch Admin oder
 Kassier. Ersteller, Aufhebung und Begründungen werden protokolliert. Löschläufe,
 Friständerungen und Sperren verwenden gemeinsame Datenbanksperren. Ein bereits laufendes

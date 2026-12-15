@@ -59,6 +59,24 @@ async function mount(t, name, props, fetch) {
   return vm;
 }
 
+test('retention keeps the year and journal status visible after choosing or resolving a budget', async t => {
+  const budget = { id: 42, name: 'Funk', subtitle: 'B42 · 2010 · Archiviert · Buchungsjournal bereits gelöscht' };
+  const props = reactive({ modelValue: 42, kind: 'budget', resolveUrl: '/api/v1/admin/retention/hold-budgets' });
+  const vm = await mount(t, 'AutocompleteChoice', props, async url => {
+    assert.equal(url, props.resolveUrl + '/42');
+    return budget;
+  });
+  await nextTick();
+  assert.equal(vm.text.value, 'Funk');
+  assert.equal(vm.budgetDetails.value, budget.subtitle);
+  vm.clear();
+  await nextTick();
+  assert.equal(vm.budgetDetails.value, '');
+  vm.choose(budget);
+  assert.equal(vm.text.value, 'Funk');
+  assert.equal(vm.budgetDetails.value, budget.subtitle);
+});
+
 test('authorized targets are searchable by name, unit and exact budget number, including beyond 100', async t => {
   const options = Array.from({ length: 125 }, (_, i) => ({ id: i + 1, name: 'Material ' + (i + 1), organization: 'Einsatz' }));
   options[124] = { id: 125, name: 'Funk & Melder', organization: 'Bereitschaft' };

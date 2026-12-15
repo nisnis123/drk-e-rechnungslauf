@@ -76,6 +76,41 @@ class RetentionTests(unittest.TestCase):
         self.local_session(roles=["secretary"], username="office", subject="office")
         self.assertEqual(self.client.get(endpoint).status_code, 403)
         self.assertEqual(self.client.get(f"{endpoint}/{archived}").status_code, 403)
+        self.assertEqual(self.client.get(BASE + "/hold-budgets").status_code, 403)
+        self.assertEqual(self.client.get(f"{BASE}/hold-budgets/{purged}").status_code, 403)
+
+    def test_budget_hold_after_journal_purge_protects_remaining_invoice_and_correspondence(self):
+        with self.sessions() as db:
+            budget = self.budget(db, name="Bereitschaft")
+            budget_id = budget.id
+            invoice = self.invoice(db, budget_id=budget_id)
+            db.add(BudgetEntry(budget_id=budget_id, invoice_id=invoice.id, incoming_delta=100,
+                               outgoing_delta=0, reason="old", created_at=OLD))
+            self.message(db, invoice)
+            self.outbox(db, invoice)
+            db.commit()
+        directory = BASE + "/hold-budgets"
+        detail = f"{directory}/{budget_id}"
+        label = f"B{budget_id} · 2010 · Archiviert"
+        self.assertEqual(self.client.get(detail).json()["subtitle"], label)
+        self.assertEqual(self.run_kind("ledger")["deleted"], 1)
+        expected = {"id": budget_id, "name": "Bereitschaft", "subtitle": label + " · Buchungsjournal bereits gelöscht"}
+        for search in ("bereit", f"B{budget_id}"):
+            self.assertEqual(self.client.get(directory, params={"search": search}).json()["items"], [expected])
+            self.assertEqual(self.client.get(BASE + "/budgets", params={"search": search}).json()["items"], [])
+        self.assertEqual(self.client.get(detail).json(), expected)
+        self.assertEqual(self.client.get(f"{BASE}/budgets/{budget_id}").status_code, 404)
+        self.assertEqual(self.client.get(BASE + "/preview", params={"kind": "ledger"}).json()["items"], [])
+        response = self.mutate("/holds", scope="budget", target_id=str(budget_id), kind="dispute", reason="Open case")
+        self.assertEqual(response.status_code, 201, response.text)
+        for kind in ("inbox", "outbox", "invoices"):
+            decision, = self.client.get(BASE + "/preview", params={"kind": kind}).json()["items"]
+            self.assertIn("Löschsperre: Open case", decision["reasons"])
+            self.assertEqual(self.run_kind(kind)["blocked"], 1)
+        hold_id = response.json()["holds"][0]["id"]
+        self.assertEqual(self.mutate(f"/holds/{hold_id}/release", reason="Case resolved").status_code, 200)
+        for kind in ("inbox", "outbox", "invoices"):
+            self.assertEqual(self.run_kind(kind)["deleted"], 1)
 
     def message(self, db, invoice=None, *, received=OLD, imported=OLD, status="processed"):
         row = InboxMessage(id=str(uuid4()), source_key="source", remote_key=secret_hash("remote" + str(uuid4())),

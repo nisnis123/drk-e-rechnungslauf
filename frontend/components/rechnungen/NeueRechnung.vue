@@ -127,7 +127,7 @@ function useRecipient(item: Choice) {
 function applyTemplate() {
   const template = selectedTemplate.value;
   if (!template) return;
-  if (template.budget_id) budgetId.value = template.budget_id;
+  if (template.budget_id && template.budget_bookable) budgetId.value = template.budget_id;
   form.betreff = template.data.betreff || ''; form.waehrung = template.data.waehrung;
   form.einleitung = template.data.einleitung || '';
   restorePaymentTerms(template.data.zahlungsbedingung_text || '');
@@ -136,6 +136,10 @@ function applyTemplate() {
   lines.value = structuredClone(toRaw(template.data.posten));
   sectionBudgets.value = {};
   notice.value = 'Betreff, Einleitung, Positionen und Zahlungsbedingungen aus der Vorlage übernommen.';
+  if (template.budget_id && !template.budget_bookable) {
+    notice.value += ` Das Vorlagenbudget B${template.budget_id} ist nicht mehr buchbar. `
+      + (budgetId.value ? 'Die bisherige Budgetauswahl bleibt erhalten.' : 'Bitte ein aktuelles Budget auswählen.');
+  }
 }
 const notes = ref(""),
   busy = ref(false),

@@ -8,7 +8,8 @@ type State = { revision: number; enabled: boolean; years: Years; defaults: Years
 type Candidate = { kind: Kind; scope: Scope; id: string; label: string; eligible: boolean; delete_from: string | null; reasons: string[] };
 type Preview = { items: Candidate[]; next: string | null; revision: number };
 const base = '/api/v1/admin/retention';
-const budgetEndpoint = base + '/budgets';
+const ledgerBudgetEndpoint = base + '/budgets';
+const holdBudgetEndpoint = base + '/hold-budgets';
 const state = ref<State | null>(null);
 const draft = reactive({ enabled: false, years: { invoices: 8, ledger: 10, correspondence: 6 } as Years });
 const error = ref('');
@@ -103,7 +104,7 @@ onMounted(load);
           <label class="form-field">Geltungsbereich<select v-model="hold.scope" :disabled="busy" @change="hold.target_id = ''"><option v-for="(name, scope) in scopes" :key="scope" :value="scope">{{ name }}</option></select></label>
           <AutocompleteChoice
             v-if="hold.scope === 'budget'" label="Budget" kind="budget" required :disabled="busy"
-            :endpoint="budgetEndpoint" :resolve-url="budgetEndpoint" placeholder="Budgetname oder B-Nummer …"
+            :endpoint="holdBudgetEndpoint" :resolve-url="holdBudgetEndpoint" placeholder="Budgetname oder B-Nummer …"
             :model-value="hold.target_id ? Number(hold.target_id) : null"
             @update:model-value="hold.target_id = $event == null ? '' : String($event)" />
           <label v-else-if="hold.scope !== 'all'" class="form-field">{{ hold.scope === 'year' ? 'Kalenderjahr' : 'Datensatz-ID' }}<input v-model="hold.target_id" required maxlength="100" :disabled="busy" :inputmode="['year', 'invoice'].includes(hold.scope) ? 'numeric' : 'text'"></label>
@@ -123,7 +124,7 @@ onMounted(load);
         <form class="actions" @submit.prevent="check()"><label class="form-field">Datenart<select v-model="kind" @change="preview = null; target = ''"><option v-for="(name, value) in names" :key="value" :value="value">{{ name }}</option></select></label>
           <AutocompleteChoice
             v-if="kind === 'ledger'" label="Budget (optional)" kind="budget" :disabled="busy"
-            :endpoint="budgetEndpoint" :resolve-url="budgetEndpoint" placeholder="Budgetname oder B-Nummer …"
+            :endpoint="ledgerBudgetEndpoint" :resolve-url="ledgerBudgetEndpoint" placeholder="Budgetname oder B-Nummer …"
             :model-value="target ? Number(target) : null"
             @update:model-value="target = $event == null ? '' : String($event); preview = null" />
           <label v-else class="form-field">ID suchen (optional)<input v-model="target" maxlength="100"></label>

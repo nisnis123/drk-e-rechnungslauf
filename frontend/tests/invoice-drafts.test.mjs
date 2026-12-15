@@ -273,6 +273,29 @@ test('automatic payment terms follow the deadline until explicitly edited and su
   restored.close();
 });
 
+test('historical templates supply content without assigning their old budget to a new invoice', async () => {
+  const h = harness({ fetcher: outgoingFetch });
+  try {
+    const p = await h.editor();
+    p.selectedTemplate.value = { id: 1, budget_id: 7, budget_bookable: false, data: {
+      betreff: 'Jahresveranstaltung', waehrung: 'EUR', payment_days: 21,
+      zahlungsbedingung_text: 'Zahlbar in 21 Tagen', posten: [outgoingDocument.newDocumentLine(1)],
+    } };
+    p.budgetId.value = null;
+    p.applyTemplate();
+    assert.equal(p.budgetId.value, null);
+    assert.equal(p.document.value.betreff, 'Jahresveranstaltung');
+    assert.match(p.notice.value, /B7.*aktuelles Budget auswählen/);
+    p.budgetId.value = 42;
+    p.applyTemplate();
+    assert.equal(p.budgetId.value, 42);
+    assert.match(p.notice.value, /Budgetauswahl bleibt erhalten/);
+    p.selectedTemplate.value.budget_bookable = true;
+    p.applyTemplate();
+    assert.equal(p.budgetId.value, 7);
+  } finally { h.close(); }
+});
+
 test('templates recompute stale standard text and retain individually formulated terms', async () => {
   const h = harness({ fetcher: outgoingFetch }); const p = await h.editor();
   p.selectedTemplate.value = { id: 1, data: {

@@ -4,7 +4,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
-from core import retention
+from core import budget_year, retention
 from core.invoice_ids import canonical_uuid
 from core.browser_sessions import utcnow
 from core.financial_access import locked_financial_context
@@ -94,6 +94,35 @@ def resolve_budget(budget_id: int, db: Session = Depends(get_db)):
     if not row:
         raise HTTPException(404, "Budget nicht verfügbar.")
     return budget_option(row)
+
+
+def hold_budgets(db):
+    # A budget can still protect invoices and mail after its journal was purged.
+    return db.query(Budget.id, Budget.name, Budget.start_date, Budget.is_archived,
+                    Budget.retention_purged_at, budget_year.available().label("bookable"))
+
+
+def hold_budget_option(row):
+    option = budget_option(row)
+    status = "Archiviert" if row.is_archived else "Buchbar" if row.bookable else "Nicht buchbar"
+    option["subtitle"] += f" · {status}"
+    if row.retention_purged_at:
+        option["subtitle"] += " · Buchungsjournal bereits gelöscht"
+    return option
+
+
+@router.get("/hold-budgets")
+def find_hold_budgets(search: str = Query("", max_length=100), db: Session = Depends(get_db)):
+    query = search_budgets(hold_budgets(db), search, organization=False)
+    return {"items": [hold_budget_option(row) for row in query.order_by(Budget.name, Budget.id).limit(25)]}
+
+
+@router.get("/hold-budgets/{budget_id}")
+def resolve_hold_budget(budget_id: int, db: Session = Depends(get_db)):
+    row = hold_budgets(db).filter(Budget.id == budget_id).first()
+    if not row:
+        raise HTTPException(404, "Budget nicht verfügbar.")
+    return hold_budget_option(row)
 
 
 @router.put("")

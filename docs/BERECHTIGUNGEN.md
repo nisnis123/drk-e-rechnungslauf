@@ -53,6 +53,11 @@ oder die Sekretariatsrolle allein erteilt dieses Vorlagenverwaltungsrecht nicht.
 Die Berechtigung wird aus den tatsächlichen Zuständigkeiten berechnet; es gibt
 keine zusätzliche lose Klartextrolle in der Vorlage.
 
+Für neue Budgetvorlagen und beim Budgetwechsel stehen nur aktuell buchbare
+Budgets des laufenden Geschäftsjahres zur Auswahl. Die Inhalte einer älteren
+Vorlage bleiben nutzbar. Ist ihr Budget inzwischen nicht mehr buchbar, bleibt
+beim Übernehmen in eine Rechnung die bisherige Budgetauswahl erhalten.
+
 Vereinsweite Vorlagen sind für die Rechnungserfassung lesbar, Budgetvorlagen nur
 im zugänglichen Budgetbereich. Ein Admin darf die Vorlagenverwaltung aufrufen,
 ohne dadurch Rechnungs- oder Empfängerzugriff zu erhalten. Die Zugriffsregeln für Empfänger erläutert das
