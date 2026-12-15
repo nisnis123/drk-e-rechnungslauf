@@ -77,7 +77,12 @@
         </section>
         <section class="surface-card card">
           <h2 class="section-title">3. Zuordnung und Prüfung</h2>
-          <div id="incoming-budget_id" tabindex="-1"><BudgetChoice v-model="budgetId" :income="supplierCredit" required /><p v-if="fieldErrors.budget_id" class="field-error">{{ fieldErrors.budget_id }}</p></div>
+          <div id="incoming-budget_id" tabindex="-1">
+            <BudgetChoice v-model="budgetId" :income="supplierCredit" required @update:model-value="reviewed = false; delete fieldErrors.budget_id" />
+            <p v-if="fieldErrors.budget_id" class="field-error">{{ fieldErrors.budget_id }}</p>
+            <p v-if="!invoiceId && preview.rule_budget_id && budgetId === preview.rule_budget_id" class="subtle" role="status">Durch eine Zuordnungsregel vorausgewählt. Sie können das Budget ändern.</p>
+            <p v-else-if="!budgetId && preview.rule_conflict" class="subtle" role="status">Die Regeln verweisen auf unterschiedliche Budgets. Bitte wählen Sie das Budget manuell aus.</p>
+          </div>
           <BudgetImpactPreview v-if="!multipleBudgets && !supplierCredit" :budget-id="budgetId" :amount="form.amount" :invoice-id="invoiceId" :currency="form.currency" />
           <label class="check spacing"><input v-model="multipleBudgets" type="checkbox" @change="reviewed = false"> Mehrere Budgets</label>
           <RechnungenIncomingBudgetDistribution v-if="multipleBudgets" v-model="budgetDistribution" :standard-budget="budgetId" :total="form.amount" :currency="form.currency" :metadata="metadata" :structured="!!preview?.structured" />
@@ -109,7 +114,11 @@ import { ibanError } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
 import type { Invoice } from '~/services/invoiceService';
 import { distributionDraft, distributionPayload, distributionError, type DistributionDraft } from '~/utils/budgetDistribution';
-interface Preview { filename: string; structured: boolean; direct_debit_hint?: string | null; document_type?: string; format?: string; metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport }
+interface Preview {
+  filename: string; structured: boolean; direct_debit_hint?: string | null; document_type?: string; format?: string;
+  metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport;
+  rule_budget_id?: number; rule_conflict?: boolean;
+}
 const { requirements, fieldErrors, loadRequirements, required, validate, apiError } = useIncomingRequirements();
 const errorSummary = ref<HTMLElement>(); const bankAlert = ref<HTMLElement>();
 function focusField(field: string) { window.document.getElementById('incoming-' + field)?.focus(); }
@@ -231,8 +240,8 @@ async function selectFile(event: Event) {
     error.value = 'Bitte eine PDF- oder XML-Datei zwischen 1 Byte und 10 MiB auswählen.'; return;
   }
   const reattach = draft.restored.value && !file.value && !!preview.value;
-  if (!reattach) kind.value = 'invoice';
   if (!reattach) {
+    kind.value = 'invoice'; budgetId.value = null;
     multipleBudgets.value = false; budgetDistribution.value = [];
     aiNotice.value = ''; aiSuggestions.value = null; ibanCheck.value = null; preview.value = null; ocrText.value = ''; reviewReason.value = '';
   }
@@ -246,6 +255,7 @@ async function checkFile(preserveInputs = false) {
   if (!selected) return;
   await perform('Original wird ausgelesen und geprüft. Das kann bis zu zwei Minuten dauern.', async () => {
     const previous = preserveInputs ? { ...form } : null;
+    const firstPreview = !preview.value && !invoiceId.value && !preserveInputs;
     const body = new FormData(); body.append('datei', selected);
     preview.value = await $fetch<Preview>('/api/v1/incoming-e-invoices/preview', { method: 'POST', body, timeout: 130000, retry: 0 });
     metadata.value = preview.value.metadata || null;
@@ -253,6 +263,10 @@ async function checkFile(preserveInputs = false) {
     if (!preserveInputs || (rules.fixed && kind.value === 'invoice') ||
         (kind.value === 'correction' && !rules.allowReference) || (kind.value === 'credit' && !rules.allowStandalone)) {
       kind.value = rules.initial;
+    }
+    if (firstPreview && kind.value !== 'correction' && preview.value.structured && !preview.value.rule_conflict
+        && !budgetId.value && !multipleBudgets.value) {
+      budgetId.value = preview.value.rule_budget_id ?? null;
     }
     if (!preserveInputs) issuerVat.value = String(preview.value.suggested.vat_id || '');
     populate(preview.value.suggested);

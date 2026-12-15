@@ -12,6 +12,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
       : path === '/versand' ? 'mail.manage'
       : path.startsWith('/organisationseinheit') ? 'organization.read'
       : path.startsWith('/budget') ? 'budget.read'
+      : path === '/rechnungen/zuordnungsregeln' ? 'inbox.rules.manage'
       : path.startsWith('/rechnungen') ? 'invoice.read'
       : path.startsWith('/ocr') ? 'invoice.write'
       : path.startsWith('/administration') ? 'system.manage' : null);

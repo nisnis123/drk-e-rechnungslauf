@@ -107,7 +107,7 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
   const stub = { render: () => h('div') };
   const resolve = specifier => {
     if (specifier === './WorkflowStatus.vue') return { __esModule: true, default: {
-      props: ['creditEditLink'], setup: props => () => h('div', { 'data-workflow-edit': props.creditEditLink }),
+      props: ['incomingEditLink'], setup: props => () => h('div', { 'data-workflow-edit': props.incomingEditLink }),
     } };
     if (specifier === './InvoiceHistory.vue') return { __esModule: true, default: { render: () => h('section', { id: 'invoice-history' }) } };
     if (specifier === './InvoiceDocumentPreview.vue') return { __esModule: true, default: documentPreview };
@@ -151,7 +151,7 @@ test('both invoice headers return to the dashboard or the matching invoice overv
   }
 });
 
-test('only editable supplier credits pass their edit link to the workflow and the history stays in the page', async () => {
+test('editable incoming invoices and supplier credits pass their edit link to the workflow only', async () => {
   const credit = { id: invoiceId, version: 1, budget_id: 1, is_supplier_credit: true, is_outgoing: false,
     invoice_number: 'GS-1', amount: '119.00', status: 'pending', items: [] };
   const editable = await renderDetail(credit, false, { writable: true });
@@ -162,8 +162,9 @@ test('only editable supplier credits pass their edit link to the workflow and th
   assert.doesNotMatch(await renderDetail(credit, false, { writable: true, steps: [{ completed: true }] }), /data-workflow-edit/);
   assert.doesNotMatch(await renderDetail({ ...credit, is_archived: true }, false, { writable: true }), /data-workflow-edit/);
   const invoice = await renderDetail({ ...credit, is_supplier_credit: false }, false, { writable: true });
-  assert.match(invoice, /Rechnung überarbeiten/);
-  assert.doesNotMatch(invoice, /data-workflow-edit|Zum Änderungsverlauf/);
+  assert.ok(invoice.includes('data-workflow-edit="/rechnungen/EingangErfassen?id=' + invoiceId + '"'));
+  assert.doesNotMatch(invoice, /Rechnung überarbeiten|Zum Änderungsverlauf/);
+  assert.doesNotMatch(await renderDetail({ ...credit, is_supplier_credit: false }), /data-workflow-edit|Rechnung überarbeiten/);
 });
 
 test('saved outgoing recipient address supplement renders between name and street as plain text', async () => {

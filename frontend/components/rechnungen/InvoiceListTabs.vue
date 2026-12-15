@@ -2,7 +2,7 @@
 import { DEFAULT_TAB_FILTERS, type RechnungsFilterTab } from './typesRechnungseingang';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 const props = defineProps<{ modelValue: RechnungsFilterTab; search?: string; outgoing: boolean; documentKind?: 'all' | 'invoice' | 'credit'; filterCount?: number; chartsDisabled?: boolean }>();
-defineEmits<{ 'update:modelValue': [value: RechnungsFilterTab]; 'update:search': [value: string]; 'update:documentKind': [value: 'all' | 'invoice' | 'credit']; filter: []; charts: [] }>();
+defineEmits<{ 'update:modelValue': [value: RechnungsFilterTab]; 'update:search': [value: string]; filter: []; charts: [] }>();
 const toolbar = ref<HTMLElement | null>(null);
 const tabs = ref<HTMLElement | null>(null);
 const actions = ref<HTMLElement | null>(null);
@@ -54,19 +54,10 @@ onBeforeUnmount(() => observer?.disconnect());
         <button type="button" :disabled="chartsDisabled" @click="$emit('charts')"><span class="action-label"><AppIcon name="chart" /> Charts</span></button>
       </div>
     </div>
-    <div v-if="documentKind" class="document-filter" role="group" aria-label="Belegart filtern">
-      <button type="button" :aria-pressed="documentKind === 'all'" @click="$emit('update:documentKind', 'all')">Alle Belege</button>
-      <button type="button" :aria-pressed="documentKind === 'invoice'" @click="$emit('update:documentKind', 'invoice')"><AppIcon name="document" />Rechnungen</button>
-      <button type="button" :aria-pressed="documentKind === 'credit'" @click="$emit('update:documentKind', 'credit')"><AppIcon name="creditIn" />Gutschriften</button>
-    </div>
   </div>
 </template>
 
 <style scoped>
-.document-filter { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
-.document-filter button { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--line); padding:7px 10px; font-size:13px; border-radius:8px; color:var(--muted); }
-.document-filter button[aria-pressed=true] { color:var(--text); background:var(--surface-subtle); border-color:currentColor; font-weight:600; }
-.document-filter svg { width:16px; height:16px; }
 .invoice-list-toolbar{container-type:inline-size;margin:20px 0}.toolbar-layout{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding-bottom:6px}
 .invoice-list-tabs{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.invoice-list-tabs button{flex-shrink:0;padding:12px 16px;min-height:44px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--text);font-weight:600;white-space:nowrap}
 .invoice-list-tabs button.active{color:var(--accent-text);border-bottom-color:var(--accent-text)}

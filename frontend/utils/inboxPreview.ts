@@ -13,6 +13,8 @@ export interface InboxPosition {
   rabatt_prozent?: DecimalSource;
 }
 export interface InboxMetadata {
+  lieferant_id?: string | null;
+  kunde_kontakt_name?: string | null; kunde_telefon?: string | null; kunde_kontakt_email?: string | null;
   bezugsrechnung?: string; bezugsrechnungsdatum?: string; bezugsrechnungen?: { nummer: string; datum?: string }[];
   rechnungsnummer?: string; rechnungsdatum?: string; faelligkeitsdatum?: string; dokumenttyp?: string;
   lieferant_name?: string; lieferant_adresse?: string; lieferant_plz?: string; lieferant_ort?: string; lieferant_land?: string; lieferant_email?: string;

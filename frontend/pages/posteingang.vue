@@ -20,7 +20,9 @@
           <header class="mail-case-heading"><span class="mail-icon"><AppIcon name="inbox" /></span><div><p class="page-eyebrow">E-Mail · {{ date(group.imported_at) }}</p><h2>{{ group.subject || 'Rechnungseingang' }}</h2><p class="subtle">{{ group.sender || 'Nachricht aus Ihrem Zugriffsbereich' }}</p></div><span v-if="group.items.length > 1" class="badge">{{ group.items.length }} Anhänge / Vorgänge</span></header>
           <p v-if="group.items.length > 1" class="mail-hint">Mehrere Anhänge in einer E-Mail: Beim Bearbeiten wählen Sie das Rechnungsoriginal. Nur tatsächlich getrennte Rechnungen werden als eigene Vorgänge erfasst.</p>
           <article v-for="doc in group.items" :key="doc.id" class="mail-document">
-            <div class="document-info"><strong>{{ doc.filename }}</strong><p class="subtle">{{ status(doc.status) }} · {{ doc.budget_name || 'Budget noch zuordnen' }} · {{ originalLabel(doc.source_kind) }}</p><p v-if="doc.original_count > 1" class="subtle">{{ doc.original_count }} zusammengehörige Originale</p><p v-if="doc.needs_attachment_review" class="subtle">Weitere Anhänge beim Bearbeiten einordnen.</p><p v-if="doc.duplicate_count" class="duplicate">Gleicher Dateiinhalt bereits vorhanden. Vor der Erfassung auf Dubletten prüfen.</p><p v-if="doc.error_code" class="error-box">{{ errorLabel(doc.error_code) }}</p><p v-if="doc.read_only" class="subtle">Zur Information an die Leitung · Bearbeitung durch das Sekretariat.</p></div>
+            <div class="document-info"><strong>{{ doc.filename }}</strong><p class="subtle">{{ status(doc.status) }} · {{ doc.budget_name || 'Budget noch zuordnen' }} · {{ originalLabel(doc.source_kind) }}</p>
+              <p v-if="doc.rule_conflict" class="rule-conflict">Die Regeln verweisen auf unterschiedliche Budgets. Bitte manuell zuordnen.</p>
+              <p v-if="doc.original_count > 1" class="subtle">{{ doc.original_count }} zusammengehörige Originale</p><p v-if="doc.needs_attachment_review" class="subtle">Weitere Anhänge beim Bearbeiten einordnen.</p><p v-if="doc.duplicate_count" class="duplicate">Gleicher Dateiinhalt bereits vorhanden. Vor der Erfassung auf Dubletten prüfen.</p><p v-if="doc.error_code" class="error-box">{{ errorLabel(doc.error_code) }}</p><p v-if="doc.read_only" class="subtle">Zur Information an die Leitung · Bearbeitung durch das Sekretariat.</p></div>
             <div class="actions"><button v-if="!doc.read_only && !['converted', 'ignored'].includes(doc.status)" class="primary-button" :disabled="busy" @click="open(doc)">Bearbeiten</button><NuxtLink v-if="doc.invoice_id" class="secondary-button" :to="'/rechnungen/RechnungseingangEinzelansicht?id=' + doc.invoice_id">Rechnung öffnen</NuxtLink><a v-if="!doc.error_code" class="text-link" :href="base + '/documents/' + doc.id + '/file'">Original ↗</a></div>
           </article>
           <button v-if="canManage" class="text-link mail-context-link" :disabled="busy" @click="showMessage(group.id)">E-Mail ansehen / abschließen</button>
@@ -34,15 +36,19 @@
         <p v-if="error" ref="editorError" class="error-box" role="alert" tabindex="-1">{{ error }}</p>
         <fieldset class="editor-fields" :disabled="busy" :aria-busy="busy">
         <InboxAttachmentBundle v-if="attachmentBundle && (attachmentBundle.originals.length > 1 || attachmentBundle.needs_review)" :bundle="attachmentBundle" :selected-id="selected.id" :disabled="busy" @select="selectSource" @resolve="resolveAttachments" />
-        <InboxMailText :key="selected.id + ':' + selected.version" :document-id="selected.id" />
+        <InboxMailText :key="selected.id + ':' + selected.version" :document-id="selected.id" @sender="mailSender = $event" />
         <div v-if="!selected.error_code" class="mail-intake-layout">
           <aside v-if="originalUrl" id="mail-original" class="mail-original"><h3>1. Original ansehen</h3><RechnungenOriginalPreview :url="originalUrl" :filename="selected.filename" :pdf="selected.media_type === 'application/pdf'" /></aside>
           <div id="mail-data" class="mail-fields"><h3>2. Angaben &amp; Budget prüfen</h3>
           <div v-if="Object.keys(fieldErrors).length" ref="errorSummary" tabindex="-1" class="error-box" role="alert"><strong>Bitte folgende Angaben korrigieren:</strong><ul><li v-for="(message, field) in fieldErrors" :key="field"><a :href="'#mail-' + field" @click.prevent="focusField(field)">{{ message }}</a></li></ul></div>
           <div class="budget-assignment">
+            <p v-if="selected.rule_conflict" class="rule-conflict">Mehrere Regeln verweisen auf unterschiedliche Budgets. Bitte das richtige Budget auswählen und die Zuordnungsregeln prüfen.</p>
             <BudgetChoice v-if="canManage || !selected.budget_id" id="mail-budget_id" v-model="budgetId" :income="kind === 'credit'" :label="multipleBudgets ? 'Standardbudget' : 'Budget'" required @update:model-value="reviewed = false" />
             <div v-else class="current-budget"><AppIcon name="wallet" /><div><span>{{ multipleBudgets ? 'Standardbudget' : 'Budget' }} · zuständiges Referat</span><strong>{{ selected.budget_name || '#' + selected.budget_id }}</strong></div></div>
             <BudgetReassignment v-if="selected.can_reassign" :key="selected.id + ':' + selected.version" :document-id="selected.id" :budget-id="selected.budget_id" :version="selected.version" :label="canManage ? 'An anderes Referat übergeben' : 'Budget ändern'" @done="assignmentDone" />
+            <InboxRuleFromInvoice
+              v-if="can('inbox.rules.manage') && (canManage || selected.can_reassign) && preview?.structured && preview.metadata && !selected.incoming_cancellation_id && !correction"
+              :key="selected.id" :metadata="preview.metadata" :budget-id="budgetId" :sender="mailSender" />
           </div>
           <RechnungenIncomingDocumentKind
             v-if="preview && !selected.incoming_cancellation_id" :model-value="kind" :allow-reference="kindRules.allowReference"
@@ -88,20 +94,7 @@
         <p v-if="mail.mailbox_action" :class="mail.mailbox_action.state === 'failed' ? 'error-box' : 'subtle'">{{ moveLabel(mail.mailbox_action) }}</p>
         <p v-if="mail.error_code" class="error-box">{{ errorLabel(mail.error_code) }}</p><button class="secondary-button" :disabled="busy" @click="showMessage(mail.id)">Nachricht ansehen</button></article>
     </template>
-    <template v-else>
-      <section class="surface-card card">
-        <h2 class="section-title">Zuordnungsregeln</h2><p class="subtle">Eine genaue Kombination aus Absender und Käuferreferenz ordnet erfolgreich geprüfte E-Rechnungen einem Budget zu, auch bei XML in einem PDF. Absenderangaben sind kein Echtheitsnachweis. Bei unklaren oder ungeprüften Angaben übernimmt das Sekretariat die Zuordnung; Freigaben erfolgen immer separat.</p>
-        <article v-for="rule in rules" :key="rule.id" class="rule"><div><strong>{{ rule.label }}</strong><p class="subtle">{{ rule.sender }} · {{ rule.buyer_reference }} · Budget #{{ rule.budget_id }}</p></div>
-          <button class="secondary-button" :disabled="busy" @click="toggleRule(rule)">{{ rule.active ? 'Deaktivieren' : 'Aktivieren' }}</button></article>
-        <form class="invoice-form" @submit.prevent="createRule">
-          <h3 class="wide">Neue Regel</h3><label class="form-field">Bezeichnung<input v-model="ruleForm.label" required maxlength="100"></label>
-          <label class="form-field">Exakte Absenderadresse<input v-model="ruleForm.sender" type="email" required maxlength="254"></label>
-          <label class="form-field wide">Exakte Bestellreferenz<input v-model="ruleForm.buyer_reference" required maxlength="100"></label>
-          <BudgetChoice v-model="ruleForm.budget_id" class="wide" required /><button class="primary-button wide" :disabled="busy || !ruleForm.budget_id">Regel speichern</button>
-        </form>
-      </section>
-    </template>
-    <nav v-if="!selected && section !== 'rules' && total > 25" class="actions pagination" aria-label="Ergebnisseiten"><button class="secondary-button" :disabled="busy || skip === 0" @click="skip -= 25; perform(load)">Zurück</button><span>Seite {{ Math.floor(skip / 25) + 1 }}</span><button class="secondary-button" :disabled="busy || skip + 25 >= total" @click="skip += 25; perform(load)">Weiter</button></nav>
+    <nav v-if="!selected && total > 25" class="actions pagination" aria-label="Ergebnisseiten"><button class="secondary-button" :disabled="busy || skip === 0" @click="skip -= 25; perform(load)">Zurück</button><span>Seite {{ Math.floor(skip / 25) + 1 }}</span><button class="secondary-button" :disabled="busy || skip + 25 >= total" @click="skip += 25; perform(load)">Weiter</button></nav>
     <dialog ref="mailDialog" class="mail-dialog" aria-labelledby="mail-preview-title"><template v-if="currentMessage"><div class="item-heading"><h2 id="mail-preview-title">{{ currentMessage.subject || '(Ohne Betreff)' }}</h2><button class="secondary-button" autofocus @click="mailDialog?.close()">Schließen</button></div>
       <p>{{ currentMessage.sender || 'Absender unbekannt' }}</p><pre>{{ currentMessage.preview_text || 'Keine lesbare Textvorschau vorhanden.' }}</pre>
       <p class="subtle">Die Original-E-Mail kann ungeprüfte Anhänge enthalten. Bei ausgesonderten Dateien die zuständige IT hinzuziehen.</p>
@@ -133,7 +126,7 @@ definePageMeta({ middleware: ['auth'] });
 interface Preview { metadata?: import('~/utils/inboxPreview').InboxMetadata; direct_debit_hint?: string | null; suggested: Record<string, unknown>; structured: boolean; document_type?: string; pruefbericht: DocumentValidationReport }
 interface MailboxAction { target: string; state: string; error_code?: string; paused: boolean }
 interface Message { id: string; subject: string; sender: string | null; status: string; error_code: string | null; imported_at: string; preview_text?: string; version: number; can_dispose?: boolean; disposition_reason?: string; mailbox_action?: MailboxAction }
-interface Rule { id: string; label: string; sender: string; buyer_reference: string; budget_id: number; active: boolean; version: number }
+const mailSender = ref<string | null>(null);
 const { can } = useAccess(); const canManage = computed(() => can('inbox.manage'));
 const route = useRoute();
 const documentId = computed(() => typeof route.query.document === 'string' ? route.query.document : undefined);
@@ -154,14 +147,14 @@ function checkField(field: string) {
   else delete fieldErrors.value.iban;
 }
 const base = '/api/v1/inbox';
-const sections = [{ key: 'documents', label: 'Vorgänge' }, { key: 'messages', label: 'Nachrichten' }, { key: 'rules', label: 'Zuordnungsregeln' }];
+const sections = [{ key: 'documents', label: 'Vorgänge' }, { key: 'messages', label: 'Nachrichten' }];
 const section = ref('documents'); const state = ref('open'); const skip = ref(0); const total = ref(0);
 const messageState = ref('open'); const pendingActions = ref(0); const failedActions = ref(0);
 const disposition = ref('irrelevant'); const dispositionReason = ref('');
 const returned = ref<{ id: string; invoice_number: string; supplier_name: string }[]>([]); const returnedTotal = ref(0); const returnedSkip = ref(0);
 interface MailGroup { id: string; subject: string | null; sender: string | null; imported_at: string; items: Document[] }
 const mailGroups = ref<MailGroup[]>([]);
-const docs = ref<Document[]>([]); const messages = ref<Message[]>([]); const rules = ref<Rule[]>([]);
+const docs = ref<Document[]>([]); const messages = ref<Message[]>([]);
 const attachmentBundle = ref<InboxBundle | null>(null);
 const selected = ref<Document | null>(null); const budgetId = ref<number | null>(null); const editor = ref<HTMLElement>();
 const multipleBudgets = ref(false);
@@ -187,7 +180,6 @@ function changeKind(next: IncomingKind) {
   reviewed.value = false;
   if (invoice.description === before) invoice.description = intakeDescription(invoice.supplier_name, next === 'credit');
 }
-const ruleForm = reactive({ label: '', sender: '', buyer_reference: '', budget_id: null as number | null });
 const date = (value: string) => new Date(value.endsWith('Z') ? value : value + 'Z').toLocaleString('de-DE');
 const statuses: Record<string, string> = { new: 'Ohne Zuordnung', assigned: 'Zugeordnet', converted: 'Als Rechnung erfasst', ignored: 'Zurückgestellt', quarantined: 'Ausgesondert', review: 'Zur Bearbeitung', no_documents: 'Keine direkt bearbeitbaren Anhänge', parsing: 'Wird eingelesen', processed: 'Bearbeitet', irrelevant: 'Irrelevant', spam: 'Spam', fraud: 'Betrugsverdacht / Fraud' };
 const status = (value: string) => statuses[value] || value;
@@ -237,7 +229,6 @@ async function perform(work: () => Promise<void>, label = 'Posteingang wird aktu
 }
 async function loadReturned() { const result = await $fetch<{ items: typeof returned.value; total: number }>(base + '/unassigned-invoices', { query: { skip: returnedSkip.value } }); returned.value = result.items; returnedTotal.value = result.total; }
 async function load() {
-  if (section.value === 'rules') { rules.value = (await $fetch<{ items: Rule[] }>(base + '/rules')).items; return; }
   if (section.value === 'messages') {
     const result = await $fetch<{ items: Message[]; total: number; pending_actions: number; failed_actions: number }>(base + '/messages', { query: { skip: skip.value, state: messageState.value } });
     messages.value = result.items; total.value = result.total; pendingActions.value = result.pending_actions; failedActions.value = result.failed_actions; return;
@@ -343,14 +334,13 @@ function retryMove() { return perform(async () => {
   await $fetch(base + '/messages/' + message.id + '/retry-move', { method: 'POST', retry: 0, body: { version: message.version } });
   currentMessage.value = await $fetch<Message>(base + '/messages/' + message.id); await load();
 }); }
-function createRule() { return perform(async () => { await $fetch(base + '/rules/new', { method: 'PUT', body: ruleForm }); Object.assign(ruleForm, { label: '', sender: '', buyer_reference: '', budget_id: null }); await load(); notice.value = 'Regel für künftig importierte Dokumente gespeichert.'; }); }
-function toggleRule(rule: Rule) { return perform(async () => { const { id, ...value } = rule; await $fetch(base + '/rules/' + id, { method: 'PUT', body: { ...value, active: !rule.active } }); await load(); }); }
 watch(selected, value => { if (!value) clearOriginal(); });
 watch(documentId, () => { section.value = 'documents'; skip.value = 0; selected.value = null; perform(load); });
 onBeforeUnmount(() => { previewRequest?.abort(); clearOriginal(); });
 onMounted(() => perform(load));
 </script>
 <style scoped>
+.rule-conflict { color:var(--warning-text); background:var(--warning-bg); padding:12px; border-radius:8px; }
 .intake-validation{margin-bottom:20px}.editor-fields :deep(.mail-text){padding:0 14px;margin:12px 0 20px}.editor-fields :deep(.mail-text>summary){min-height:44px;padding:12px 0}.budget-assignment{padding:16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:12px;margin-bottom:20px}.current-budget{display:flex;align-items:center;gap:12px}.current-budget>svg{width:22px;height:22px;color:var(--muted);flex-shrink:0}.current-budget>div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.current-budget span{font-size:.75rem;color:var(--muted)}.current-budget strong{font-size:.9rem;line-height:1.5}.budget-assignment :deep(.routing){margin-bottom:0}
 
 .mail-list{display:grid;gap:20px}.mail-case{overflow:hidden}.mail-case-heading{display:flex;gap:16px;padding:24px;align-items:start;background:var(--surface-subtle);border-bottom:1px solid var(--line)}.mail-case-heading>div{min-width:0;flex:1}.mail-case-heading h2{font-size:1.15rem;font-weight:700;margin:6px 0;overflow-wrap:anywhere}.mail-icon{display:grid;place-items:center;width:42px;height:42px;background:var(--surface);border:1px solid var(--line);border-radius:12px;flex-shrink:0}.mail-icon svg{width:22px;height:22px}.mail-document{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 24px}.mail-document+.mail-document{border-top:1px solid var(--line)}.document-info{min-width:0;flex:1}.document-info strong{overflow-wrap:anywhere}.document-info p{margin-top:6px;line-height:1.5}.mail-hint{margin:16px 24px 0;padding:12px;border-left:3px solid var(--accent-line);font-size:.85rem;line-height:1.6;color:var(--muted)}.text-link{color:var(--accent-text);font-size:.85rem;padding:10px 0;text-decoration:underline;background:none;border:0;cursor:pointer}.mail-context-link{margin:0 24px 14px}.intake-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));list-style:none;padding:0;margin:0 0 24px;gap:12px}.intake-steps a{height:100%;display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 10px;padding:16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:10px;color:inherit;text-decoration:none}.intake-steps span{grid-row:span 2;width:30px;height:30px;border-radius:50%;background:var(--surface);color:var(--accent-text);display:grid;place-items:center;font-weight:700}.intake-steps strong{font-size:.85rem}.intake-steps small{font-size:.75rem;color:var(--muted);line-height:1.5}.mail-fields>h3,.mail-original>h3{margin:0 0 16px}.mail-fields>div.invoice-document-preview{margin:20px 0;padding:18px;background:var(--surface-subtle);border-radius:10px}.ignore-options{margin-top:24px;border-top:1px solid var(--line)}summary{cursor:pointer;padding:14px 0;min-height:44px;font-size:.85rem;font-weight:600}#mail-original,#mail-data,#mail-confirm{scroll-margin-top:90px}@media(max-width:800px){.intake-steps{gap:6px}.intake-steps a{display:flex;flex-direction:column;padding:10px;gap:8px}.intake-steps small{display:none}.intake-steps strong{font-size:.75rem}.intake-steps span{width:26px;height:26px}.mail-document{align-items:stretch;flex-direction:column;gap:12px}.mail-case-heading{padding:18px}.mail-case-heading .badge{display:none}.mail-document{padding:18px}.mail-icon{display:none}}
@@ -359,11 +349,11 @@ onMounted(() => perform(load));
 .editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }.editor > .loading-feedback { margin-bottom: 20px; }
 .mail-fields, .mail-original { min-width: 0; }.field-error { color: var(--danger-text); font-size: 13px; line-height: 1.5; }[aria-invalid=true] { border-color: var(--danger-line); }.error-box ul { padding-left: 22px; line-height: 1.8; }.error-box a { text-decoration: underline; }
 @media(min-width:1200px) { .mail-intake-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }.mail-original { position: sticky; top: 20px; } }.card, .item { padding: clamp(18px, 3vw, 28px); margin-bottom: 18px; }.item h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
-.item-heading, .toolbar, .rule { display: flex; justify-content: space-between; align-items: start; gap: 16px; }.item-heading > div { min-width: 0; }.toolbar { align-items: end; margin: 20px 0; }.toolbar label { min-width: 240px; }
+.item-heading, .toolbar { display: flex; justify-content: space-between; align-items: start; gap: 16px; }.item-heading > div { min-width: 0; }.toolbar { align-items: end; margin: 20px 0; }.toolbar label { min-width: 240px; }
 .actions, .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }.tabs [aria-current] { background: var(--accent); color: var(--on-accent); }.item .actions { margin-top: 18px; }
 .invoice-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }.wide { grid-column: 1 / -1; }.check { display: flex; gap: 10px; align-items: start; line-height: 1.5; }.check input { margin-top: 5px; }
 .editor { border: 2px solid var(--accent-line); scroll-margin-top: 24px; }.editor .item-heading { margin-bottom: 20px; }.editor p { margin: 12px 0; line-height: 1.6; }.assign { margin-top: 12px; }.editor h3 { margin-top: 24px; font-weight: 700; }.ignore-form { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 12px; }.ignore-form button { margin-top: 12px; }
-.notice { padding: 16px; border-radius: 10px; background: var(--surface-subtle); color: var(--success-text); }.duplicate { padding: 12px; background: var(--surface-subtle); border-radius: 8px; }.rule { padding: 18px 0; border-bottom: 1px solid var(--line); }.rule p { overflow-wrap: anywhere; }.pagination { justify-content: center; margin: 24px 0; }
+.notice { padding: 16px; border-radius: 10px; background: var(--surface-subtle); color: var(--success-text); }.duplicate { padding: 12px; background: var(--surface-subtle); border-radius: 8px; }.pagination { justify-content: center; margin: 24px 0; }
 .mail-dialog { width: min(760px, calc(100vw - 28px)); max-height: 85dvh; padding: 24px; border: 0; border-radius: 14px; }.mail-dialog::backdrop { background: #17202eb0; }.mail-dialog h2 { overflow-wrap: anywhere; }.mail-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: var(--surface-subtle); padding: 16px; border-radius: 8px; max-height: 45dvh; overflow: auto; }
-@media (max-width: 640px) { .invoice-form { grid-template-columns: minmax(0, 1fr); }.editor { scroll-margin-top: 85px; }.toolbar { display: grid; }.toolbar label { min-width: 0; }.actions > *, .tabs > * { flex: 1 1 auto; }.item-heading, .rule { flex-wrap: wrap; }.mail-dialog { padding: 18px; } }
+@media (max-width: 640px) { .invoice-form { grid-template-columns: minmax(0, 1fr); }.editor { scroll-margin-top: 85px; }.toolbar { display: grid; }.toolbar label { min-width: 0; }.actions > *, .tabs > * { flex: 1 1 auto; }.item-heading { flex-wrap: wrap; }.mail-dialog { padding: 18px; } }
 </style>

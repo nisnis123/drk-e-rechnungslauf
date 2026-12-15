@@ -14,7 +14,7 @@ from core.config import settings
 from core.incoming_documents import IncomingDocument
 from schema.e_invoice import DokumentPruefbericht
 
-VERSION = 3  # Preserve all preceding-invoice references for cancellation matching.
+VERSION = 4  # Distinguish seller identifiers from SEPA IDs and preserve buyer contacts.
 MAX_AGE = timedelta(days=7)
 
 

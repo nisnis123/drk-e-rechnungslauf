@@ -40,6 +40,36 @@ def pdf_with_xml(*documents, af_only=False, pages=1, size=(595, 842)):
 
 
 class DocumentExtractionTests(unittest.TestCase):
+    def test_references_and_buyer_contact_stay_separate_in_ubl_and_cii(self):
+        order = ubl(extra="""
+        <cbc:BuyerReference>BT10</cbc:BuyerReference>
+        <cac:OrderReference><cbc:ID>BT13</cbc:ID></cac:OrderReference>
+        <cac:AccountingSupplierParty><cac:Party>
+          <cac:PartyIdentification><cbc:ID schemeID="SEPA">BT90</cbc:ID></cac:PartyIdentification>
+          <cac:PartyIdentification><cbc:ID>BT29</cbc:ID></cac:PartyIdentification>
+        </cac:Party></cac:AccountingSupplierParty>
+        <cac:AccountingCustomerParty><cac:Party><cac:Contact>
+          <cbc:Name>Office</cbc:Name><cbc:Telephone>123</cbc:Telephone>
+          <cbc:ElectronicMail>office@example.org</cbc:ElectronicMail>
+        </cac:Contact></cac:Party></cac:AccountingCustomerParty>""")
+        cii = b"""<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+                    xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100">
+          <rsm:SupplyChainTradeTransaction><ram:ApplicableHeaderTradeAgreement>
+            <ram:BuyerReference>BT10</ram:BuyerReference>
+            <ram:SellerTradeParty><ram:ID>BT29</ram:ID></ram:SellerTradeParty>
+            <ram:BuyerTradeParty><ram:DefinedTradeContact>
+              <ram:PersonName>Office</ram:PersonName>
+              <ram:TelephoneUniversalCommunication><ram:CompleteNumber>123</ram:CompleteNumber></ram:TelephoneUniversalCommunication>
+              <ram:EmailURIUniversalCommunication><ram:URIID>office@example.org</ram:URIID></ram:EmailURIUniversalCommunication>
+            </ram:DefinedTradeContact></ram:BuyerTradeParty>
+            <ram:BuyerOrderReferencedDocument><ram:IssuerAssignedID>BT13</ram:IssuerAssignedID></ram:BuyerOrderReferencedDocument>
+          </ram:ApplicableHeaderTradeAgreement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>"""
+        for result in (extract_xml(order), extract_pdf(pdf_with_xml(cii))):
+            meta = result["metadaten"]
+            self.assertEqual((meta["kundennummer"], meta["bestellnummer"], meta["lieferant_id"]), ("BT10", "BT13", "BT29"))
+            self.assertEqual((meta["kunde_kontakt_name"], meta["kunde_telefon"], meta["kunde_kontakt_email"]),
+                             ("Office", "123", "office@example.org"))
+
     def test_extraction_is_not_validation_or_tax_currency_addition(self):
         result = extract_xml(ubl())
         self.assertEqual(result["validierungs_status"], "nicht_geprueft")

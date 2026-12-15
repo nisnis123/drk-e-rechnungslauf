@@ -6,7 +6,8 @@
       <div v-if="menuAvailable" ref="workflowMenu" class="workflow-menu" @keydown.esc.stop="closeWorkflowMenu(true)">
         <button type="button" class="workflow-menu-trigger" aria-label="Weitere Vorgangsaktionen" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><AppIcon name="more" /></button>
         <div v-if="menuOpen" class="workflow-menu-items">
-          <NuxtLink v-if="creditEditLink" :to="creditEditLink" @click="closeWorkflowMenu()">Gutschrift überarbeiten</NuxtLink>
+          <NuxtLink v-if="incomingEditLink" :to="incomingEditLink" @click="closeWorkflowMenu()">{{ supplierCredit ? 'Gutschrift überarbeiten' : 'Rechnung überarbeiten' }}</NuxtLink>
+          <button v-if="!outgoing && canCreateRule" type="button" @click="closeWorkflowMenu(true); emit('create-rule')">Regel aus Rechnung erstellen</button>
           <button v-if="corrections?.can_create_credit" type="button" @click="openAction('credit')">Teilgutschrift erstellen</button>
           <button v-if="corrections?.can_create_full_refund" type="button" @click="openAction('full-refund')">Stornorechnung erstellen</button>
           <button v-if="corrections?.balance.tracked || corrections?.balance.correction_pending" type="button" @click="openAction('history')">Korrekturen und Zahlungen</button>
@@ -233,7 +234,7 @@ const actionComment = ref('');
 const dateErrorId = useId();
 const todayBerlin = ref(berlinDay());
 const paymentDate = ref(todayBerlin.value);
-const emit = defineEmits<{ 'status-changed': []; 'corrections-loaded': [InvoiceCorrections] }>();
+const emit = defineEmits<{ 'status-changed': []; 'corrections-loaded': [InvoiceCorrections]; 'create-rule': [] }>();
 function mailSent() {
   // InvoiceDetail remounts this panel with the new invoice version and its
   // delivery state. Don't combine the next steps with stale delivery props.
@@ -264,9 +265,10 @@ const props = defineProps<{
   version: number;
   currency: string;
   outgoing: boolean;
+  canCreateRule?: boolean;
   closed?: boolean;
   supplierCredit?: boolean;
-  creditEditLink?: string;
+  incomingEditLink?: string;
   awaitingBudget?: boolean;
   expenseReduction?: boolean;
   budgetLabel?: string;
@@ -319,7 +321,8 @@ const canRecordPayment = computed(() => props.outgoing && corrections.value?.can
 const correctionError = ref(false);
 const correctionBase = computed(() => `/api/v1/invoice-corrections/invoice/${props.invoiceId}`);
 const menuAvailable = computed(() => !isLoading.value && !error.value && (
-  props.creditEditLink || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
+  (!props.outgoing && props.canCreateRule) ||
+  props.incomingEditLink || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
   corrections.value?.balance.tracked || corrections.value?.balance.correction_pending));
 let correctionPoll: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;

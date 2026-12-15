@@ -1,4 +1,5 @@
 export const auditLabels: Record<string, string> = {
+  'inbox.reference_reserved': 'Käuferreferenz für Budget reserviert',
   'mail.diagnostics_enabled': 'Versanddiagnose für 15 Minuten aktiviert',
   'mail.diagnostics_viewed': 'Versanddiagnose eingesehen',
   'workflow.direct_debit_blocked': 'Lastschriftsperre bestätigt',

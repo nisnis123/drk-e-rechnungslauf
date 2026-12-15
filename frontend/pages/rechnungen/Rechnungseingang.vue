@@ -22,15 +22,18 @@
           Rechnungseingang
         </h1>
       </div>
-      <template #actions><div class="flex gap-3 mt-2 sm:mt-0">
+      <template #actions>
         <NuxtLink class="secondary-button" to="/rechnungen/stornos">Korrekturen und Rückzahlungen</NuxtLink>
+        <NuxtLink v-if="can('inbox.rules.manage')" class="secondary-button" to="/rechnungen/zuordnungsregeln">
+          <AppIcon name="workflow" /> Zuordnungsregeln
+        </NuxtLink>
         <NuxtLink
           class="primary-button"
           to="/rechnungen/EingangErfassen"
         >
           <span class="mr-1 text-lg">+</span> Eingang erfassen
         </NuxtLink>
-      </div></template>
+      </template>
     </WorkspacePageHeader>
 
     <RechnungenInvoiceOverview :outgoing="false" />
@@ -62,13 +65,13 @@
       :model-value="activeTabFilter" :search="search" :outgoing="false"
       :document-kind="documentKind"
       :filter-count="appliedFilters.length" :charts-disabled="isLoading || !chartInvoices.length"
-      @update:document-kind="handleDocumentKind" @update:model-value="handleTableFilters" @update:search="handleSearch"
+      @update:model-value="handleTableFilters" @update:search="handleSearch"
       @filter="showFilterModal = true" @charts="showCharts = true" />
     <RechnungseingangTabelle
       :rechnungen="rechnungen"
       :loading="isLoading"
       :error="error"
-      :external-filters="appliedFilters"
+      :external-filters="columnFilters"
       @row-click="handleRowClick"
       @download="handleDownload"
       @archive="handleArchive"
@@ -102,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import RechnungseingangTabelle from '~/components/rechnungen/RechnungseingangTabelle.vue';
 import RechnungseingangFilterBar from '~/components/rechnungen/RechnungseingangFilterBar.vue';
@@ -116,6 +119,7 @@ import { useBudgetService } from '~/services/budgetService';
 import type { Budget } from '~/services/budgetService';
 
 const router = useRouter();
+const { can } = useAccess();
 const invoiceService = useInvoiceService();
 const budgetService = useBudgetService();
 const budgetCache = ref<Map<number, Budget>>(new Map());
@@ -133,13 +137,12 @@ const showFilterModal = ref(false);
 const activeTabFilter = ref<RechnungsFilterTab>(RechnungsFilterTab.OFFEN);
 const appliedFilters = ref<{ id: string; value: unknown }[]>([]);
 const currentPage = ref(1);
-type DocumentKind = 'all' | 'invoice' | 'credit';
-const documentKind = ref<DocumentKind>('all');
-function handleDocumentKind(kind: DocumentKind) {
-  documentKind.value = kind;
-  currentPage.value = 1;
-  void loadRechnungen();
-}
+// Die Belegart filtert der Server vor der Paginierung. Sie hat keine eigene Tabellenspalte.
+const columnFilters = computed(() => appliedFilters.value.filter(filter => filter.id !== 'belegart'));
+const documentKind = computed(() => {
+  const kind = appliedFilters.value.find(filter => filter.id === 'belegart')?.value;
+  return kind === 'invoice' || kind === 'credit' ? kind : 'all';
+});
 const pageSize = ref(20);
 const totalPages = ref(1);
 const totalItems = ref(0);

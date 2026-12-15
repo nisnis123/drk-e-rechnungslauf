@@ -97,6 +97,13 @@ async function renderProcess(actions, props = {}, steps = [step]) {
   }
   return renderToString(app);
 }
+test('an incoming rule alone makes the workflow menu available even for a closed invoice', async () => {
+  const props = { closed: true, canCreateRule: true };
+  assert.match(await renderProcess({}, props), /Weitere Vorgangsaktionen/);
+  assert.doesNotMatch(await renderProcess({}, { ...props, canCreateRule: false }), /Weitere Vorgangsaktionen/);
+  assert.doesNotMatch(await renderProcess({}, { ...props, outgoing: true }), /Weitere Vorgangsaktionen/);
+});
+
 test('payment confirmation starts with an actual Berlin calendar date, without permanent help text', async () => {
   const today = paymentDates.berlinDay();
   const payment = [{ ...step, step_id:'MARK_AS_PAID' }];
@@ -127,10 +134,11 @@ test('the payment form also defaults to today for direct recording, outgoing inv
   }
 });
 
-test('a credit edit link alone enables the workflow menu even when a budget is still pending', async () => {
-  const credit = { supplierCredit: true, creditEditLink: '/rechnungen/EingangErfassen?id=7' };
+test('an incoming edit link alone enables the workflow menu even when a budget is still pending', async () => {
+  const credit = { supplierCredit: true, incomingEditLink: '/rechnungen/EingangErfassen?id=7' };
   const actions = { action: false, decline: false, paid: false };
   assert.match(await renderProcess(actions, credit), /aria-label="Weitere Vorgangsaktionen"/);
+  assert.match(await renderProcess(actions, { ...credit, supplierCredit: false }), /aria-label="Weitere Vorgangsaktionen"/);
   assert.doesNotMatch(await renderProcess(actions, { supplierCredit: true }), /Weitere Vorgangsaktionen/);
   const paused = await renderProcess(actions, { ...credit, awaitingBudget: true }, []);
   assert.match(paused, /Weitere Vorgangsaktionen/);

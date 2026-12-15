@@ -69,6 +69,16 @@ function harness(provider = 'keycloak') {
   };
 }
 
+test('invoice read alone does not grant management of allocation rules', async () => {
+  const h = harness();
+  const path = '/rechnungen/zuordnungsregeln';
+  h.changeAccess(leader);
+  assert.equal(await h.guard({ path, fullPath: path }), '/startseite');
+  h.changeAccess({ ...leader, permissions: [...leader.permissions, 'inbox.rules.manage'] });
+  h.elapse(30_001);
+  assert.equal(await h.guard({ path, fullPath: path }), undefined);
+});
+
 test('navigation refreshes expired group permissions before denying an invoice page', async () => {
   const h = harness();
   await h.auth.initAuth();

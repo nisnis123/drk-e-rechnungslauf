@@ -65,10 +65,13 @@ class RechnungsMetadaten(BaseModel):
     steuernummer: Optional[str] = Field(None, description="Steuernummer des Lieferanten.")
     lieferant_email: Optional[str] = Field(None, description="E-Mail des Lieferanten.")
     kunde_email: Optional[str] = Field(None, description="E-Mail des Kunden.")
+    kunde_kontakt_name: str | None = None
+    kunde_telefon: str | None = None
+    kunde_kontakt_email: str | None = None
     betreff: Optional[str] = Field(None, description="Betreff der Rechnung.")
     rechnungstexte: list[RechnungsText] = Field(default_factory=list, max_length=100, description="Freitexte zur Rechnung (BT-22) mit optionalem Betreffcode (BT-21).")
-    kundennummer: Optional[str] = Field(None, description="Kundennummer für BuyerReference.")
-    bestellnummer: Optional[str] = Field(None, description="Bestellnummer für OrderReference.")
+    kundennummer: Optional[str] = Field(None, description="Käuferreferenz (BT-10).")
+    bestellnummer: Optional[str] = Field(None, description="Bestellnummer (BT-13).")
     lieferant_id: Optional[str] = Field(None, description="Eindeutige Lieferanten-ID (PartyIdentification).")
     lieferant_kontakt_name: Optional[str] = Field(None, description="Name des Ansprechpartners beim Lieferanten.")
     lieferant_telefon: Optional[str] = Field(None, description="Telefonnummer des Lieferanten.")

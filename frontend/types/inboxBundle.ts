@@ -1,5 +1,6 @@
 import type { DocumentValidationReport } from './documentValidation';
 export interface InboxDocument {
+  rule_conflict?: boolean;
   can_reassign: boolean; read_only?: boolean; ai_assignment?: { status: string; decision?: { reason: string } }; last_assignment?: { reason: string };
   id: string; filename: string; media_type: string; status: string; error_code: string | null; budget_id: number | null;
   budget_name: string | null; invoice_id: string | null; version: number; created_at: string; buyer_reference: string | null;

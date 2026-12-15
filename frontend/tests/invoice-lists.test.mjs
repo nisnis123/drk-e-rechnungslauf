@@ -60,6 +60,35 @@ test('both invoice pages request open invoices initially and reset pagination wh
       await vue.nextTick();
       assert.equal(calls.at(-1)[4], 10);
       assert.equal(calls.at(-1)[5], 200);
+      if (!outgoing) {
+        const dialog = compile('../components/rechnungen/RechnungseingangFilterBar.vue',
+          name => name.endsWith('typesRechnungseingang') ? types : require(name)).default;
+        const filters = scope.run(() => dialog.setup({ showFilter: true }, { expose() {}, emit(event, value) {
+          if (event === 'apply-filters') state.handleFilterApply(value);
+          if (event === 'reset-filters') state.handleFilterReset();
+        } }));
+        for (const [kind, expected] of [['credit', true], ['invoice', false], ['', undefined]]) {
+          state.currentPage.value = 5;
+          filters.filterValues.value.belegart = kind;
+          assert.equal(filters.invoiceQuery.value.is_supplier_credit, expected);
+          filters.applyFilters();
+          assert.equal(state.currentPage.value, 1);
+          assert.equal(state.appliedFilters.value.length, kind ? 1 : 0);
+          assert.equal(state.columnFilters.value.length, 0);
+          assert.equal(state.documentKind.value, kind || 'all');
+          assert.equal(calls.at(-1)[13], expected);
+          assert.equal(calls.at(-1)[12], 'bezahlt');
+          assert.equal(calls.at(-1)[7], 'Gesuchte Rechnung');
+        }
+        filters.filterValues.value.belegart = 'invoice';
+        filters.applyFilters();
+        filters.filterValues.value.belegart = 'credit';
+        filters.cancelFilters();
+        assert.equal(filters.filterValues.value.belegart, 'invoice');
+        filters.resetFilters();
+        assert.equal(calls.at(-1)[13], undefined);
+        assert.equal(state.appliedFilters.value.length, 0);
+      }
     } finally { scope.stop(); }
   }
 });

@@ -13,18 +13,19 @@ from sqlalchemy.orm import Session, defer
 from core.invoice_ids import InvoiceId
 from core.invoice_routing import can_route, require_route, targets, target
 from api.invoices import create_invoice_record
-from core.access import finance_org_ids, roles_for, responsible_org_ids
+from core.access import FINANCE_ROLES, finance_org_ids, roles_for, responsible_org_ids
 from core.budget_distribution import source_lines, validate_sources
 from core.mailbox_actions import complete_message, enqueue, action_info
 from core.browser_sessions import utcnow
-from core.mailbox_mime import address
+from core.mailbox_rules import (ReferenceRequest, RuleInput, RulePreview, preview_rule, reserve_reference,
+                                rule_conflict, rule_values, validate_reference)
 from core.provisioning import security_event
 from core.security import valid_access_token, require_permission
 from core.financial_access import locked_financial_context
 from core.incoming_documents import check_incoming
 from database import get_db
 from models.budget import Budget
-from models.mailbox import InboxDocument, InboxMessage, InboxRule, InboxMailboxAction
+from models.mailbox import InboxBuyerReference, InboxDocument, InboxMessage, InboxRule, InboxMailboxAction
 from models.invoice import Invoice
 from models.user import User
 from schema.invoice import InvoiceCreate
@@ -58,16 +59,6 @@ class Conversion(Mutation):
     invoice: InvoiceCreate
     reviewed: bool = False
     review_reason: str | None = Field(None, max_length=2000)
-
-
-class RuleInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    label: str = Field(min_length=1, max_length=100)
-    sender: str = Field(max_length=254)
-    buyer_reference: str = Field(min_length=1, max_length=100)
-    budget_id: int = Field(ge=1)
-    active: bool = True
-    version: int | None = Field(default=None, ge=1)
 
 
 def secretariat(token):
@@ -124,6 +115,7 @@ def info(db, token, row, *, duplicates=None, budgets=None, routing_org_ids=None,
             "error_code": row.error_code, "budget_id": row.budget_id, "budget_name": budget.name if budget else None, "invoice_id": row.invoice_id,
             "version": row.version, "created_at": row.created_at, "sha256": row.sha256,
             "buyer_reference": (row.extracted or {}).get("buyer_reference"), "duplicate_count": duplicate_count,
+            "rule_conflict": bool((row.extracted or {}).get("rule_conflict") and row.status == "new"),
             "validation_report": (row.extracted or {}).get("validation_report"),
             "validation_error": (row.extracted or {}).get("validation_error"),
             "incoming_cancellation_id": (row.extracted or {}).get('incoming_cancellation_id'),
@@ -500,37 +492,115 @@ def original(message_id: str, db: Session = Depends(get_db), token=Depends(valid
                     headers={"Content-Disposition": 'attachment; filename="original.eml"', "Content-Security-Policy": "sandbox"})
 
 
+def rule_scope(db, token):
+    if roles_for(token) & FINANCE_ROLES:
+        return None
+    org_ids = responsible_org_ids(db, actor(db, token))
+    if not org_ids:
+        raise HTTPException(403, "Keine Berechtigung für Zuordnungsregeln.")
+    return org_ids
+
+
+def rule_target(db, budget_id, org_ids):
+    if org_ids is not None and not db.query(Budget.id).filter(
+            Budget.id == budget_id, Budget.org_unit_id.in_(org_ids)).with_for_update().first():
+        raise HTTPException(403, "Für dieses Budget fehlt die Zuständigkeit.")
+    target(db, budget_id)
+
+
+def existing_rule(db, rule_id, version, org_ids, *, lock=False):
+    # Check the persisted budget independently of the proposed destination.
+    query = db.query(InboxRule).filter(InboxRule.id == rule_id)
+    if org_ids is not None:
+        query = query.join(Budget, Budget.id == InboxRule.budget_id).filter(Budget.org_unit_id.in_(org_ids))
+    if lock:
+        query = query.with_for_update(of=InboxRule)
+    row = query.first()
+    if not row:
+        raise HTTPException(404, "Regel nicht gefunden oder keine Zuständigkeit mehr.")
+    if row.version != version:
+        raise HTTPException(409, "Die Regel wurde inzwischen geändert. Bitte neu laden.")
+    return row
+
+
 @router.get("/rules")
 def rules(db: Session = Depends(get_db), token=Depends(valid_access_token)):
-    secretariat(token)
-    return {"items": [{"id": row.id, "label": row.label, "sender": row.sender, "buyer_reference": row.buyer_reference,
-                      "budget_id": row.budget_id, "active": row.active, "version": row.version}
-                     for row in db.query(InboxRule).order_by(InboxRule.label).limit(200)]}
+    org_ids = rule_scope(db, token)
+    rows = db.query(InboxRule, Budget.name, InboxBuyerReference.rule_id).join(
+        Budget, Budget.id == InboxRule.budget_id).outerjoin(
+        InboxBuyerReference, InboxBuyerReference.rule_id == InboxRule.id).order_by(InboxRule.label, InboxRule.id)
+    if org_ids is not None:
+        rows = rows.filter(Budget.org_unit_id.in_(org_ids))
+    return {"items": [{"id": row.id, "label": row.label, **rule_values(row),
+                       "budget_id": row.budget_id, "budget_name": name, "generated": bool(issued),
+                       "active": row.active, "version": row.version}
+                      for row, name, issued in rows.limit(200)]}
+
+
+@router.get("/rules/targets")
+def rule_targets(db: Session = Depends(get_db), token=Depends(valid_access_token)):
+    return {"items": targets(db, org_ids=rule_scope(db, token))}
+
+
+@router.post("/rules/buyer-reference")
+def issue_reference(value: ReferenceRequest, request: Request, db: Session = Depends(get_db)):
+    _, claims, actor_id = locked_financial_context(db, request, "inbox.rules.manage")
+    rule_target(db, value.budget_id, rule_scope(db, claims))
+    allocation, created = reserve_reference(db, value)
+    result = {"buyer_reference": allocation.reference, "reservation_id": allocation.request_id}
+    if created:
+        security_event(db, "inbox.reference_reserved", actor_id=actor_id, target_id=allocation.serial,
+                       details={"budget_id": value.budget_id})
+    db.commit()
+    return result
+
+
+@router.post("/rules/preview")
+def test_rule(value: RulePreview, db: Session = Depends(get_db), token=Depends(valid_access_token)):
+    org_ids = rule_scope(db, token)
+    rule_target(db, value.budget_id, org_ids)
+    row = existing_rule(db, value.rule_id, value.version, org_ids) if value.rule_id else None
+    fields = value.conditions()
+    validate_reference(db, value, fields, row)
+    return {"cases": preview_rule(db, fields, value.budget_id, value.example,
+                                  rule_id=value.rule_id, org_ids=org_ids),
+            "conflict": rule_conflict(db, value, fields, row), "limited": org_ids is not None}
 
 
 @router.put("/rules/{rule_id}")
-def save_rule(rule_id: str, value: RuleInput, db: Session = Depends(get_db), token=Depends(valid_access_token)):
-    secretariat(token)
-    normalized = address(value.sender)
-    if not normalized or not value.label.strip() or not value.buyer_reference.strip() or any(
-            ord(char) < 32 for char in value.label + value.buyer_reference):
-        raise HTTPException(422, "Bitte Bezeichnung, gültigen Absender und eine genaue Bestellreferenz angeben.")
-    budget = db.query(Budget).filter_by(id=value.budget_id).with_for_update().first()
-    from core.budget_year import require_available
-    require_available(budget)
+def save_rule(rule_id: str, value: RuleInput, request: Request, db: Session = Depends(get_db)):
+    _, claims, actor_id = locked_financial_context(db, request, "inbox.rules.manage")
+    org_ids = rule_scope(db, claims)
+    fields = value.conditions()
+    if value.active or rule_id == "new":
+        rule_target(db, value.budget_id, org_ids)
     if rule_id == "new":
         if db.query(InboxRule).count() >= 200:
             raise HTTPException(409, "Höchstens 200 Zuordnungsregeln sind möglich.")
-        row = InboxRule(id=str(uuid4()), created_at=utcnow(), version=1)
-        db.add(row)
+        row = None
     else:
-        row = db.query(InboxRule).filter_by(id=rule_id).with_for_update().first()
-        if row is None or row.version != value.version:
-            raise HTTPException(409, "Die Regel wurde geändert oder ist nicht mehr vorhanden.")
+        row = existing_rule(db, rule_id, value.version, org_ids, lock=True)
+        if not value.active and row.budget_id != value.budget_id:
+            rule_target(db, value.budget_id, org_ids)
+    conflict = rule_conflict(db, value, fields, row)
+    if conflict:
+        raise HTTPException(409, conflict)
+    allocation = validate_reference(db, value, fields, row)
+    if row:
         row.version += 1
-    row.label, row.sender, row.buyer_reference = value.label.strip(), normalized.casefold(), value.buyer_reference.strip()
+    else:
+        row = InboxRule(id=str(uuid4()), created_at=utcnow(), version=1)
+    default = ("Bestellung " + fields["order_reference"] if fields["order_reference"]
+               else "Referenz " + fields["buyer_reference"])
+    row.label = (value.label or "").strip() or default[:100]
+    for key, field in fields.items():
+        setattr(row, key, field)
     row.budget_id, row.active = value.budget_id, value.active
-    security_event(db, "inbox.rule_saved", actor_id=actor(db, token), target_id=row.id,
+    db.add(row)
+    db.flush()
+    if allocation:
+        allocation.rule_id = row.id
+    security_event(db, "inbox.rule_saved", actor_id=actor_id, target_id=row.id,
                    details={"budget_id": row.budget_id, "active": row.active})
     db.commit()
     return {"id": row.id, "version": row.version}
