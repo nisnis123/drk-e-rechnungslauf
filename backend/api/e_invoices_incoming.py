@@ -18,6 +18,7 @@ from database import get_db
 from core.access import FINANCE_ROLES, roles_for
 from core.financial_access import locked_financial_context
 from core.incoming_documents import check_incoming, suggested_fields
+from core.mailbox_rules import invoice_values, matching_rules
 from core.payment_detection import direct_debit_hint
 from core.incoming_policy import policy, validate_intake, submission_errors
 from core.invoice_integrity import check_revision, require_editable
@@ -61,11 +62,31 @@ def requirements(request: Request, invoice_id: InvoiceId | None = None, db: Sess
     return policy(db, invoice)
 
 
+def upload_assignment(db, request, metadata):
+    """Suggest one accessible budget, without exposing rules or overriding the submitted choice."""
+    _, claims, actor = locked_financial_context(db, request, "invoice.write")
+    # No mail envelope exists on upload. A supplier's contact address is not a sender.
+    matches = matching_rules(db, **invoice_values(None, metadata))
+    budgets = {rule.budget_id for rule in matches}
+    if len(budgets) > 1:
+        return {"rule_conflict": True}
+    if budgets:
+        budget_id = budgets.pop()
+        if can_access_budget(db, budget_id, actor, bool(roles_for(claims) & FINANCE_ROLES)):
+            return {"rule_budget_id": budget_id}
+    return {}
+
+
 @router.post("/preview")
-async def preview(datei: Annotated[UploadFile, File(...)]):
+async def preview(request: Request, datei: Annotated[UploadFile, File(...)], db: Session = Depends(get_db)):
     try:
         data = await read_document(datei, {".pdf", ".xml"})
-        return (await check_incoming(data, datei.filename or "")).preview()
+        await run_in_threadpool(db.rollback)
+        checked = await check_incoming(data, datei.filename or "")
+        result = checked.preview()
+        if checked.structured:
+            result.update(await run_in_threadpool(upload_assignment, db, request, checked.metadata))
+        return result
     finally:
         await datei.close()
 

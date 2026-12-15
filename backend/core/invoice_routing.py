@@ -19,10 +19,13 @@ def require_route(db, claims, budget_id):
         raise HTTPException(403, 'Nur Budgetverantwortliche, Sekretariat oder Kasse dürfen die Zuordnung korrigieren.')
 
 
-def targets(db):
+def targets(db, *, org_ids=None):
     # Purpose-limited directory for handoffs, never financial balances or notes.
+    query = candidate_budgets(db)
+    if org_ids is not None:
+        query = query.filter(Budget.org_unit_id.in_(org_ids))
     return [{'id': b.id, 'name': b.name, 'organization': b.org_unit.name}
-            for b in candidate_budgets(db).all()]
+            for b in query.all()]
 
 
 def target(db, budget_id):

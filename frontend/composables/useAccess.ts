@@ -2,6 +2,7 @@ export interface AccessSummary {
   roles: string[];
   permissions: string[];
   finance_org_ids: number[];
+  responsible_org_ids?: number[];
   organization_ids: number[];
 }
 

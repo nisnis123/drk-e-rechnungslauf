@@ -1,5 +1,5 @@
 """Mailbox settings and durable incoming-document work queue."""
-from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Integer, String, Text, UniqueConstraint
 from core.db_types import DocumentBytes as LONGBLOB
 
 from core.db_types import UTCDateTime as DateTime, DocumentJSON as JSON
@@ -86,11 +86,27 @@ class InboxDocument(Base):
 
 class InboxRule(Base):
     __tablename__ = "inbox_rules"
+    __table_args__ = (CheckConstraint(
+        "coalesce(trim(buyer_reference), '') <> '' OR coalesce(trim(order_reference), '') <> ''",
+        name="ck_inbox_rule_reference"),)
     id = Column(String(36), primary_key=True)
     label = Column(String(100), nullable=False)
-    sender = Column(String(254), nullable=False)
-    buyer_reference = Column(String(100), nullable=False)
+    sender = Column(String(254))
+    buyer_reference = Column(String(100))
+    order_reference = Column(String(100))
+    seller_id = Column(String(100))
     budget_id = Column(Integer, ForeignKey("budgets.id", ondelete="RESTRICT"), nullable=False)
     active = Column(Boolean, nullable=False, default=True)
     version = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, nullable=False)
+
+
+class InboxBuyerReference(Base):
+    """Permanent allocations, including abandoned drafts. The issuing budget never changes."""
+    __tablename__ = "inbox_buyer_references"
+    request_id = Column(String(36), primary_key=True)
+    serial = Column(Integer, nullable=False, unique=True)
+    reference = Column(String(100), nullable=False, unique=True)
+    budget_id = Column(Integer, ForeignKey("budgets.id", ondelete="RESTRICT"), nullable=False)
+    rule_id = Column(String(36), ForeignKey("inbox_rules.id", ondelete="RESTRICT"), unique=True)
     created_at = Column(DateTime, nullable=False)

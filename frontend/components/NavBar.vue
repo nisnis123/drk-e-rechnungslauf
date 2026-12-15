@@ -13,8 +13,8 @@
           <ul class="workspace-nav-items">
             <li v-for="item in section.items" :key="item.to">
               <NuxtLink
-                :to="item.to" class="workspace-nav-link" :class="{ 'router-link-active': sectionTopic?.to === item.to }"
-                v-bind="sectionTopic?.to === item.to ? { 'aria-current': 'location' } : {}" @click="$emit('navigate')">
+                :to="item.to" class="workspace-nav-link" :class="{ 'router-link-active': parentPage === item.to }"
+                v-bind="parentPage === item.to ? { 'aria-current': 'location' } : {}" @click="$emit('navigate')">
                 <AppIcon :name="item.icon" /><span>{{ item.label }}</span>
               </NuxtLink>
             </li>
@@ -35,6 +35,9 @@
 <script setup lang="ts">
 defineEmits<{ navigate: [] }>();
 const { groups, sectionTopic } = useNavigation();
+const route = useRoute();
+const parentPage = computed(() => route.path === '/rechnungen/zuordnungsregeln'
+  ? '/rechnungen/Rechnungseingang' : sectionTopic.value?.to);
 const branding = useBranding();
 const { user, logout } = useAuth();
 const initials = computed(() => (user.value?.fullName || user.value?.username || 'K')

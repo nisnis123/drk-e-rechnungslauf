@@ -4,12 +4,13 @@
       v-if="showFilterModal"
       class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
     >
-      <div class="bg-white rounded-lg shadow-xl w-full max-w-md">
+      <div class="bg-white rounded-lg shadow-xl w-full max-w-md max-h-full overflow-y-auto">
         <div class="flex justify-between items-center p-4 border-b border-mittelgrau">
           <h2 class="text-lg font-medium text-dunkelgrau">Rechnungen filtern</h2>
           <button
             class="text-mittelgrau hover:text-dunkelrot"
-            @click="showFilterModal = false"
+            aria-label="Filter schließen"
+            @click="cancelFilters"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -35,7 +36,7 @@
               v-model="filterValues.rechnungsnummer"
               type="text"
               class="w-full p-2 border border-mittelgrau rounded-md focus:ring-drk_rot focus:border-drk_rot"
-              placeholder="z.B. RE-1220" endpoint="/api/v1/invoices/" :fields="['invoice_number']" :query="{ is_outgoing: false }" />
+              placeholder="z.B. RE-1220" endpoint="/api/v1/invoices/" :fields="['invoice_number']" :query="invoiceQuery" />
           </div>
   
           <div>
@@ -44,7 +45,7 @@
               v-model="filterValues.posten"
               type="text"
               class="w-full p-2 border border-mittelgrau rounded-md focus:ring-drk_rot focus:border-drk_rot"
-              placeholder="z.B. Max Mustermann" endpoint="/api/v1/invoices/" :fields="['description']" :query="{ is_outgoing: false }" />
+              placeholder="z.B. Max Mustermann" endpoint="/api/v1/invoices/" :fields="['description']" :query="invoiceQuery" />
           </div>
   
           <div>
@@ -56,17 +57,22 @@
               placeholder="z.B. Sanitätswesen" endpoint="/api/v1/org-units/" />
           </div>
   
-          <div>
-            <label class="block text-sm font-medium text-dunkelgrau mb-1">Status</label>
-            <select
-              v-model="filterValues.status"
-              class="w-full p-2 border border-mittelgrau rounded-md focus:ring-drk_rot focus:border-drk_rot"
-            >
-              <option value="">Alle</option>
-              <option v-for="status in statusOptions" :key="status.value" :value="status.value">
-                {{ status.label }}
-              </option>
-            </select>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="text-sm font-medium text-dunkelgrau">Status
+              <select v-model="filterValues.status" class="block mt-1 w-full p-2 border border-mittelgrau rounded-md focus:ring-drk_rot focus:border-drk_rot">
+                <option value="">Alle</option>
+                <option v-for="status in statusOptions" :key="status.value" :value="status.value">
+                  {{ status.label }}
+                </option>
+              </select>
+            </label>
+            <label class="text-sm font-medium text-dunkelgrau">Belegart
+              <select v-model="filterValues.belegart" class="block mt-1 w-full p-2 border border-mittelgrau rounded-md focus:ring-drk_rot focus:border-drk_rot">
+                <option value="">Alle Belege</option>
+                <option value="invoice">Rechnungen</option>
+                <option value="credit">Gutschriften</option>
+              </select>
+            </label>
           </div>
   
           <div class="grid grid-cols-2 gap-3">
@@ -153,16 +159,27 @@
   });
   
   // Filter-Werte
-  const filterValues = ref({
+  const defaults = {
     rechnungsnummer: '',
     posten: '',
     organisationseinheit: '',
     status: '',
+    belegart: '',
     dateFrom: '',
     dateTo: '',
     betragFrom: '',
     betragTo: ''
-  });
+  };
+  let applied = defaults;
+  const filterValues = ref({ ...defaults });
+  const invoiceQuery = computed(() => ({
+    is_outgoing: false,
+    ...(filterValues.value.belegart ? { is_supplier_credit: filterValues.value.belegart === 'credit' } : {})
+  }));
+  const cancelFilters = () => {
+    filterValues.value = { ...applied };
+    showFilterModal.value = false;
+  };
   
   // Status-Optionen für Dropdown (alle außer "Alle")
   const statusOptions = DEFAULT_TAB_FILTERS.filter(
@@ -201,6 +218,10 @@
         value: filterValues.value.status
       });
     }
+
+    if (filterValues.value.belegart) {
+      filters.push({ id: 'belegart', value: filterValues.value.belegart });
+    }
     
     if (filterValues.value.dateFrom || filterValues.value.dateTo) {
       filters.push({
@@ -222,15 +243,15 @@
       });
     }
     
+    applied = { ...filterValues.value };
     emit('apply-filters', filters);
     showFilterModal.value = false;
   };
   
   // Filter zurücksetzen
   const resetFilters = () => {
-    Object.keys(filterValues.value).forEach(key => {
-      filterValues.value[key as keyof typeof filterValues.value] = '';
-    });
+    applied = defaults;
+    filterValues.value = { ...defaults };
     
     emit('reset-filters');
   };

@@ -9,12 +9,44 @@ from uuid import uuid4
 
 def verify():
     import database
+    from core.browser_sessions import get_configuration, utcnow
+    from core.mailbox_rules import ReferenceRequest, RuleInput, reserve_reference, rule_conflict
     from app.mail_worker import deliver_one
     from core.mailbox_config import MailboxInput, from_input
     from core.mailbox_import import acquire, store
-    from models.mailbox import InboxDocument, InboxMessage, MailboxConfiguration, MailboxCursor
+    from models.mailbox import InboxDocument, InboxMessage, InboxRule, MailboxConfiguration, MailboxCursor
     from models.mail_outbox import MailOutbox
     from workflows.mail import Mail
+
+    def issue(key):
+        with database.SessionLocal() as db:
+            get_configuration(db, locked=True)
+            row, _ = reserve_reference(db, ReferenceRequest(request_id=key, budget_id=1))
+            reference = row.reference
+            db.commit()
+            return reference
+
+    retry = uuid4()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        refs = list(pool.map(issue, [retry, retry, *[uuid4() for _ in range(4)]]))
+    assert refs[0] == refs[1] and len(set(refs)) == 5
+    assert all(value.startswith("KR-B1-") for value in refs)
+    print("PASS: Parallele BT-10-Vergabe bleibt eindeutig, derselbe Auftrag erhält dieselbe Referenz.")
+
+    def try_rule(index):
+        with database.SessionLocal() as db:
+            get_configuration(db, locked=True)
+            value = RuleInput(budget_id=1, buyer_reference="PARALLEL-BT10", sender=f"mail{index}@example.org")
+            fields = value.conditions()
+            if rule_conflict(db, value, fields):
+                return False
+            db.add(InboxRule(id=str(uuid4()), label="Concurrent rule", budget_id=1, created_at=utcnow(), **fields))
+            db.commit()
+            return True
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sum(pool.map(try_rule, range(6))) == 1
+    print("PASS: Sechs gleichzeitige Regelanlagen mit gleicher Käuferreferenz ergeben genau eine Regel.")
 
     config = from_input(MailboxInput(kind="microsoft", label="Synthetic database", address="invoices@example.org",
         tenant_id=str(uuid4()), client_id=str(uuid4()), client_secret="synthetic-test-only"))

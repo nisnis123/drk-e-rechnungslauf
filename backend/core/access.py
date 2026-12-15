@@ -64,8 +64,11 @@ def access_summary(db, token):
     if finance_ids:
         permissions |= {"invoice.read", "invoice.write", "budget.read", "organization.read"}
     user_id = User.get_internal_id_by_keycloak_id(db, token["sub"])
-    if responsible_org_ids(db, user_id):
+    responsible_ids = responsible_org_ids(db, user_id)
+    if responsible_ids:
         permissions |= {"templates.manage", "budget.book"}
+    if responsible_ids or roles & FINANCE_ROLES:
+        permissions.add("inbox.rules.manage")
     assignments = effective_assignments(db)
     if user_id and db.query(assignments.c.user_id).join(OrganizationalUnit,
         OrganizationalUnit.id == assignments.c.org_unit_id).filter(
@@ -75,6 +78,7 @@ def access_summary(db, token):
     return {
         "roles": sorted(roles), "permissions": sorted(permissions),
         "finance_org_ids": finance_ids,
+        "responsible_org_ids": sorted(responsible_ids),
         "organization_ids": readable_org_ids(db, token),
     }
 

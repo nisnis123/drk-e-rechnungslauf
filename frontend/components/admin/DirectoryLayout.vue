@@ -4,7 +4,7 @@
       <div class="directory-search"><slot name="search" /></div>
       <ul v-if="entries.length" class="directory-entries">
         <li v-for="entry in entries" :key="entry.id">
-          <button type="button" :aria-current="entry.id === selected ? 'true' : undefined" @click="select(entry.id)">
+          <button type="button" :disabled="disabled" :aria-current="entry.id === selected ? 'true' : undefined" @click="select(entry.id)">
             <span><strong>{{ entry.name }}</strong><small v-if="entry.detail">{{ entry.detail }}</small></span>
             <span v-if="entry.status" class="directory-status" :class="{ suspended: entry.suspended }">{{ entry.status }}</span>
           </button>
@@ -19,6 +19,7 @@
 <script setup lang="ts" generic="Id extends number | string">
 defineProps<{
   label: string;
+  disabled?: boolean;
   selected: Id | null;
   entries: { id: Id; name: string; detail?: string; status?: string; suspended?: boolean }[];
 }>();

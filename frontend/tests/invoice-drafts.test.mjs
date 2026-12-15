@@ -659,6 +659,48 @@ test('incoming server failure retains all data and file; successful save clears 
   assert.equal(p.draft.dirty.value, false); h.close();
 });
 
+test('a rule preselects the uploaded invoice budget once and the submitted budget remains editable', async () => {
+  let submitted;
+  const h = harness({ kind: 'incoming', fetcher: async (url, options) => {
+    if (url.endsWith('/requirements')) return { required_fields: [], version_number: 1, version_id: 'test' };
+    if (url.endsWith('/preview')) return { filename: 'invoice.xml', structured: true, rule_budget_id: 7,
+      suggested: { invoice_number: 'RE-7', amount: '10', description: 'Test' }, pruefbericht: { status: 'gueltig' } };
+    if (url.endsWith('/invoice')) {
+      submitted = JSON.parse(options.body.get('data')).invoice;
+      return { id: 100 };
+    }
+    throw Error('Unexpected request');
+  } });
+  const p = await h.editor();
+  await p.selectFile({ target: { files: [new File(['xml'], 'invoice.xml')] } });
+  assert.equal(p.budgetId.value, 7);
+  p.budgetId.value = 8;
+  await p.checkFile(true);
+  assert.equal(p.budgetId.value, 8);
+  p.reviewed.value = true;
+  await p.save();
+  assert.equal(submitted.budget_id, 8);
+  assert.ok(!('rule_budget_id' in submitted));
+  h.close();
+});
+
+test('switching files clears the previous budget and ignores conflicts and incomplete checks', async () => {
+  let preview;
+  const h = harness({ kind: 'incoming', fetcher: async url => {
+    if (url.endsWith('/requirements')) return { required_fields: [] };
+    if (url.endsWith('/preview')) return { structured: true, suggested: {}, ...preview };
+    throw Error('Unexpected request');
+  } });
+  const p = await h.editor();
+  for (const data of [{}, { rule_conflict: true }, { structured: false, rule_budget_id: 7 }]) {
+    p.budgetId.value = 3;
+    preview = data;
+    await p.selectFile({ target: { files: [new File(['xml'], 'replacement.xml')] } });
+    assert.equal(p.budgetId.value, null);
+  }
+  h.close();
+});
+
 test('rechecking structured XML preserves corrected fields and a manual payment choice', async () => {
   const h = harness({ kind: 'incoming', fetcher: async url => {
     if (url.endsWith('/requirements')) return { required_fields: [], version_number: 1, version_id: 'test' };

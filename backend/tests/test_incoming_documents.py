@@ -11,6 +11,9 @@ import database
 from models.audit import AuditEvent
 from models.budget import Budget
 from models.invoice import Invoice, InvoiceStatus
+from models.mailbox import InboxRule
+from models.user_org_unit import UserOrgUnit
+from core.browser_sessions import utcnow
 from models.audit import BudgetEntry
 from models.user import User
 from core.einvoice_extract import extract_pdf, extract_xml
@@ -49,6 +52,60 @@ class IncomingPersistenceTests(unittest.TestCase):
         content = self.data if data is None else data
         return self.client.post(self.path + "/invoice", headers=self.headers(),
             files={"datei": (filename, content)}, data={"data": json.dumps(value or self.value)})
+
+    def add_rule(self, key, budget_id, **conditions):
+        with database.SessionLocal() as db:
+            db.add(InboxRule(id=key, budget_id=budget_id, label="Internal rule", created_at=utcnow(), **conditions))
+            db.commit()
+
+    def upload_preview(self, data, user="member", filename="invoice.xml"):
+        result = self.client.post(self.path + "/preview", headers=self.headers(user), files={"datei": (filename, data)})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertNotIn("Internal rule", result.text)
+        self.assertNotIn("budget_id", result.json()["suggested"])
+        return result.json()
+
+    def test_upload_suggests_only_accessible_budget_and_keeps_manual_override_on_save(self):
+        self.add_rule("buyer", 2, buyer_reference="REF-42")
+        content = self.data.replace(b'</Invoice>', b'<cbc:BuyerReference>REF-42</cbc:BuyerReference></Invoice>')
+        self.assertNotIn("rule_budget_id", self.upload_preview(content))
+        self.assertEqual(self.upload_preview(content, "treasurer")["rule_budget_id"], 2)
+        with database.SessionLocal() as db:
+            db.add(UserOrgUnit(user_id=1, org_unit_id=2, responsible=False))
+            db.commit()
+        self.assertEqual(self.upload_preview(content)["rule_budget_id"], 2)
+        created = self.create(data=content)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()["budget_id"], 1)
+
+    def test_upload_requires_checked_xml_and_all_conditions_without_assuming_a_sender(self):
+        self.add_rule("order", 1, order_reference="PO-7", seller_id="L7")
+        self.add_rule("email", 2, buyer_reference="REF", sender="contact@example.org")
+        self.add_rule("paused", 2, order_reference="PO-7", active=False)
+        content = ubl(extra="""<cbc:BuyerReference>REF</cbc:BuyerReference>
+          <cac:OrderReference><cbc:ID>PO-7</cbc:ID></cac:OrderReference>
+          <cac:AccountingSupplierParty><cac:Party>
+            <cac:PartyIdentification><cbc:ID>L7</cbc:ID></cac:PartyIdentification>
+            <cac:Contact><cbc:ElectronicMail>contact@example.org</cbc:ElectronicMail></cac:Contact>
+          </cac:Party></cac:AccountingSupplierParty>""")
+        self.assertNotIn("rule_budget_id", self.upload_preview(content.replace(b">L7<", b">L8<"), "treasurer"))
+        pdf = pdf_with_xml(content)
+        self.assertEqual(self.upload_preview(pdf, "treasurer", "hybrid.pdf")["rule_budget_id"], 1)
+        self.packaging_worker()
+        self.assertNotIn("rule_budget_id", self.upload_preview(pdf, "treasurer", "hybrid.pdf"))
+
+    def test_upload_detects_ambiguous_targets_before_filtering_by_access(self):
+        data = ubl(extra="""<cbc:BuyerReference>REF</cbc:BuyerReference>
+          <cac:OrderReference><cbc:ID>PO</cbc:ID></cac:OrderReference>""")
+        self.add_rule("order", 1, order_reference="PO")
+        self.add_rule("buyer", 1, buyer_reference="REF")
+        self.assertEqual(self.upload_preview(data)["rule_budget_id"], 1)
+        with database.SessionLocal() as db:
+            db.get(InboxRule, "buyer").budget_id = 2
+            db.commit()
+        preview = self.upload_preview(data)
+        self.assertNotIn("rule_budget_id", preview)
+        self.assertTrue(preview["rule_conflict"])
 
     def test_same_number_from_different_suppliers_has_two_originals_and_reservations(self):
         first = self.create()

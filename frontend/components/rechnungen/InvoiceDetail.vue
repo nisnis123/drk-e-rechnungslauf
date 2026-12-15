@@ -47,7 +47,7 @@
         <p v-else-if="started && pendingDispatch" class="notice">Die Freigabe hat begonnen. Bei aktiviertem E-Mail-Versand können Sie die Empfängeradresse direkt im Versanddialog ergänzen oder korrigieren.</p>
         <p v-else-if="started && !invoice.is_self_billed && !invoice.refund_reference" class="notice">{{ outgoing ? 'Die Freigabe hat begonnen. Die Rechnungsdaten und Originaldateien sind gesperrt.' : 'Die Prüfung hat begonnen. Rechnungsdaten können nicht mehr frei bearbeitet werden. Nachweislich zugehörige Rechnungsquellen können, sofern unten angeboten, bis zur Genehmigung gewechselt werden.' }}</p>
         <p v-if="workflowError" class="notice" role="status">{{ workflowError }}</p>
-        <NuxtLink v-if="canEdit && !invoice.is_supplier_credit" class="secondary-button" :to="editLink">Rechnung überarbeiten</NuxtLink>
+        <NuxtLink v-if="outgoing && canEdit && !invoice.is_supplier_credit" class="secondary-button" :to="editLink">Rechnung überarbeiten</NuxtLink>
       </section>
 
       <section v-if="!budgetBlocked && !isDraft && !awaitingDelivery && nextStep?.responsible && !invoiceClosed(invoice)" class="responsibility-notice" aria-label="Zuständigkeit">
@@ -59,10 +59,13 @@
         <section class="workflow-section" aria-label="Prüfung und Freigabe">
           <WorkflowStatus
             :key="invoice.id + ':' + invoice.version" :invoice-id="invoice.id" :invoice-number="invoice.invoice_number || ''" :version="invoice.version"
-            :document-date="invoice.invoice_date" :budget-start-date="budget?.start_date"
-            :awaiting-budget="!invoice.budget_id" :credit-edit-link="invoice.is_supplier_credit && canEdit ? editLink : undefined"
-            :supplier-credit="invoice.is_supplier_credit" :expense-reduction="invoice.expense_reduction" :budget-label="assignedBudgets || undefined"
-            :draft="isDraft" :awaiting-delivery="awaitingDelivery" :customer-name="invoice.customer_name" :currency="invoice.currency || 'EUR'" :outgoing="outgoing" :closed="invoiceClosed(invoice)" :payment-method="invoice.payment_method" :budget-control="budgetControl" :budget-control-error="budgetControlError" @corrections-loaded="outgoingCorrections = $event" @status-changed="load" />
+            :can-create-rule="canCreateRule" :document-date="invoice.invoice_date"
+            :budget-start-date="budget?.start_date" :awaiting-budget="!invoice.budget_id"
+            :incoming-edit-link="!outgoing && canEdit ? editLink : undefined" :supplier-credit="invoice.is_supplier_credit"
+            :expense-reduction="invoice.expense_reduction" :budget-label="assignedBudgets || undefined" :draft="isDraft"
+            :awaiting-delivery="awaitingDelivery" :customer-name="invoice.customer_name" :currency="invoice.currency || 'EUR'"
+            :outgoing="outgoing" :closed="invoiceClosed(invoice)" :payment-method="invoice.payment_method" :budget-control="budgetControl" :budget-control-error="budgetControlError"
+            @create-rule="ruleDialog?.start()" @corrections-loaded="outgoingCorrections = $event" @status-changed="load" />
         </section>
         <p v-if="invoice.treasury_review_required && !invoiceClosed(invoice)" class="notice treasury-review-notice">Die Budgetprüfung wurde durch den einzigen Kassier bestätigt. Eine andere Leitungsperson muss zusätzlich freigeben, bevor der Kassier die Zahlung selbst bestätigen kann.</p>
         <div class="detail-column document-column">
@@ -167,7 +170,13 @@
             :version="invoice.version" :currency="invoice.currency || 'EUR'" :outgoing="false" @changed="load" />
           <RechnungenIncomingCancellationsPanel v-if="!outgoing && !invoice.is_supplier_credit && !invoice.is_self_billed && !invoice.refund_reference" :key="'stornos-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id" @changed="load" />
           <section class="detail-card">
-            <h2>Zuordnung</h2>
+            <div class="assignment-heading">
+              <h2>Zuordnung</h2>
+              <InboxRuleFromInvoice
+                v-if="canCreateRule" :key="'rule-' + invoice.id + ':' + invoice.version" ref="ruleDialog" menu
+                :metadata="invoice.validation_report?.status === 'gueltig' && !invoice.validation_report.partial_profile ? sourceMetadata : null"
+                :budget-id="invoice.budget_id ?? null" :sender="mailSender" />
+            </div>
             <dl class="details-grid">
               <dt>Budget</dt><dd>{{ budget?.name || (invoice.budget_id ? 'Budget #' + invoice.budget_id : 'Nicht zugeordnet') }}</dd>
               <template v-if="primaryBudgetAdjustment && !invoice.budget_approvals?.length">
@@ -182,7 +191,7 @@
             <h3 class="notes-heading">Interne Notiz</h3>
             <p class="multiline">{{ invoice.notes || 'Keine Notiz hinterlegt.' }}</p>
           </section>
-          <InboxMailText v-if="!outgoing" :key="'mail-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id" />
+          <InboxMailText v-if="!outgoing" :key="'mail-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id" @sender="mailSender = $event" />
         </div>
       </div>
     </template>
@@ -207,6 +216,14 @@ import OutgoingInvoicePositions from './OutgoingInvoicePositions.vue';
 const props = defineProps<{ outgoing: boolean }>();
 const route = useRoute();
 const access = useAccess();
+const mailSender = ref<string | null>(null);
+const ruleDialog = ref<{ start: () => void }>();
+const canCreateRule = computed(() => {
+  if (props.outgoing || !access.can('inbox.rules.manage')) return false;
+  const rights = access.access.value;
+  return rights?.roles.some(role => role === 'treasurer' || role === 'secretary')
+    || (!!budget.value?.org_unit_id && !!rights?.responsible_org_ids?.includes(budget.value.org_unit_id));
+});
 const canBlock = computed(() => access.access.value?.roles.includes('treasurer') === true);
 const blockConfirmed = ref(false), blocking = ref(false), blockError = ref('');
 async function confirmBlock() {
@@ -354,6 +371,8 @@ onBeforeUnmount(() => { generation++; });
 .detail-column { display:grid; gap:24px; }.detail-column :deep(.history) { margin-top:0; }
 .document-column { grid-area:document; }
 .context-column { grid-area:context; }
+.assignment-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+.assignment-heading h2 { margin:0; }
 .workflow-section { grid-area:workflow; margin-bottom:24px; min-width:0; }
 h2 { font-size:1.15rem; font-weight:700; margin-bottom:14px; }h3 { font-size:.9rem; font-weight:700; margin-bottom:8px; }
 .summary-heading h2 { font-size:1.4rem; }.badges { display:flex; gap:8px; flex-wrap:wrap; }.badges span { padding:6px 10px; border-radius:6px; font-size:.8rem; font-weight:600; }

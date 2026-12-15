@@ -36,6 +36,10 @@ Der erste Befehl ergänzt die drei Demorechnungen. Du kannst ihn wiederholen, oh
 
 In der Demo gibt der einzige Kassier (`treasurer`) das Budget frei. Die zweite Freigabe übernimmt `admin` als Mitglied der gewählten Leitung. Falls du die Demo mit einer früheren Version eingerichtet hast, prüfe, ob „Lokaler Testverein“ als gewählte Einheit gekennzeichnet ist.
 
+### Zuordnungsregeln ausprobieren
+
+Mit aktiviertem Standardprozess und ohne aktives Rechnungspostfach erzeugt `./scripts/local.sh exec -T backend python -m app.seed_rule_demo` drei geprüfte XML-Eingangsrechnungen und zwei Regeln für die Testbudgets 2026. Die Vorgänge belegen zusammen 7,14 EUR in den Testbudgets. Der Aufruf lässt sich ohne doppelte Buchungen wiederholen. DEMO-REGEL-001 dient zum Anlegen einer Regel, DEMO-REGEL-002 zum Test einer vergebenen Käuferreferenz und DEMO-REGEL-003 zum Bearbeiten einer inaktiven Regel.
+
 ### Lokale Dienste
 
 Die [API-Dokumentation](http://localhost:8000/api/v1/docs) und [Mailpit](http://localhost:8025) sind lokal erreichbar. Mailpit fängt Testmails auf. Mit `app.seed_budget_monitoring` und `app.seed_mailbox_demo` kannst du nach demselben Muster weitere Beispiele anlegen.

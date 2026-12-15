@@ -9,6 +9,7 @@
 </template>
 <script setup lang="ts">
 const props = defineProps<{ documentId?: string; invoiceId?: string }>();
+const emit = defineEmits<{ sender: [value: string | null] }>();
 interface MailText { subject: string; sender: string | null; preview_text: string | null }
 const mail = ref<MailText | null>(null);
 const error = ref(false);
@@ -17,10 +18,11 @@ const endpoint = computed(() => props.documentId ? '/api/v1/inbox/documents/' + 
 let generation = 0;
 async function load() {
   const ticket = ++generation;
+  emit('sender', null);
   mail.value = null; error.value = false;
   try {
     const result = await $fetch<MailText | null>(endpoint.value);
-    if (ticket === generation) mail.value = result;
+    if (ticket === generation) { mail.value = result; emit('sender', result?.sender || null); }
   } catch (e) {
     if (ticket === generation) error.value = ![403, 404].includes((e as { statusCode?: number }).statusCode || 0);
   }

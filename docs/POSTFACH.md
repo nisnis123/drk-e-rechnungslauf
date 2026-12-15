@@ -26,6 +26,39 @@ Das Sekretariat prüft unklare [Anhänge](POSTFACH-ANHAENGE.md) und ordnet sie e
 
 Unter **Posteingang → Nachrichten** lassen sich unbelegte Nachrichten begründet als irrelevant, Spam oder Betrugsverdacht abschließen. Irrelevante Nachrichten bleiben im externen Postfach unverändert. Spam und Betrugsverdacht führen zur Verschiebung nach **Spam**. Die Originaldaten bleiben in der App erhalten. Kontrolliere fehlgeschlagene Postfachaktionen direkt an der Nachricht.
 
+## Rechnungen automatisch einem Budget zuordnen
+
+Unter **Eingangsrechnungen → Zuordnungsregeln** können Sekretariat und Kasse Regeln für alle Budgets verwalten. Budgetverantwortliche haben Zugriff auf ihre eigene Organisationseinheit und deren untergeordnete Einheiten. Direkte und über Gruppen zugewiesene Zuständigkeiten zählen gleichermaßen. Eine einfache Mitgliedschaft genügt dafür nicht. Auch ohne angeschlossenes Postfach lassen sich Regeln anlegen, bearbeiten und testen.
+
+Im Rechnungseingang findest du **Zuordnungsregeln** oben rechts neben **Eingang erfassen**. Links siehst du die gespeicherten Regeln. Suche nach Name, Budget, Referenz, Lieferantenkennung oder Mailabsender. Wähle eine Regel aus, um sie rechts zu bearbeiten, zu deaktivieren oder wieder zu aktivieren. Mit **Neue Regel** startest du mit leeren Feldern.
+
+1. Wähle ein buchbares Zielbudget. Gib die **Bestellnummer (BT-13)** oder die **Käuferreferenz (BT-10)** genau so ein, wie sie in der E-Rechnung steht. Eine der beiden Angaben genügt. Wähle einen Wert, der das Budget eindeutig bezeichnet.
+2. Unter **Weitere Bedingungen und Regelname** kannst du die zweite Referenz, die Lieferantenkennung (BT-29) und die genaue Absenderadresse ergänzen. Bei wechselnden Absendern lässt du die Adresse frei. Die App schlägt einen Namen vor.
+3. **Regel testen** simuliert passende und abweichende Angaben. Der Test prüft auch, ob die Beispieldaten zu aktiven Regeln anderer Budgets passen. Er verändert keine Rechnungen.
+4. **Regel speichern** aktiviert eine neue Zuordnung für künftige Importe. **Änderungen speichern** behält den bisherigen Aktivierungsstatus bei. Bereits erfasste Regeln behalten ihre Bedingungen. Das frühere Feld „Exakte Bestellreferenz“ entspricht der Käuferreferenz (BT-10).
+
+In der Detailansicht einer Eingangsrechnung findest du **Regel aus Rechnung erstellen** im Drei-Punkte-Menü von **Prüfung und Freigabe** und von **Zuordnung**. Bei geprüften E-Rechnungen steht die Funktion auch beim Bearbeiten des Anhangs im Posteingang bereit. Ohne geprüfte Referenz kannst du im Rechnungsprozess die Werte manuell eintragen. Übernimm nur Angaben, die bei künftigen Rechnungen gleich bleiben. Der Probelauf prüft auch anhand der übrigen Referenzen, der Lieferantenkennung und des Mailabsenders, ob andere Regeln greifen. Gespeichert werden nur die ausgewählten Bedingungen. Die geöffnete Rechnung behält ihre Zuordnung.
+
+Beim manuellen Hochladen unter **Eingang erfassen** prüft die App die aktiven Regeln nach der technischen Dokumentprüfung. Ergibt sich genau ein buchbares Budget, auf das du Zugriff hast, ist es unter **Zuordnung und Prüfung** vorausgewählt. Du kannst es ändern. Beim Speichern zählt deine Auswahl. Eine andere Datei löst eine neue Prüfung aus. Regeln mit vorgegebenem Mailabsender greifen nur beim Postfacheingang.
+
+Die Kontaktdaten des Käufers (BT-56 bis BT-58) dienen zur Information. Die Kontakt-E-Mail auf der Rechnung und der Absender der eingegangenen Nachricht sind unterschiedliche Angaben.
+
+### Interne Käuferreferenz erzeugen
+
+Wähle in der Zuordnungsregel nach dem Budget **Käuferreferenz → ID erzeugen**. Die App reserviert eine eindeutige Kennung wie `KR-B42-0017` mit der ursprünglichen Budget-ID und einer fortlaufenden Nummer. Auch verworfene Reservierungen werden nie neu vergeben. Der Nummernkreis der Ausgangsrechnungen bleibt unabhängig. Speichere die Regel und kopiere die Kennung in das Feld BT-10 des Lieferantenportals. Eine vorgegebene Leitweg-ID hat dort Vorrang. Beim Wechsel auf das verknüpfte, buchbare Folgebudget bleibt die Referenz erhalten.
+
+### Doppelte und widersprüchliche Regeln
+
+Die App prüft beim Testen und Speichern alle anderen Regeln einschließlich inaktiver Regeln. Eine Käuferreferenz (BT-10) darf nur einmal vergeben sein. Bei gleicher Bestellnummer (BT-13) müssen sich die Bedingungen gegenseitig ausschließen, etwa durch zwei unterschiedliche Lieferantenkennungen. Ein zusätzliches Feld auf nur einer Seite reicht dafür nicht aus. Eine gesperrte Regel kannst du über die Suche finden, sofern sie in deinem Zuständigkeitsbereich liegt. Fremde Regeldetails bleiben verborgen.
+
+Eine bereits erzeugte Käuferreferenz lässt sich kopieren. Beim Bearbeiten bleiben die Kennung und ihr Budget fest verbunden. Vergibt jemand parallel dieselbe Referenz oder ändert die Regel, blockiert die App den zweiten Speicherversuch.
+
+### Wann die Regel greift
+
+Alle ausgefüllten Bedingungen müssen gleichzeitig passen. Für Referenzen und Lieferantenkennung zählen Groß- und Kleinschreibung und führende Nullen. Die App vergleicht den Mailabsender ohne Beachtung der Groß- und Kleinschreibung. Absenderangaben belegen keine Echtheit.
+
+Nur vollständig geprüfte E-Rechnungen einschließlich eingebetteter XML werden per Regel zugeordnet. Treffen mehrere Regeln für dasselbe Budget zu, bleibt das Ziel eindeutig. Bei verschiedenen Zielbudgets prüft das Sekretariat den Konflikt. Die [lokale KI](LOKALE-KI.md) kann bei aktiviertem Dienst ohne Regeltreffer wie bisher vorsortieren. Die Zuordnung löst weder Freigabe noch Zahlung aus.
+
 ## Anhänge beim Versand
 
 Die App verschickt pro Beleg standardmäßig eine Datei. Bei **ZUGFeRD** ist das die PDF-Datei mit eingebetteter XML, bei **XRechnung** die XML-Datei. Beide Dateien bleiben im Vorgang abrufbar. Welche Formate eine öffentliche Stelle annimmt, erfährst du in ihren Einreichungsvorgaben.

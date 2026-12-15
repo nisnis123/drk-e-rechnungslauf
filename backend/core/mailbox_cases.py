@@ -64,7 +64,10 @@ def match(left, right):
     if not identity and not all(normalized(a.get(k)) and normalized(a.get(k)) == normalized(b.get(k)) for k in address_keys):
         return None
     # Contradictory payment/recipient/reference data never disappear in a bundle.
-    for key in ('iban', 'kundennummer', 'ust_idnr', 'steuernummer', 'dokumenttyp', 'faelligkeitsdatum',
+    for key in ('kundennummer', 'bestellnummer', 'lieferant_id'):
+        if a.get(key) and b.get(key) and a[key] != b[key]:
+            return None
+    for key in ('iban', 'ust_idnr', 'steuernummer', 'dokumenttyp', 'faelligkeitsdatum',
                 'bezugsrechnungen',
                 'kunde_adresse', 'kunde_plz', 'kunde_ort', 'kunde_land', *address_keys):
         av, bv = normalized(a.get(key)), normalized(b.get(key))
@@ -106,6 +109,8 @@ def auto_group(rows):
             if other.related_to:
                 continue
             group = members(rows, primary) + members(rows, other)
+            if any((r.extracted or {}).get('rule_conflict') for r in group) and any(r.budget_id for r in group):
+                continue
             if len({r.budget_id for r in group if r.budget_id}) > 1:
                 continue
             if not all(match(a, b) for a in members(rows, primary) for b in members(rows, other)):
@@ -116,6 +121,8 @@ def auto_group(rows):
                     item.related_to = primary.id
                     item.extracted = {**(item.extracted or {}), 'case_evidence': match(primary, item), 'case_role': 'alternative'}
                 item.budget_id = budget
+                if any((r.extracted or {}).get('rule_conflict') for r in group):
+                    item.extracted = {**(item.extracted or {}), 'rule_conflict': True}
                 item.status = 'assigned' if budget else 'new'
                 item.version = (item.version or 1) + 1
                 item.modified_at = utcnow()

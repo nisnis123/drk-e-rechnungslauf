@@ -7,7 +7,6 @@ import json
 import re
 from uuid import uuid4
 
-from sqlalchemy import and_
 from fastapi import HTTPException
 
 from core.browser_sessions import utcnow, get_configuration
@@ -17,12 +16,12 @@ from core.mailbox_connections import MailboxError, imap_connection, uidvalidity
 from core.mailbox_graph import GraphMailbox
 from core.mailbox_mime import plain
 from core.mailbox_parse import parse_message
+from core.mailbox_rules import invoice_values, matching_rules
 from core.incoming_documents import check_incoming
 from core.mailbox_state import configuration
 from core.secrets import decrypt, encrypt, secret_hash
 from database import SessionLocal
-from models.budget import Budget
-from models.mailbox import InboxDocument, InboxMessage, InboxRule, MailboxCursor
+from models.mailbox import InboxDocument, InboxMessage, MailboxCursor
 
 
 def acquire():
@@ -109,6 +108,9 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
         # Never hold DB locks while untrusted document tools run. Renew the
         # mailbox lease before each bounded call; the original is already safe.
         for item in parsed["documents"]:
+            # Never route on a partial reference from the MIME parser, even on errors.
+            item["buyer_reference"] = None
+            item["rule_values"] = {}
             if item["error_code"] or item.get('inline_image'):
                 continue
             renew(config, lease)
@@ -122,7 +124,9 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                 from core.incoming_check_cache import pack
                 item['check_cache'] = pack(checked)
                 # Only validated, complete business data drives auto-assignment.
-                item["buyer_reference"] = checked.metadata.get("kundennummer") if checked.structured else None
+                if checked.structured:
+                    item["rule_values"] = invoice_values(parsed["sender"], checked.metadata)
+                    item["buyer_reference"] = item["rule_values"].get("buyer_reference")
             except HTTPException as exc:
                 item["validation_error"] = "DOCUMENT_CHECK_UNAVAILABLE"
                 item["buyer_reference"] = None
@@ -133,7 +137,7 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                 with SessionLocal() as snapshot:
                     ai = ai_configuration(get_configuration(snapshot))
                     choices = candidates(snapshot) if ai.assignment_enabled else []
-                    rule_matches = matching_rules(snapshot, parsed["sender"], item["buyer_reference"])
+                    rule_matches = matching_rules(snapshot, **item["rule_values"])
                 if ai.assignment_enabled and ai.digest and not rule_matches:
                     renew(config, lease)
                     item["ai_assignment"] = asyncio.run(classify(content, item["filename"],
@@ -188,10 +192,12 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                     check_cache=item.get('check_cache'), created_at=utcnow(), modified_at=utcnow())
                 # Sender headers are untrusted. These rules classify documents;
                 # they never authorize invoices, approvals or payments.
-                rules = matching_rules(db, message.sender, item["buyer_reference"]) if not item["error_code"] and not item.get('inline_image') else []
-                if len(rules) == 1:
+                rules = matching_rules(db, **item["rule_values"])
+                if len({r.budget_id for r in rules}) > 1:
+                    doc.extracted["rule_conflict"] = True
+                elif rules:
                     doc.budget_id, doc.assignment_rule_id, doc.status = rules[0].budget_id, rules[0].id, "assigned"
-                elif not rules and item.get("ai_assignment") and not doc.error_code:
+                elif item.get("ai_assignment") and not doc.error_code:
                     result = apply_classification(db, ai_config, doc, item["ai_assignment"])
                     from core.provisioning import security_event
                     security_event(db, "inbox.ai_classified", target_id=doc.id,
@@ -207,16 +213,6 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
         db.commit()
     return message_id
 
-
-
-def matching_rules(db, sender, reference):
-    if not sender or not reference:
-        return []
-    from core.budget_year import available
-    rules = db.query(InboxRule).join(Budget, Budget.id == InboxRule.budget_id).filter(
-        InboxRule.active.is_(True), InboxRule.sender == sender.casefold(),
-        InboxRule.buyer_reference == reference, available()).all()
-    return [r for r in rules if r.sender == sender.casefold() and r.buyer_reference == reference]
 
 
 def graph_page(config, lease, checkpoint):

@@ -148,8 +148,14 @@ def parties_ubl(root, result):
             result[key + "_email"] = text(party, "cbc:EndpointID")
         result[key + "_endpoint"] = text(party, "cbc:EndpointID")
         result[key + "_endpoint_scheme"] = attr(party, "cbc:EndpointID", "schemeID")
+        if key == "kunde":
+            result["kunde_kontakt_name"] = text(party, "cac:Contact/cbc:Name")
+            result["kunde_telefon"] = text(party, "cac:Contact/cbc:Telephone")
+            result["kunde_kontakt_email"] = text(party, "cac:Contact/cbc:ElectronicMail")
         if key == "lieferant":
-            result["lieferant_id"] = text(party, "cac:PartyIdentification/cbc:ID")
+            # A bank-assigned SEPA creditor ID (BT-90) is not a seller identifier.
+            result["lieferant_id"] = next((text(node, ".") for node in
+                party.findall("cac:PartyIdentification/cbc:ID", NS) if node.get("schemeID") != "SEPA"), None)
             result["lieferant_kontakt_name"] = text(party, "cac:Contact/cbc:Name")
             result["lieferant_telefon"] = text(party, "cac:Contact/cbc:Telephone")
             for tax in party.findall("cac:PartyTaxScheme", NS):
@@ -263,8 +269,12 @@ def extract_cii(root):
         result[key + "_endpoint_scheme"] = attr(party, endpoint, "schemeID")
         if not result[key + "_email"] and result[key + "_endpoint_scheme"] == "EM":
             result[key + "_email"] = result[key + "_endpoint"]
+        if key == "kunde":
+            result["kunde_kontakt_name"] = text(party, "ram:DefinedTradeContact/ram:PersonName")
+            result["kunde_telefon"] = text(party, "ram:DefinedTradeContact/ram:TelephoneUniversalCommunication/ram:CompleteNumber")
+            result["kunde_kontakt_email"] = text(party, "ram:DefinedTradeContact/ram:EmailURIUniversalCommunication/ram:URIID")
         if key == "lieferant":
-            result["lieferant_id"] = text(party, "ram:ID")
+            result["lieferant_id"] = text(party, "ram:ID") or text(party, "ram:GlobalID")
             result["lieferant_kontakt_name"] = text(party, "ram:DefinedTradeContact/ram:PersonName")
             result["lieferant_telefon"] = text(party, "ram:DefinedTradeContact/ram:TelephoneUniversalCommunication/ram:CompleteNumber")
             for tax in party.findall("ram:SpecifiedTaxRegistration/ram:ID", NS):

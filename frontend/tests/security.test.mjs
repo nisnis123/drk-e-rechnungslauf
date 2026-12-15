@@ -17,7 +17,7 @@ test('CSV quotes, separators and line breaks stay in their original cell', () =>
 
 test('notification login returns to the specific inbox case without accepting external redirects', () => {
   const inbox = '/posteingang?document=00000000-1111-2222-3333-444444444444';
-  for (const path of [inbox, '/posteingang', '/rechnungen/RechnungseingangEinzelansicht?id=1',
+  for (const path of [inbox, '/posteingang', '/rechnungen/zuordnungsregeln', '/rechnungen/RechnungseingangEinzelansicht?id=1',
     '/rechnungen/RechnungsausgangEinzelansicht?id=2', '/rechnungen/RechnungsDetails?id=2', '/budget/buchungen?budget=3']) {
     assert.equal(notificationReturnTo(path), path);
   }

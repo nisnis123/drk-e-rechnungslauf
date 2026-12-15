@@ -12,7 +12,7 @@
 
 **Text erkennen** ermittelt Vorschläge aus einem hochgeladenen PDF. Erst die ausdrückliche Übernahme füllt leere Felder. Bereits erfasste Angaben und geprüfte XML-Kerndaten bleiben erhalten. Die Anwendung prüft vorgeschlagene IBANs gegen Originaltext, Format und Prüfsumme. Kontrolliere Kontoinhaber und Forderung unabhängig davon.
 
-Beim [Postfachimport](POSTFACH.md) haben eindeutige Regeln für Absender und Käuferreferenz Vorrang. Andernfalls kann das Modell anhand von Dokumenttext, Budgetnamen, Beschreibungen und Organisationen vorsortieren. Verwende eindeutige Beschreibungen. Bei mehr als 40 aktiven Budgets, fehlendem Textbeleg, widersprüchlichen Angaben oder zu großem Kontext übernimmt das Sekretariat. Die Zuordnung ist keine Freigabe und bucht kein Geld.
+Beim [Postfachimport](POSTFACH.md#rechnungen-automatisch-einem-budget-zuordnen) haben Regeln für Bestellnummer oder Käuferreferenz Vorrang. Passen Regeln für unterschiedliche Budgets, entscheidet das Sekretariat. Nur ohne Regeltreffer kann das Modell anhand von Dokumenttext, Budgetnamen, Beschreibungen und Organisationen vorsortieren. Verwende eindeutige Beschreibungen. Bei mehr als 40 aktiven Budgets, fehlendem Textbeleg, widersprüchlichen Angaben oder zu großem Kontext übernimmt das Sekretariat. Die Zuordnung ist keine Freigabe und bucht kein Geld.
 
 ## Zuordnung korrigieren
 
