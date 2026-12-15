@@ -2,6 +2,7 @@
 """Create isolated local credentials and a realm containing only synthetic users."""
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import base64
@@ -20,6 +21,16 @@ args = parser.parse_args()
 # Never silently switch an existing installation to an empty database.
 existing_env = (LOCAL / 'backend.env').read_text() if (LOCAL / 'backend.env').exists() else ''
 database_kind = args.database or ('mysql' if 'DATABASE_URL=mysql+' in existing_env else 'postgresql')
+# Keep a separate checkout on its own Docker volumes across repeated setup.
+compose_file = LOCAL / 'compose.env'
+project = {}
+if compose_file.exists():
+    for line in compose_file.read_text().splitlines():
+        if line.startswith('COMPOSE_PROJECT_NAME='):
+            name = line.partition('=')[2]
+            if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
+                parser.error('Ungültiger Projektname in .local/compose.env')
+            project['COMPOSE_PROJECT_NAME'] = name
 os.chmod(LOCAL, 0o700)
 access_file = LOCAL / 'access.json'
 if access_file.exists():
@@ -60,8 +71,8 @@ env = {
     'MAIL_ENABLED': 'true',
     'OCR_SERVICE_URL': 'http://ocr:5000',
 }
-(LOCAL / 'compose.env').write_text(''.join(f'{key}={value}\n' for key, value in env.items()))
-os.chmod(LOCAL / 'compose.env', 0o600)
+compose_file.write_text(''.join(f'{key}={value}\n' for key, value in (project | env).items()))
+os.chmod(compose_file, 0o600)
 backend_env = {key: value for key, value in env.items()
                if not key.startswith(('MYSQL_', 'POSTGRES_', 'KC_'))}
 (LOCAL / 'backend.env').write_text(''.join(f'{key}={value}\n' for key, value in backend_env.items()))

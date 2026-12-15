@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local-only generation → PostgreSQL → offline delivery without an active mailbox.
 
-Creates one synthetic, explicitly labelled invoice and finally rejects/archives
+Creates one synthetic, explicitly labelled invoice and finally cancels and archives
 it through the normal API, restoring its budget balance. Evidence is retained.
 Never use against a production environment or configured external mailbox.
 """
@@ -67,13 +67,14 @@ def check_offline_delivery(invoice_id, actor):
     print("PASS email blocked without an active mailbox, manual delivery matches both documents")
 
 
-def main():
+def check_smoke_environment():
     subprocess.run([str(ROOT / "scripts/local.sh"), "exec", "-T", "backend", "python", "-c",
-        "from models import registry; from core.config import settings; "
-        "from database import SessionLocal; from core.mailbox_state import transport; "
-        "assert settings.LOCAL_DEMO_MODE and settings.KEYCLOAK_REALM == 'DRK-local'; "
-        "assert settings.SMTP_HOST == 'mailpit' and settings.MAIL_ENABLED; "
-        "db=SessionLocal(); assert transport(db) is None; db.close()"], check=True)
+                    "from app.seed_document_demo import check_smoke_environment; check_smoke_environment()"],
+                   check=True)
+
+
+def main():
+    check_smoke_environment()
     access = json.loads((ROOT / ".local/access.json").read_text())
     tokens = {}
     for user in ["member", "treasurer", "outsider"]:
@@ -84,14 +85,14 @@ def main():
             tokens[user] = json.load(response)["access_token"]
     member, treasurer = tokens["member"], tokens["treasurer"]
     issuer = call("/issuer", member)
-    assert issuer["profile"]["lieferant_name"] == "Beispielverein e.V.", "Requires the synthetic demo issuer"
     budget = next(x for x in call("/budgets/", member)["items"]
                   if x["name"] == "Testbudget Test-Bereitschaft 2026")
     before = Decimal(str(budget["outgoing_amount"]))
     data = invoice_data(betreff="DEMO – keine echte Forderung")
     number = call('/outgoing/number', member, method='POST', data={'budget_id': budget['id'], 'invoice_date': data['rechnungsdatum'], 'key': str(uuid4())})['number']
     data['rechnungsnummer'] = number
-    data.update(issuer["profile"])
+    if any(value != data.get(key) for key, value in issuer["profile"].items()):
+        raise RuntimeError("Die Angaben des Beispielvereins haben sich geändert.")
     payload = {"document": data, "format": "zugferd", "budget_id": budget["id"],
                "issuer_revision": issuer["revision"], "notes": "Automatisierter lokaler Test ohne aktives Rechnungspostfach."}
     created = call("/outgoing-e-invoices/invoice", member, method="POST", data=payload, expected=201)
@@ -114,11 +115,6 @@ def main():
     call(f"/outgoing-e-invoices/invoice/{invoice_id}", member, method="PUT",
          data=payload, version=created["version"], expected=409)
     workflow = f"/workflows/invoice/{invoice_id}"
-    step = next(s for s in call(workflow, member) if not s["completed"])
-    if step["step_id"] == "PENDIG":  # Legacy demo process.
-        call(workflow + "/execute", member, method="POST", data={
-            "expected_step_id": step["step_id"], "expected_step_position": step["step_position"],
-            "expected_invoice_version": step["invoice_version"]})
     actor = member if call(workflow + "/actionrequired/", member)["action"] else treasurer
     check_offline_delivery(invoice_id, actor)
     latest = call(f"/invoices/{invoice_id}", treasurer)

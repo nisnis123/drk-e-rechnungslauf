@@ -4,10 +4,17 @@ Für die Entwicklung brauchst du Git, Python ab 3.11 und eine laufende Docker En
 
 ## Lokale Installation
 
-Das erste Skript erzeugt die lokale Konfiguration und zufällige Zugangsdaten. Sobald die Container bereit sind, gleicht `update_local_keycloak.py` die Anmeldeeinstellungen ab. Der letzte Befehl prüft die Anmeldung mit den eingerichteten Testkonten. Verwende in dieser Umgebung ausschließlich synthetische Daten.
+Erzeuge zunächst die lokale Konfiguration und die zufälligen Zugangsdaten. Verwende in dieser Umgebung ausschließlich synthetische Daten.
 
 ```sh
 python3 scripts/bootstrap_local.py
+```
+
+Wenn du das Projekt auf diesem Rechner bereits in einem anderen Verzeichnis eingerichtet hast, ergänze vor dem ersten Start der neuen Kopie eine Zeile wie `COMPOSE_PROJECT_NAME=verein-demo` in `.local/compose.env`. Ein eigener Projektname hält die Docker-Volumes der beiden Installationen getrennt. Da beide dieselben Ports verwenden, musst du die bisherige Umgebung vorher stoppen.
+
+Sobald die Container bereit sind, gleicht `update_local_keycloak.py` die Anmeldeeinstellungen ab. Richte anschließend den Testverein ein und prüfe, ob die Anmeldung mit allen fünf Testkonten funktioniert.
+
+```sh
 ./scripts/local.sh up -d --build --wait
 python3 scripts/update_local_keycloak.py
 ./scripts/local.sh exec -T backend python -m app.seed_local
@@ -16,7 +23,22 @@ python3 scripts/smoke_keycloak.py
 
 Öffne [die App](http://localhost:3000). Die zufälligen Passwörter stehen in `.local/access.json` unter `users → Benutzername → password`. Teste mit `admin` die Administration, mit `treasurer` Finanzfunktionen und mit `member` die Sicht eines Mitglieds. Weitere Konten sind `secretary` und `outsider`. Die [Keycloak-Verwaltung](http://localhost:8080) verwendet `local-admin` und `keycloak_admin_password`.
 
-[API-Dokumentation](http://localhost:8000/api/v1/docs) und [Mailpit](http://localhost:8025) sind lokal erreichbar. Mailpit fängt Testmails auf. Optional ergänzen `app.seed_budget_monitoring`, `app.seed_mailbox_demo` und `app.seed_document_demo` weitere Beispiele nach demselben Muster wie `app.seed_local`.
+### Demobelege einrichten
+
+Melde dich als `admin` an und [aktiviere den unveränderten Standardprozess](PROZESSVERWALTUNG.md#standardprozess-aktivieren). Erst nach dieser Bestätigung kann die App Rechnungen anlegen. Führe anschließend beide Befehle aus.
+
+```sh
+./scripts/local.sh exec -T backend python -m app.seed_local
+./scripts/local.sh exec -T backend python -m app.seed_document_demo
+```
+
+Der erste Befehl ergänzt die drei Demorechnungen. Du kannst ihn wiederholen, ohne die Beträge doppelt zu buchen. Der zweite richtet einen fiktiven Rechnungssteller ein, sofern noch keiner hinterlegt ist. Die Belegtests verwenden ausschließlich dieses Musterprofil und die Standardeinstellungen für Ausgangsrechnungen. Ein eigener Briefkopf oder ein aktives Rechnungspostfach verhindert den Testlauf.
+
+In der Demo gibt der einzige Kassier (`treasurer`) das Budget frei. Die zweite Freigabe übernimmt `admin` als Mitglied der gewählten Leitung. Falls du die Demo mit einer früheren Version eingerichtet hast, prüfe, ob „Lokaler Testverein“ als gewählte Einheit gekennzeichnet ist.
+
+### Lokale Dienste
+
+Die [API-Dokumentation](http://localhost:8000/api/v1/docs) und [Mailpit](http://localhost:8025) sind lokal erreichbar. Mailpit fängt Testmails auf. Mit `app.seed_budget_monitoring` und `app.seed_mailbox_demo` kannst du nach demselben Muster weitere Beispiele anlegen.
 
 ```sh
 ./scripts/local.sh ps
