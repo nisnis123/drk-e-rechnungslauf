@@ -38,7 +38,16 @@ onMounted(async () => { try { defaults.value = (await $fetch<{ settings: Outgoin
       <h2 class="section-title">{{ editing ? 'Vorlage bearbeiten' : 'Neue Vorlage' }}</h2>
       <p v-if="editing && !editing.can_manage" class="subtle">Diese Vorlage kann von der Vereinsverwaltung oder den zuständigen Budgetverantwortlichen bearbeitet werden.</p>
       <div class="field-grid"><label class="form-field">Name<input v-model="name" required maxlength="100"></label><label class="form-field">Geltungsbereich<select v-model="scope"><option :disabled="!can('issuer.manage')" value="global">Gesamter Verein</option><option value="budget">Ein Budget</option></select></label>
-        <AutocompleteChoice v-if="scope === 'budget'" v-model="budgetId" kind="budget" placeholder="Budgetname oder B-Nummer …" label="Budget" required endpoint="/api/v1/outgoing/template-budgets" resolve-url="/api/v1/outgoing/template-budgets" />
+        <template v-if="scope === 'budget'">
+          <div v-if="editing?.budget_id && editing.budget_id === budgetId && !editing.budget_bookable" class="form-field">
+            <strong>Budget B{{ budgetId }} · Nicht mehr buchbar</strong>
+            <span class="subtle">Bei neuen Rechnungen wird dieses Budget nicht übernommen.</span>
+            <button v-if="editing.can_manage" type="button" class="secondary-button" @click="budgetId = null">Budget wechseln</button>
+          </div>
+          <AutocompleteChoice
+            v-else :key="editing?.id" v-model="budgetId" kind="budget" placeholder="Budgetname oder B-Nummer …" label="Budget" required
+            endpoint="/api/v1/outgoing/template-budgets" resolve-url="/api/v1/outgoing/template-budgets" />
+        </template>
         <label class="form-field">Betreff<input v-model="data.betreff" maxlength="500"></label><label class="form-field">Währung<input v-model="data.waehrung" required pattern="[A-Z]{3}" maxlength="3"></label>
       </div>
       <label class="form-field">Anrede und Einleitung (optional)

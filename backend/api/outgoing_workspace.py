@@ -8,6 +8,7 @@ from pydantic import Field, StrictBool
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from database import get_db
+from core import budget_year
 from core.budget_search import search_budgets
 from core.access import access_summary, roles_for, FINANCE_ROLES, responsible_org_ids
 from core.browser_sessions import get_configuration
@@ -119,8 +120,7 @@ def number(value: NumberRequest, request: Request, db: Session = Depends(get_db)
     budget = db.get(Budget, value.budget_id)
     if not budget or budget.is_archived:
         raise HTTPException(409, "Das gewählte Budget ist nicht verfügbar.")
-    from core.budget_year import require_available
-    require_available(budget)
+    budget_year.require_available(budget)
     item = reserve_number(db, config, actor, value.budget_id, value.invoice_date, str(value.key))
     db.commit()
     return {"number": item.number}
@@ -199,11 +199,13 @@ def save_contact(value, request, db, recipient_id=None):
     if recipient_id and not item:
         raise HTTPException(404, "Adressbucheintrag nicht gefunden.")
     budget = db.query(Budget).filter(Budget.id == value.budget_id,
-        Budget.id.in_(contact_budgets(db, claims)), Budget.is_archived.is_(False)).first()
+        Budget.id.in_(contact_budgets(db, claims)), Budget.is_archived.is_(False)).with_for_update().first()
     if not budget:
         raise HTTPException(403, "Kein Zugriff auf dieses aktive Budget.")
     if item and value.budget_id != item.budget_id:
         raise HTTPException(422, "Der Zugriffsbereich eines bestehenden Eintrags kann nicht geändert werden.")
+    if not item:
+        budget_year.require_available(budget)
     if item and value.revision != item.revision:
         raise HTTPException(409, "Der Eintrag wurde zwischenzeitlich geändert. Bitte neu laden.")
     data = value.data.model_dump(mode="json")
@@ -262,7 +264,7 @@ def delete_recipient(recipient_id: int, request: Request, revision: int = Query(
 def recipient_budgets(search: str = Query("", max_length=100), db: Session = Depends(get_db), claims=Depends(valid_access_token)):
     if "contacts.manage" not in access_summary(db, claims)["permissions"]:
         raise HTTPException(403, "Keine Berechtigung zur Adressbuchverwaltung.")
-    query = db.query(Budget).filter(Budget.id.in_(contact_budgets(db, claims)), Budget.is_archived.is_(False))
+    query = db.query(Budget).filter(Budget.id.in_(contact_budgets(db, claims)), budget_year.available())
     query = search_budgets(query, search, organization=False)
     return {"items": [{"id": b.id, "name": f"{b.name} · B{b.id}"} for b in query.order_by(Budget.name, Budget.id).limit(25)]}
 
@@ -276,7 +278,7 @@ class TemplateUpdate(DocumentModel):
 
 def manageable_budgets(db, claims):
     read_access(db, claims)
-    query = db.query(Budget).filter(Budget.is_archived.is_(False))
+    query = db.query(Budget).filter(budget_year.available())
     if not roles_for(claims) & {"admin", "treasurer"}:
         actor = User.get_internal_id_by_keycloak_id(db, claims["sub"])
         query = query.filter(Budget.org_unit_id.in_(responsible_org_ids(db, actor)))
@@ -297,10 +299,17 @@ def template_budget(budget_id: int, db: Session = Depends(get_db), claims=Depend
     return {"id": budget.id, "name": f"{budget.name} · B{budget.id}"}
 
 
-def template_result(db, item, claims, actor):
+def template_result(db, item, claims, actor, *, bookable=None):
+    if not item.budget_id:
+        bookable = None
+    elif bookable is None:
+        bookable = budget_year.bookable(db.get(Budget, item.budget_id))
+    subtitle = f"Budget B{item.budget_id}" if item.budget_id else "Vereinsweite Vorlage"
+    if item.budget_id and not bookable:
+        subtitle += " · Nicht mehr buchbar"
     return {"id": item.id, "name": item.name, "budget_id": item.budget_id,
             "revision": item.revision, "data": item.data,
-            "subtitle": f"Budget B{item.budget_id}" if item.budget_id else "Vereinsweite Vorlage",
+            "subtitle": subtitle, "budget_bookable": bookable,
             "can_manage": may_manage_template(db, claims, actor, item.budget_id)}
 
 
@@ -315,8 +324,11 @@ def templates(search: str = Query("", max_length=100), budget_id: int | None = Q
     if budget_id:
         query = query.filter(or_(InvoiceTemplate.budget_id.is_(None), InvoiceTemplate.budget_id == budget_id))
     query = query.filter(InvoiceTemplate.name.ilike("%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", escape="\\"))
-    items = query.order_by(InvoiceTemplate.name, InvoiceTemplate.id).limit(100).all()
-    return {"items": [template_result(db, item, claims, actor) for item in items]}
+    # Keep historical templates readable, but don't suggest their budget for new invoices.
+    active = db.query(Budget.id).filter(budget_year.available())
+    items = query.add_columns(InvoiceTemplate.budget_id.in_(active)).order_by(
+        InvoiceTemplate.name, InvoiceTemplate.id).limit(100).all()
+    return {"items": [template_result(db, item, claims, actor, bookable=bookable) for item, bookable in items]}
 
 
 @router.get("/templates/{template_id}")
@@ -351,6 +363,8 @@ def save_template(value, request, db, template_id=None):
             raise HTTPException(403, "Vorlagen dürfen nur für verantwortete Budgets bearbeitet werden. Vereinsweite Vorlagen benötigen Admin oder Kasse.")
         if budget_id and (not db.get(Budget, budget_id) or db.get(Budget, budget_id).is_archived):
             raise HTTPException(409, "Das Budget ist nicht verfügbar.")
+    if value.budget_id and (not item or item.budget_id != value.budget_id):
+        budget_year.require_available(db.get(Budget, value.budget_id, with_for_update=True, populate_existing=True))
     if item and value.revision != item.revision:
         raise HTTPException(409, "Vorlage wurde zwischenzeitlich geändert. Bitte neu laden.")
     if item is None:

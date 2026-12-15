@@ -110,4 +110,4 @@ export const newDocumentLine = (position: number, defaults?: TaxDefaults): Docum
 export interface OutgoingSettings { number_format: string; tax_category: string; tax_rate: string; exemption_reason: string | null; payment_days: number; payment_terms: string }
 export type TaxDefaults = Pick<OutgoingSettings, 'tax_category' | 'tax_rate' | 'exemption_reason'>;
 export interface TemplateData { betreff: string | null; einleitung?: string | null; waehrung: string; payment_days: number; zahlungsbedingung_text: string; posten: DocumentLine[] }
-export interface InvoiceTemplate { id: number; name: string; budget_id: number | null; revision: number; data: TemplateData; can_manage: boolean }
+export interface InvoiceTemplate { id: number; name: string; budget_id: number | null; budget_bookable: boolean | null; revision: number; data: TemplateData; can_manage: boolean }

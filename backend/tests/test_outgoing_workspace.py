@@ -1,6 +1,7 @@
 """Boundary tests for number ownership, atomic contacts and template scopes."""
 import unittest
 from copy import deepcopy
+from datetime import datetime
 from uuid import uuid4
 from unittest.mock import patch
 from pydantic import ValidationError
@@ -164,6 +165,61 @@ class OutgoingWorkspaceTests(unittest.TestCase):
         self.assertEqual(update(1, delivery_preference=None).status_code, 409)
         self.assertEqual(self.client.get(path, headers=headers).json()['delivery_preference'], preference)
         self.assertIsNone(update(2, delivery_preference=None).json()['delivery_preference'])
+
+    def test_budget_choices_require_current_bookability_and_keep_access_scope(self):
+        with fixture.database.SessionLocal() as db:
+            db.get(fixture.OrganizationalUnit, 1).voted = True
+            db.query(fixture.UserOrgUnit).filter_by(user_id=1).one().responsible = True
+            for key, fields in enumerate([
+                {"start_date": datetime(2025, 1, 1), "end_date": datetime(2025, 12, 31)},
+                {"start_date": datetime(2027, 1, 1), "end_date": datetime(2027, 12, 31)},
+                {"end_date": datetime(2026, 12, 30)},
+                {"plan_status": "carried"},
+                {"is_archived": True},
+                {"retention_purged_at": datetime(2026, 12, 1)},
+                {"plan_status": "provisional"},
+            ], start=3):
+                db.add(fixture.Budget(**({"id": key, "name": f"Budget {key}", "org_unit_id": 1,
+                    "start_date": datetime(2026, 1, 1), "end_date": datetime(2026, 12, 31)} | fields)))
+            db.commit()
+        for directory in ("recipient-budgets", "template-budgets"):
+            path = "/api/v1/outgoing/" + directory
+            for username, expected in (("member", [1, 9]), ("admin", [1, 2, 9])):
+                headers = self.headers(username)
+                response = self.client.get(path, headers=headers)
+                self.assertEqual([row["id"] for row in response.json()["items"]], expected)
+                self.assertEqual(self.client.get(path + "?search=B3", headers=headers).json()["items"], [])
+        path = "/api/v1/outgoing/template-budgets/"
+        self.assertEqual(self.client.get(path + "3", headers=self.headers("admin")).status_code, 404)
+        self.assertEqual(self.client.get(path + "2", headers=self.headers()).status_code, 404)
+        self.assertEqual(self.client.get(path + "9", headers=self.headers()).status_code, 200)
+
+    def test_historical_scopes_remain_readable_but_cannot_be_assigned_again(self):
+        headers = self.headers("admin")
+        contacts, templates = "/api/v1/outgoing/recipients", "/api/v1/outgoing/templates"
+        contact = {"budget_id": 1, "data": {k: v for k, v in invoice_data().items() if k.startswith("kunde")}}
+        template = {"name": "Projekt", "budget_id": 1, "data": {"posten": invoice_data()["posten"],
+                    "zahlungsbedingung_text": "Zahlbar in 30 Tagen"}}
+        old_contact = self.client.post(contacts, headers=headers, json=contact).json()
+        old_template = self.client.post(templates, headers=headers, json=template).json()
+        self.assertTrue(old_template["budget_bookable"])
+        with fixture.database.SessionLocal() as db:
+            budget = db.get(fixture.Budget, 1)
+            budget.start_date, budget.end_date = datetime(2025, 1, 1), datetime(2025, 12, 31)
+            db.commit()
+        contact_path = f"{contacts}/{old_contact['id']}"
+        template_path = f"{templates}/{old_template['id']}"
+        self.assertEqual(self.client.get(contact_path, headers=headers).json()["budget_id"], 1)
+        self.assertFalse(self.client.get(template_path, headers=headers).json()["budget_bookable"])
+        self.assertFalse(self.client.get(templates, headers=headers).json()["items"][0]["budget_bookable"])
+        contact["data"]["kunde_name"] = "Updated contact"
+        self.assertEqual(self.client.post(contacts, headers=headers, json=contact).status_code, 409)
+        self.assertEqual(self.client.post(templates, headers=headers, json=template).status_code, 409)
+        self.assertEqual(self.client.put(contact_path, headers=headers, json=contact | {"revision": 1}).status_code, 200)
+        self.assertEqual(self.client.put(template_path, headers=headers, json=template | {"revision": 1}).status_code, 200)
+        moved = self.client.put(template_path, headers=headers, json=template | {"revision": 2, "budget_id": 2})
+        self.assertTrue(moved.json()["budget_bookable"])
+        self.assertEqual(self.client.put(template_path, headers=headers, json=template | {"revision": 3}).status_code, 409)
 
     def test_contact_crud_permissions_revision_duplicates_and_invoice_snapshot(self):
         data = {key: value for key, value in invoice_data().items() if key.startswith('kunde') or key == 'kundennummer'}

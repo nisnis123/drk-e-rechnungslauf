@@ -15,7 +15,7 @@ Die Vorgaben werden übernommen, sobald du den Kontakt für einen neuen Beleg au
 - Personen mit den Rollen **Admin**, **Sekretariat** oder **Kassier** dürfen das Adressbuch verwalten. Die Adminrolle erhält dadurch keine zusätzlichen Rechnungsrechte.
 - Mitglieder aktiver Organisationseinheiten, die als Wahlamt gekennzeichnet sind, dürfen das Adressbuch ebenfalls innerhalb ihrer Budgetzuständigkeit verwalten. Die Mitgliedschaft kann direkt oder über eine synchronisierte Gruppe zugewiesen sein.
 - Wer Rechnungen erfassen darf, kann Einträge der zugänglichen Budgets lesen und für Rechnungen übernehmen. Die direkte Bearbeitung im Adressbuch bleibt den oben genannten Rollen und Zuständigkeiten vorbehalten.
-- Neue Einträge werden einem Budget zugeordnet. Diese Zuordnung legt ihren Zugriffsbereich fest und lässt sich später nicht ändern. Einträge archivierter Budgets können nicht bearbeitet werden.
+- Für neue Einträge kannst du nur aktuell buchbare Budgets des laufenden Geschäftsjahres auswählen. Diese Zuordnung legt den Zugriffsbereich fest und lässt sich später nicht ändern. Vorhandene Kontakte bleiben im Rahmen deiner Berechtigungen sichtbar. Einträge archivierter Budgets können nicht bearbeitet werden.
 
 ## Empfängerdaten aus einer Rechnung übernehmen
 

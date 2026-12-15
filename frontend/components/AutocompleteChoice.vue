@@ -10,8 +10,9 @@ const id = useId(), input = ref<HTMLInputElement | null>(null), root = ref<HTMLE
 const text = ref(''), remoteItems = shallowRef<Choice<Id>[]>([]), open = ref(false), busy = ref(false), error = ref(''), active = ref(-1);
 const list = ref<HTMLElement>();
 function labelFor(item: Choice<Id>) {
+  if (props.kind !== 'budget' || item.subtitle) return item.name;
   const suffix = ` · B${item.id}`;
-  return props.kind === 'budget' && !item.name.endsWith(suffix) ? item.name + suffix : item.name;
+  return item.name.endsWith(suffix) ? item.name : item.name + suffix;
 }
 const localItems = computed(() => {
   if (!props.options) return;
@@ -31,7 +32,8 @@ const items = computed(() => {
   });
 });
 let sequence = 0, timer: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined;
-let chosen: Choice<Id> | null = null;
+const chosen = shallowRef<Choice<Id> | null>(null);
+const budgetDetails = computed(() => props.kind === 'budget' ? chosen.value?.subtitle || '' : '');
 function cancel() { clearTimeout(timer); controller?.abort(); sequence++; }
 async function load() {
   if (props.options || !props.endpoint) return;
@@ -44,7 +46,7 @@ async function load() {
   finally { if (run === sequence) busy.value = false; }
 }
 function search() {
-  cancel(); chosen = null; active.value = -1; error.value = ''; emit('update:modelValue', null);
+  cancel(); chosen.value = null; active.value = -1; error.value = ''; emit('update:modelValue', null);
   remoteItems.value = []; open.value = true;
   if (list.value) list.value.scrollTop = 0;
   if (!props.options && props.endpoint) { busy.value = true; timer = setTimeout(load, 250); }
@@ -56,7 +58,7 @@ function clear() {
 }
 function choose(item: Choice<Id>) {
   if (props.disabled || input.value?.matches(':disabled')) return;
-  cancel(); busy.value = false; chosen = item; text.value = labelFor(item);
+  cancel(); busy.value = false; chosen.value = item; text.value = labelFor(item);
   emit('update:modelValue', item.id); emit('select', item); open.value = false;
 }
 function focus() {
@@ -81,18 +83,18 @@ function key(event: KeyboardEvent) {
 }
 watch([() => props.modelValue, () => props.options], async ([value]) => {
   if (!value) {
-    if (chosen) text.value = '';
-    chosen = null;
+    if (chosen.value) text.value = '';
+    chosen.value = null;
     return;
   }
-  if (chosen?.id === value && !props.options) return;
+  if (chosen.value?.id === value && !props.options) return;
   error.value = '';
   const cached = (props.options ?? remoteItems.value).find(item => item.id === value);
-  if (cached) { chosen = cached; text.value = labelFor(cached); return; }
-  chosen = null;
+  if (cached) { chosen.value = cached; text.value = labelFor(cached); return; }
+  chosen.value = null;
   text.value = props.kind === 'budget' ? `B${value}` : `#${value}`;
   if (!props.options && props.resolveUrl) {
-    try { const item = await $fetch<Choice<Id>>(`${props.resolveUrl}/${value}`); if (props.modelValue === value) { chosen = item; text.value = labelFor(item); } }
+    try { const item = await $fetch<Choice<Id>>(`${props.resolveUrl}/${value}`); if (props.modelValue === value) { chosen.value = item; text.value = labelFor(item); } }
     catch { if (props.modelValue === value) error.value = 'Die aktuelle Zuordnung konnte nicht geladen werden.'; }
   }
 }, { immediate: true });
@@ -121,7 +123,7 @@ onBeforeUnmount(cancel);
         <li v-if="!items.length" role="presentation" class="empty">{{ busy ? 'Vorschläge werden geladen …' : error || 'Keine Treffer. Suchbegriff ändern.' }}</li>
       </ul>
     </div>
-    <small :id="id + '-status'" role="status" class="subtle">{{ error || (open ? 'Mit Pfeiltasten und Enter auswählen.' : '') }}</small>
+    <small :id="id + '-status'" role="status" class="subtle">{{ error || (open ? 'Mit Pfeiltasten und Enter auswählen.' : budgetDetails) }}</small>
   </div>
 </template>
 <style scoped>
