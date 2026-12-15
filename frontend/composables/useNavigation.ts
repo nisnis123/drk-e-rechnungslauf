@@ -35,7 +35,7 @@ export const useNavigation = () => {
       { label: '', items: [
         ...linksFor('Verein'),
         { to: '/organisationseinheit/Organisationseinheit', label: 'Organisation', icon: 'organization', show: can('organization.read') },
-        { to: '/auditprotokoll', label: 'Auditprotokoll', icon: 'history', show: can('audit.read') },
+        { to: '/auditprotokoll', label: 'Auditprotokoll', icon: 'clipboardList', show: can('audit.read') },
       ] },
     ] },
     { label: 'Administration', sections: [
