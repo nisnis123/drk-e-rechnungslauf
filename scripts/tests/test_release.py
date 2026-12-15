@@ -56,6 +56,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(manifest['commit'], metadata['source_commit'])
                 self.assertIn('installer/rechnungen.sh', manifest['files'])
                 self.assertIn('installer/github.py', manifest['files'])
+                self.assertIn('installer/automatic.py', manifest['files'])
                 self.assertFalse(any(n.startswith(('app/backend/tests/', 'app/frontend/tests/', 'app/backend/app/seed_',
                                                    'app/backend/app/verify_', 'app/ocr-service/validation_tests/'))
                                      for n in manifest['files']))
@@ -76,6 +77,12 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIn('.github/workflows/release.yml', archive.namelist())
                 self.assertFalse(any(n.startswith('releases/') for n in archive.namelist()))
             subprocess.run(['sh', str(destination / 'rechnungen.zip'), 'check'], check=True)
+            plan = ['sh', str(destination / 'rechnungen.zip'), 'plan', '--non-interactive',
+                    '--domain', 'verein.example.org', '--email', 'admin@example.org', '--admin-cidr', '192.0.2.1/32']
+            defaults = json.loads(subprocess.check_output(plan))
+            self.assertTrue(defaults['auto_update'])
+            self.assertEqual(defaults['update_timezone'], 'local')
+            self.assertFalse(json.loads(subprocess.check_output(plan + ['--no-auto-update']))['auto_update'])
             # Use the actual workflow assets, substituting only the network transport.
             tag = 'v' + metadata['version']
             assets = {name: (destination / name).read_bytes() for name in ('rechnungen.zip', 'rechnungen.zip.sha256')}

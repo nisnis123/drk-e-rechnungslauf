@@ -26,6 +26,25 @@ Nach erfolgreicher Prüfung nennt der Installer den Sicherungsordner unter `back
 
 ## Aktualisieren
 
+### Automatische Updates
+
+Bei einer Neuinstallation aus einem stabilen GitHub-Release schlägt der Installer die tägliche Prüfung um **04:00 Uhr** vor. Der Server installiert ein neues Release ohne weitere Rückfrage. Ist die App aktuell, bleiben die Dienste in Betrieb. War der Server um vier Uhr ausgeschaltet, wartet der [systemd-Timer](https://manpages.debian.org/bookworm/systemd/systemd.timer.5.en.html) auf den nächsten Termin.
+
+**Bestehende Installationen bleiben bei manuellen Updates.** Wenn dein Server den Befehl `auto-update` noch nicht kennt, installiere zuerst einmal [die neue Version von Hand](#manuell-aktualisieren). Danach kannst du die Automatik auf dem Server einrichten.
+
+| Aufgabe | Befehl |
+| --- | --- |
+| Einstellung und nächsten Termin prüfen | `sudo /opt/drk-rechnungen/rechnungen auto-update status` |
+| Einschalten oder wieder einschalten | `sudo /opt/drk-rechnungen/rechnungen auto-update on` |
+| Auf deutsche Ortszeit einstellen und einschalten | `sudo /opt/drk-rechnungen/rechnungen auto-update on --timezone Europe/Berlin` |
+| Ausschalten | `sudo /opt/drk-rechnungen/rechnungen auto-update off` |
+
+Ohne Zeitangabe verwendet der Server die zuletzt gewählte Zeitzone, anfangs seine eigene. Mit `--timezone local` wechselst du zurück zur Serverzeit. Die Terminliste von systemd zeigt die Uhrzeit des Servers an. Der Status nennt außerdem den Befehl für das Protokoll deiner Installation.
+
+Für automatische und manuelle Updates gelten dieselben Paketprüfungen und Sicherungen. Sorge für genügend freien Speicher und kontrolliere regelmäßig die [externen Sicherungen](#sichern). Nach einem Fehler findest du die Ursache im Protokoll. Bei einer unterbrochenen Wartung hat der [Wiederanlauf](#unterbrechung-und-wiederherstellung) Vorrang. Nach `restore` oder `recover` bleibt die Automatik ausgeschaltet, bis du sie wieder aktivierst.
+
+### Manuell aktualisieren
+
 Lies vor dem Update die Hinweise zum [aktuellen Release](https://github.com/nisnis123/drk-e-rechnungslauf/releases/latest) und kontrolliere die letzte externe Sicherung. Auf dem Server muss neben der bisherigen Version auch Platz für die neuen Images, die Datenbankkopien und deren probeweise Wiederherstellung sein.
 
 Wenn du zunächst nur wissen möchtest, welche Version zur Verfügung steht, kannst du das Paket vorab herunterladen und prüfen lassen. Die Dienste laufen dabei weiter.

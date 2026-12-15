@@ -73,7 +73,11 @@ Du kannst das Installationspaket direkt ausführen, ohne es vorher zu entpacken.
 | E-Mail für Zertifikate | Eine erreichbare technische Kontaktadresse |
 | HTTP-Port, HTTPS-Port, Zertifikatsprüfung | Nacheinander `80`, `443` und `http`. Der Anbieter prüft über Port 80, die App nutzt HTTPS. |
 | IP des Admin-Geräts | Die eigene Anschluss-IP aus Schritt 2 oder das tatsächliche VPN-Netz. Bei einem SSH-Sprungserver die Adresse des Browseranschlusses verwenden. |
+| Automatische Updates | Mit `ja` prüft der Server täglich um 04:00 Uhr, ob ein neues stabiles Release vorliegt, und installiert es selbstständig. Während der Installation ist die App vorübergehend nicht erreichbar. Mit `nein` entscheidest du selbst über den Zeitpunkt. |
+| Zeitzone für Updates | `local` übernimmt die Uhrzeit des Servers. Läuft der Server in UTC und soll das Update um vier Uhr deutscher Ortszeit beginnen, gib `Europe/Berlin` ein. Die Umstellung zwischen Sommer- und Winterzeit erfolgt automatisch. |
 | Bedingungen von Let’s Encrypt | [Bedingungen lesen](https://letsencrypt.org/repository/) und bei Zustimmung `ja` eingeben. |
+
+Du kannst die [automatischen Updates später ändern](BETRIEB.md#automatische-updates), ohne die App neu zu installieren.
 
 Beim ersten Start lädt der Installer die benötigten Komponenten herunter und richtet die Dienste ein. Lass das Terminal geöffnet, bis **Installation lokal betriebsbereit** erscheint. Sollte der Vorgang abbrechen, helfen dir die letzte Meldung und der angegebene Pfad zur Protokolldatei bei der [Fehlersuche](BETRIEB.md#wenn-etwas-nicht-funktioniert).
 

@@ -38,7 +38,7 @@ Die Anwendung läuft auf eurem eigenen Linux-Server (bzw. oder eine Linux VM, z.
 
 Der [Schnellstart](docs/SCHNELLSTART.md) führt vom leeren Server über den geprüften Download bis zur ersten Anmeldung. Der Installer richtet die Datenbank und verschlüsselte Verbindungen ein. Für die Anmeldung könnt ihr eure [Microsoft-365-Konten über Entra ID](docs/SCHNELLSTART.md#5a-microsoft-365-mit-entra-id) nutzen oder die Konten mit dem [mitgelieferten Keycloak](docs/SCHNELLSTART.md#5b-keycloak-auf-dem-eigenen-server) selbst verwalten. Angebundene Anmelde- und Postfachdienste verarbeiten die dafür erforderlichen Daten.
 
-Legt vor dem ersten echten Beleg fest, wer den Server betreut und die [externen Sicherungen](docs/BETRIEB.md#sichern) kontrolliert. Für ein [Update im Wartungsfenster](docs/BETRIEB.md#aktualisieren) genügt bei einer Installation aus den GitHub-Releases ein Befehl.
+Legt vor dem ersten echten Beleg fest, wer den Server betreut und die [externen Sicherungen](docs/BETRIEB.md#sichern) kontrolliert. Bei einer Neuinstallation schlägt der Installer vor, [stabile GitHub-Releases automatisch um 04:00 Uhr einzuspielen](docs/BETRIEB.md#automatische-updates). Wenn ihr eure Wartungsfenster selbst festlegt, könnt ihr die Automatik abschalten und das Update jederzeit von Hand starten.
 
 ```sh
 sudo /opt/drk-rechnungen/rechnungen update

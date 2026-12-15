@@ -31,6 +31,6 @@ sha256sum -c rechnungen-source.zip.sha256
 sh rechnungen.zip check
 ```
 
-Mit `--allow-dirty` erzeugst du ein Entwicklungspaket. Wenn du `--repository` weglässt, enthält es keine Quelle für automatische Updates.
+Mit `--allow-dirty` erzeugst du ein Entwicklungspaket. Der automatische Update-Lauf ist bei Entwicklungspaketen auch dann gesperrt, wenn du `--repository` angibst.
 
 Falls der Upload abbricht, prüfe vor dem nächsten Lauf, ob auf GitHub ein unvollständiger Entwurf zurückgeblieben ist. Bereits veröffentlichte Versionen sollten unverändert bleiben. Veröffentliche Korrekturen mit einem neuen Commit.

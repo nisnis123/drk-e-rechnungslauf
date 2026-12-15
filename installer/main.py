@@ -12,6 +12,7 @@ import shutil
 import sys
 import zipfile
 
+from installer import automatic
 from installer.github import update as github_update
 from installer.bundle import extract_sources, inspect_bundle
 from installer.configuration import DNS_PROVIDERS, app_origin, dns_credentials, initialize, json_write, private_write, validate
@@ -33,7 +34,12 @@ def ask(label, default=None, *, secret=False, noninteractive=False):
 
 def parser():
     p = argparse.ArgumentParser(description='Rechnungsverwaltung installieren und aktualisieren. Start: sudo sh rechnungen.zip')
-    p.add_argument('command', nargs='?', default='auto', choices=['auto', 'install', 'update', 'update-github', 'check-update', 'start', 'status', 'backup', 'restore', 'recover', 'admin-access', 'llm-install', 'check', 'plan'])
+    p.add_argument('command', nargs='?', default='auto', choices=['auto', 'install', 'update', 'update-github', 'check-update', 'auto-update', 'start', 'status', 'backup', 'restore', 'recover', 'admin-access', 'llm-install', 'check', 'plan'])
+    p.add_argument('action', nargs='?', choices=['on', 'off', 'status'], help='Nur für auto-update, Standard: status')
+    p.add_argument('--auto-update', action=argparse.BooleanOptionalAction, default=None,
+                   help='Stabile GitHub-Updates täglich um 04:00 Uhr installieren (Standard bei Neuinstallation)')
+    p.add_argument('--timezone', help='Update-Zeitzone, z. B. Europe/Berlin oder local für die Serverzeitzone')
+    p.add_argument('--scheduled', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--expected-current', help=argparse.SUPPRESS)
     p.add_argument('--model', choices=['qwen3.5:2b','qwen3.5:4b','qwen3.5:9b'], default='qwen3.5:2b')
     p.add_argument('--directory', type=Path, default=Path('/opt/drk-rechnungen'))
@@ -106,6 +112,25 @@ def options(args, subnet):
                      'listen_address': args.listen_address or '0.0.0.0', 'admin_cidrs': admin_cidrs, 'subnet': args.subnet or subnet})
 
 
+def update_options(args, manifest):
+    enabled = args.auto_update
+    if not automatic.supported(manifest):
+        if enabled:
+            raise ValueError('Automatische Updates benötigen ein stabiles Release mit GitHub-Quelle.')
+        enabled = False
+    if enabled is None:
+        answer = ask('Stabile GitHub-Updates täglich um 04:00 Uhr automatisch installieren? '
+                     'Die App ist dabei kurz nicht erreichbar. (ja/nein)', 'ja', noninteractive=args.non_interactive)
+        if answer.lower() not in ('ja', 'j', 'nein', 'n'):
+            raise ValueError('Bitte ja oder nein für automatische Updates angeben.')
+        enabled = answer.lower() in ('ja', 'j')
+    zone = args.timezone
+    if enabled and zone is None:
+        zone = ask('Zeitzone für Updates (local = Serverzeitzone, z. B. Europe/Berlin für deutsche Ortszeit)',
+                   'local', noninteractive=args.non_interactive)
+    return {'auto_update': enabled, 'update_timezone': automatic.zone_name(zone if zone is not None else 'local')}
+
+
 def collect_dns(args, settings):
     if settings['challenge'] != 'dns':
         return {}
@@ -170,6 +195,7 @@ def finish(runtime, release):
     print('Ersteinrichtung: ' + app_origin(runtime.settings) + '/einrichtung')
     print('Vertrauliche Zugangsdaten: ' + str(runtime.root / 'ZUGANG.txt'))
     print('Betriebsbefehle: ' + str(runtime.root / 'rechnungen') + ' status | backup | start')
+    automatic.status(runtime.root, runtime.settings)
     print('Zertifikate werden automatisch erneuert. GitHub-Update: sudo ' + str(runtime.root / 'rechnungen') + ' update')
 
 
@@ -239,6 +265,14 @@ def recover(runtime):
 def main():
     args = parser().parse_args()
     try:
+        if args.action and args.command != 'auto-update':
+            raise ValueError('on, off und status sind nur mit auto-update zulässig.')
+        if args.auto_update is not None and args.command not in ('plan', 'install', 'auto'):
+            raise ValueError('Für bestehende Installationen auto-update on oder auto-update off verwenden.')
+        if args.timezone is not None and args.command not in ('plan', 'install', 'auto') and args.action != 'on':
+            raise ValueError('Zeitzone bei der Installation oder mit auto-update on --timezone angeben.')
+        if args.scheduled and args.command not in ('update-github', 'update'):
+            raise ValueError('Ungültiger geplanter Aufruf.')
         archive = Path(sys.argv[0]).resolve()
         manifest = inspect_bundle(archive)
         if args.command == 'check':
@@ -251,7 +285,7 @@ def main():
             settings = options(args, '10.250.250.0/24')
             print(json.dumps({'application': app_origin(settings), 'ports': [p for p in (settings['http_port'], settings['https_port']) if p],
                               'certificate_challenge': settings['challenge'], 'keycloak_admin_networks': settings['admin_cidrs'],
-                              'internal_services_published': False}, indent=2))
+                              'internal_services_published': False, **update_options(args, manifest)}, indent=2))
             return
         if sys.platform != 'linux' or os.getuid() != 0:
             raise OperationError('Installation/Updates auf dem Linux-Webserver als root starten: sudo sh rechnungen.zip. check/plan funktionieren auch ohne root.')
@@ -264,7 +298,12 @@ def main():
                 raise OperationError('Noch keine aktive Installation vorhanden.')
             if (root / 'maintenance.json').exists():
                 raise OperationError('Unterbrochene Wartung erkannt. Zuerst recover ausführen.')
-            github_update(root, current, check_only=args.command == 'check-update')
+            if args.scheduled:
+                settings = json.loads((root / 'config/settings.json').read_text())
+                if settings.get('auto_update') is not True:
+                    print('Automatische Updates deaktiviert. Kein Download.')
+                    return
+            github_update(root, current, check_only=args.command == 'check-update', scheduled=args.scheduled)
             return
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         root.chmod(0o700)
@@ -279,12 +318,36 @@ def main():
                 raise OperationError('Installation existiert. update oder start verwenden; Zugangsdaten bleiben erhalten.')
             if command != 'install' and not exists:
                 raise OperationError('Noch nicht installiert. Zuerst install ausführen.')
+            if command == 'auto-update':
+                settings = json.loads((root / 'config/settings.json').read_text())
+                if args.action == 'on':
+                    current = current_release(root)
+                    if not current or (root / 'maintenance.json').exists():
+                        raise OperationError('Automatische Updates benötigen eine betriebsbereite Installation.')
+                    if not automatic.supported(inspect_bundle(current / 'rechnungen.zip')):
+                        raise OperationError('Automatische Updates benötigen ein stabiles Release mit GitHub-Quelle.')
+                    automatic.configure(root, settings, True, args.timezone)
+                elif args.action == 'off':
+                    automatic.configure(root, settings, False)
+                automatic.status(root, settings, details=True)
+                return
+            if exists and (args.auto_update is not None or args.timezone is not None):
+                raise ValueError('Bestehenden Zeitplan mit auto-update on oder auto-update off ändern.')
+            if exists:
+                settings = json.loads((root / 'config/settings.json').read_text())
+                # The operator may have disabled the timer during the download.
+                if args.scheduled and settings.get('auto_update') is not True:
+                    print('Automatische Updates inzwischen deaktiviert. Keine Installation.')
+                    return
             install_docker = args.install_docker
             if not shutil.which('docker') and not install_docker and not args.non_interactive:
                 install_docker = ask('Docker aus offiziellem Repository installieren? ja/nein', 'ja') == 'ja'
             ensure_docker(install_docker)
             if command == 'install':
                 settings = options(args, args.subnet or select_subnet())
+                settings.update(update_options(args, manifest))
+                if settings['auto_update']:
+                    automatic.require_host()
                 print('Öffentlicher Zugang:', app_origin(settings), '| Nur Proxy-Ports:', settings['http_port'] or 'kein HTTP', settings['https_port'])
                 if not args.accept_acme_terms:
                     if args.non_interactive or ask('Bedingungen von Let’s Encrypt akzeptieren? https://letsencrypt.org/repository/ – ja/nein', 'nein') != 'ja':
@@ -297,7 +360,6 @@ def main():
                 os.chown(root / 'acme', 65532, 65532)
                 os.chown(root / 'acme/acme.json', 65532, 65532)
             else:
-                settings = json.loads((root / 'config/settings.json').read_text())
                 validate(settings)
                 if command != 'admin-access' and (args.admin_from_ssh or any(v is not None for v in (args.domain, args.email, args.http_port, args.https_port, args.dns_provider, args.dns_env, args.challenge, args.listen_address, args.subnet, args.admin_cidr))):
                     raise OperationError('Updates ändern keine Domain, Ports oder Zugangsdaten. Bestehende Einstellungen werden erhalten.')
@@ -311,6 +373,7 @@ def main():
                 if (root / 'maintenance.json').exists():
                     raise OperationError('Unterbrochene Wartung: recover ausführen, keine Dienste manuell veröffentlichen.')
                 if current:
+                    automatic.status(root, settings)
                     print('Aktives Release:', current.name)
                     runtime.compose(current, 'ps', '--all', output=sys.stdout)
                     ok = report_https(settings)
@@ -372,6 +435,13 @@ def main():
                     current = release
             with zipfile.ZipFile(archive) as package:
                 private_write(root / 'rechnungen', package.read('installer/rechnungen.sh').decode(), mode=0o700)
+            if command in ('restore', 'recover'):
+                # A restored snapshot must not re-enable a timer or immediately
+                # reinstall a release the operator deliberately rolled back.
+                if settings.get('auto_update') or runtime.settings.get('auto_update'):
+                    automatic.configure(root, runtime.settings, False)
+            else:
+                automatic.sync(root, runtime.settings, manifest, restart=command in ('install', 'start'))
             finish(runtime, current)
     except (ValueError, OSError, OperationError, zipfile.BadZipFile) as error:
         print('\nFEHLER: ' + str(error), file=sys.stderr)
