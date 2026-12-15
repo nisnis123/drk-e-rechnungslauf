@@ -11,6 +11,8 @@ from core.financial_access import locked_financial_context
 from core.provisioning import security_event
 from core.security import require_permission
 from database import get_db
+from core.budget_search import search_budgets
+from models.budget import Budget
 from models.retention import RetentionHold, RetentionRun
 
 router = APIRouter(prefix="/admin/retention", tags=["Aufbewahrung und Löschung"],
@@ -69,6 +71,29 @@ def public(db, policy):
 @router.get("")
 def read(db: Session = Depends(get_db)):
     return public(db, retention.configuration(db))
+
+
+def ledger_budgets(db):
+    return retention.query_for(db, "ledger").with_entities(Budget.id, Budget.name, Budget.start_date)
+
+
+def budget_option(row):
+    year = f" · {row.start_date.year}" if row.start_date else ""
+    return {"id": row.id, "name": row.name or "Budget", "subtitle": f"B{row.id}{year}"}
+
+
+@router.get("/budgets")
+def find_budgets(search: str = Query("", max_length=100), db: Session = Depends(get_db)):
+    query = search_budgets(ledger_budgets(db), search, organization=False)
+    return {"items": [budget_option(row) for row in query.order_by(Budget.name, Budget.id).limit(25)]}
+
+
+@router.get("/budgets/{budget_id}")
+def resolve_budget(budget_id: int, db: Session = Depends(get_db)):
+    row = ledger_budgets(db).filter(Budget.id == budget_id).first()
+    if not row:
+        raise HTTPException(404, "Budget nicht verfügbar.")
+    return budget_option(row)
 
 
 @router.put("")

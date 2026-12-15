@@ -1,27 +1,25 @@
 <template>
-  <div class="flex flex-col gap-4 mb-6">
-    <div class="flex gap-3 flex-wrap">
-      <!-- Jahr -->
-      <div class="relative min-w-[110px] w-auto">
-        <select
-          v-model="yearFilter"
-          aria-label="Haushaltsjahr"
-          class="select-field pr-8"
-        >
-          <option value="">Alle Jahre</option>
-          <option v-for="year in jahrOptionen" :key="year" :value="year">
-            {{ year }}
-          </option>
-        </select>
-        <DropdownIcon />
-      </div>
+  <div class="flex flex-wrap items-center gap-3 mb-6 sm:flex-nowrap">
+    <div class="relative min-w-[110px] shrink-0">
+      <select
+        v-model="yearFilter"
+        aria-label="Haushaltsjahr"
+        class="select-field"
+      >
+        <option value="">Alle Jahre</option>
+        <option v-for="year in jahrOptionen" :key="year" :value="year">
+          {{ year }}
+        </option>
+      </select>
+      <DropdownIcon />
+    </div>
 
-      <!-- Organisationseinheit -->
-      <div class="relative min-w-0 w-full sm:w-auto sm:min-w-[220px] sm:max-w-full">
+    <div class="flex min-w-0 items-center gap-3">
+      <div class="relative min-w-0 sm:min-w-[220px]">
         <select
           v-model="unitFilter"
           aria-label="Organisationseinheit"
-          class="select-field pr-8"
+          class="select-field"
         >
           <option value="">Gesamtverein</option>
           <option v-for="unit in units" :key="unit.id" :value="String(unit.id)">
@@ -31,11 +29,10 @@
         <DropdownIcon />
       </div>
 
-    </div>
-
-    <div v-if="isFilterActive" class="mt-2">
       <button
-        class="px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300 text-sm"
+        v-if="isFilterActive"
+        type="button"
+        class="shrink-0 px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300 text-sm"
         @click="resetFilter"
       >
         Zurücksetzen
@@ -135,6 +132,6 @@ export default {
 
 <style scoped>
 .select-field {
-  @apply w-full p-2 text-sm bg-white rounded-md shadow border text-dunkelgrau focus:outline-none focus:ring-2 focus:ring-drk_rot appearance-none;
+  @apply w-full py-2 pl-2 pr-8 text-sm bg-white rounded-md shadow border text-dunkelgrau focus:outline-none focus:ring-2 focus:ring-drk_rot appearance-none;
 }
 </style>

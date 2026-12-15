@@ -14,6 +14,7 @@ const base = '/api/v1/inbox/rules';
 const id = useId();
 const targets = ref<Target[]>([]);
 const budgetId = ref<number | null>(null);
+const initialTarget = computed(() => targets.value.find(b => b.id === (existing?.budget_id ?? props.initialBudget))?.id ?? null);
 const target = computed(() => targets.value.find(b => b.id === budgetId.value));
 const pending = ref('');
 const extraFields = ref<HTMLDetailsElement>();
@@ -56,7 +57,7 @@ const invalid = computed(() => referenceKeys.some(key => conditions.value[key] &
 const incomplete = computed(() => combine.value && referenceKeys.some(key => !conditions.value[key]));
 const ready = computed(() => target.value && hasReference.value && !invalid.value && !incomplete.value && !pending.value && !saved.value);
 const changed = computed(() => existing
-  ? (budgetId.value !== null && budgetId.value !== existing.budget_id) || label.value !== existing.label
+  ? budgetId.value !== initialTarget.value || label.value !== existing.label
     || conditionKeys.some(key => conditions.value[key] !== existing[key]) || incomplete.value
   : !!(budgetId.value || label.value || conditionKeys.some(key => conditions.value[key])));
 defineExpose({ changed });
@@ -84,7 +85,7 @@ function load() {
     loadFailed.value = true;
     const result = await $fetch<{ items: Target[] }>(base + '/targets');
     targets.value = result.items;
-    budgetId.value = targets.value.find(b => b.id === (existing?.budget_id ?? props.initialBudget))?.id ?? null;
+    budgetId.value = initialTarget.value;
     loadFailed.value = false;
   });
 }
@@ -152,12 +153,10 @@ function toggle() {
           <strong>{{ existing.active ? 'Aktiv' : 'Inaktiv' }} · {{ existing.label }}</strong>
           <button type="button" class="secondary-button" :disabled="changed" @click="toggle">{{ existing.active ? 'Deaktivieren' : 'Aktivieren' }}</button>
         </div>
-        <label class="form-field budget">Zielbudget *
-          <select v-model="budgetId" required :disabled="!!bound">
-            <option :value="null">{{ existing && !targets.some(b => b.id === existing?.budget_id) ? existing.budget_name + ' · nicht buchbar' : 'Budget auswählen' }}</option>
-            <option v-for="b in targets" :key="b.id" :value="b.id">B{{ b.id }} · {{ b.name }} · {{ b.organization }}</option>
-          </select>
-        </label>
+        <BudgetChoice v-model="budgetId" label="Zielbudget" :targets="targets" required />
+        <p v-if="existing && !pending && !loadFailed && !initialTarget" class="subtle">
+          Das bisherige Budget „{{ existing.budget_name }}“ ist nicht mehr buchbar. Bitte ein neues Zielbudget auswählen.
+        </p>
         <p v-if="!pending && !loadFailed && !targets.length" class="subtle">Zurzeit gibt es kein buchbares Budget.</p>
         <template v-if="source">
           <div class="original">
@@ -189,7 +188,7 @@ function toggle() {
           <div v-for="key in references" :key="key" class="entry">
             <template v-if="bound && key === 'buyer_reference'">
               <AdminCopyValue label="Käuferreferenz (BT-10)" :value="bound" />
-              <p class="subtle">Die erzeugte Käuferreferenz und das zugehörige Budget sind fest mit dieser Regel verbunden.</p>
+              <p class="subtle">Die Käuferreferenz bleibt beim Budgetwechsel gültig. Das neue Ziel gilt für künftige Rechnungen.</p>
             </template>
             <template v-else>
               <label v-if="key !== main" :for="id + key">Zusätzlich {{ fields[key].label }} <code>{{ fields[key].code }}</code></label>
@@ -262,7 +261,7 @@ footer { flex-wrap:wrap; }
 h2 { color:var(--heading); font-size:1.28rem; line-height:1.25; font-weight:680; letter-spacing:-.03em; margin-top:4px; }
 fieldset, form, .entry, .original, .pair>* { min-width:0; padding:0; margin:0; border:0; }
 .editor-fields { display:grid; gap:18px; font-size:14px; }
-.budget select, .entry-row input, output { width:100%; min-width:0; font-size:15px; }
+.entry-row input, output { width:100%; min-width:0; font-size:15px; }
 legend { font-size:14px; margin-bottom:10px; font-weight:620; }
 .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .choice, .source-field, .combine { display:flex; align-items:center; cursor:pointer; gap:10px; }

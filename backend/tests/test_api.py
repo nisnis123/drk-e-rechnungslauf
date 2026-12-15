@@ -131,6 +131,28 @@ class APIRegressionTests(unittest.TestCase):
                 count += 1
         self.assertGreater(count, 60)
 
+    def test_budget_search_filters_before_paging_and_preserves_visibility(self):
+        with database.SessionLocal() as db:
+            db.get(OrganizationalUnit, 1).name = 'Verwaltung'
+            for i in range(3, 110):
+                db.add(Budget(id=i, name=f'Material {i}', org_unit_id=1, total_amount=100,
+                              remaining_amount=100, outgoing_amount=0, start_date=datetime(2026, 1, 1),
+                              end_date=datetime(2026, 12, 31)))
+            db.commit()
+
+        def find(term, username='member'):
+            response = self.client.get('/api/v1/budgets/', headers=self.headers(username),
+                                       params={'search': term, 'page_size': 25})
+            self.assertEqual(response.status_code, 200, response.text)
+            return [item['id'] for item in response.json()['items']]
+
+        self.assertEqual(find('b99'), [99])
+        self.assertEqual(find('B1'), [1])
+        self.assertEqual(find('verwalt Material #77'), [77])
+        self.assertEqual(find('B2'), [])
+        self.assertEqual(find('B2', 'treasurer'), [2])
+        self.assertEqual(find('%'), [])
+
     def test_monthly_dashboards_only_group_dated_visible_budgets(self):
         with database.SessionLocal() as db:
             db.add_all([

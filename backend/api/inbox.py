@@ -586,6 +586,7 @@ def save_rule(rule_id: str, value: RuleInput, request: Request, db: Session = De
     if conflict:
         raise HTTPException(409, conflict)
     allocation = validate_reference(db, value, fields, row)
+    previous_budget_id = row.budget_id if row else None
     if row:
         row.version += 1
     else:
@@ -600,7 +601,9 @@ def save_rule(rule_id: str, value: RuleInput, request: Request, db: Session = De
     db.flush()
     if allocation:
         allocation.rule_id = row.id
-    security_event(db, "inbox.rule_saved", actor_id=actor_id, target_id=row.id,
-                   details={"budget_id": row.budget_id, "active": row.active})
+    details = {"budget_id": row.budget_id, "active": row.active}
+    if previous_budget_id is not None and previous_budget_id != row.budget_id:
+        details["previous_budget_id"] = previous_budget_id
+    security_event(db, "inbox.rule_saved", actor_id=actor_id, target_id=row.id, details=details)
     db.commit()
     return {"id": row.id, "version": row.version}

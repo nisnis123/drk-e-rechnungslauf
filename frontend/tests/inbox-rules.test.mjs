@@ -139,11 +139,20 @@ test('the issued ID stays bound when editing, and conflicts block saving until c
   vm.conflict.value = 'Die Käuferreferenz ist bereits vergeben.';
   await vm.save();
   assert.equal(calls.length, 1);
-  vm.manual.order_reference = 'PO-1';
+  vm.budgetId.value = null;
+  await nextTick();
+  assert.equal(vm.changed.value, true);
+  assert.ok(!vm.ready.value);
+  vm.budgetId.value = 2;
   await nextTick();
   assert.equal(vm.conflict.value, '');
+  await vm.test();
+  assert.equal(calls.at(-1).body.budget_id, 2);
+  assert.equal(calls.at(-1).body.buyer_reference, rule.buyer_reference);
   await vm.save();
   assert.equal(calls.at(-1).body.buyer_reference, rule.buyer_reference);
+  assert.equal(calls.at(-1).body.budget_id, 2);
+  assert.equal(calls.at(-1).body.reservation_id, undefined);
 });
 
 test('directory search combines name, budget and technical references', () => {
