@@ -7,13 +7,36 @@
       <template #actions><button class="secondary-button" :disabled="busy" @click="selected = null; perform(load)">Neu laden</button></template>
     </WorkspacePageHeader>
     <p v-if="error" class="error-box" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <nav v-if="canManage" class="tabs" aria-label="Posteingangsbereiche">
-      <button v-for="item in sections" :key="item.key" class="secondary-button" :aria-current="section === item.key ? 'page' : undefined" :disabled="busy" @click="section = item.key; skip = 0; selected = null; perform(load)">{{ item.label }}</button>
-    </nav>
+    <div v-if="canManage || !selected" class="inbox-bar">
+      <div class="inbox-views">
+        <nav v-if="canManage" class="inbox-tabs" aria-label="Posteingangsbereiche">
+          <button
+            v-for="item in sections" :key="item.key" type="button" class="workspace-tab"
+            :aria-current="section === item.key ? 'page' : undefined" :disabled="busy"
+            @click="section = item.key; skip = 0; selected = null; perform(load)">
+            <AppIcon :name="item.icon" />{{ item.label }}
+          </button>
+        </nav>
+        <span v-if="!selected && section === 'documents'" class="subtle inbox-total">
+          {{ total }} {{ total === 1 ? 'E-Mail' : 'E-Mails' }}<span> in Ihrem Zugriffsbereich</span>
+        </span>
+      </div>
+      <label v-if="!selected" class="form-field inbox-filter">
+        Anzeige
+        <select v-if="section === 'documents'" v-model="state" :disabled="busy" @change="skip = 0; perform(load)">
+          <option value="open">Offene Vorgänge</option>
+          <option v-if="canManage" value="unassigned">Ohne Zuordnung</option>
+          <option value="all">Alle Vorgänge</option>
+        </select>
+        <select v-else v-model="messageState" :disabled="busy" @change="skip = 0; perform(load)">
+          <option value="open">Offene Nachrichten</option>
+          <option value="all" title="Alle Nachrichten einschließlich erledigter">Alle Nachrichten</option>
+        </select>
+      </label>
+    </div>
     <template v-if="section === 'documents'">
       <p v-if="documentId" class="notice">Verlinkter Rechnungseingang <NuxtLink class="secondary-button" to="/posteingang">Alle Vorgänge anzeigen</NuxtLink></p>
       <section v-if="canManage && returnedTotal && !documentId" class="surface-card card"><h2 class="section-title">Zurück ans Sekretariat</h2><p>Diese bereits erfassten Rechnungen warten auf eine neue Budgetzuordnung. Ihre Freigabe ist pausiert.</p><p v-for="item in returned" :key="item.id"><NuxtLink class="secondary-button" :to="'/rechnungen/RechnungseingangEinzelansicht?id=' + item.id">{{ item.invoice_number }} · {{ item.supplier_name }}</NuxtLink></p><div v-if="returnedTotal > 25" class="actions"><button :disabled="busy || returnedSkip === 0" class="secondary-button" @click="returnedSkip -= 25; perform(loadReturned)">Zurück</button><span>{{ returnedSkip + 1 }}–{{ Math.min(returnedSkip + 25, returnedTotal) }} / {{ returnedTotal }}</span><button :disabled="busy || returnedSkip + 25 >= returnedTotal" class="secondary-button" @click="returnedSkip += 25; perform(loadReturned)">Weiter</button></div></section>
-      <div v-if="!selected" class="toolbar"><label class="form-field">Anzeige<select v-model="state" :disabled="busy" @change="skip = 0; perform(load)"><option value="open">Offene Vorgänge</option><option v-if="canManage" value="unassigned">Ohne Zuordnung</option><option value="all">Alle Vorgänge</option></select></label><span class="subtle">{{ total }} E-Mails in Ihrem Zugriffsbereich</span></div>
       <p v-if="!busy && !docs.length" class="surface-card empty-state">{{ documentId ? 'Der verlinkte Vorgang ist nicht verfügbar oder liegt außerhalb Ihres aktuellen Zugriffsbereichs.' : 'Keine Dokumente in dieser Ansicht. Automatisch eingelesene Anhänge erscheinen hier, sobald ein Postfach verbunden ist und passende Nachrichten eingegangen sind.' }}</p>
       <div v-if="!selected" class="mail-list">
         <section v-for="group in mailGroups" :key="group.id" class="surface-card mail-case">
@@ -86,7 +109,6 @@
     </template>
     <template v-else-if="section === 'messages'">
       <p class="subtle">Das Sekretariat verwaltet vollständige Nachrichten. Zuständige Budgetverantwortliche und Kasse sehen den begleitenden Mailtext beim Dokument und bei der Rechnung.</p>
-      <div class="toolbar"><label class="form-field">Anzeige<select v-model="messageState" :disabled="busy" @change="skip = 0; perform(load)"><option value="open">Offene Nachrichten</option><option value="all">Alle Nachrichten einschließlich erledigter</option></select></label></div>
       <p v-if="pendingActions || failedActions" class="notice" role="status">Postfach: {{ pendingActions }} Verschiebungen ausstehend, {{ failedActions }} benötigen Prüfung. <button class="secondary-button" :disabled="busy" @click="messageState = 'all'; skip = 0; perform(load)">Alle Nachrichten anzeigen</button></p>
       <p v-if="!busy && !messages.length" class="surface-card empty-state">Keine Nachrichten in dieser Ansicht.</p>
       <article v-for="mail in messages" :key="mail.id" class="surface-card item"><h2>{{ mail.subject || '(Ohne Betreff)' }}</h2>
@@ -148,7 +170,10 @@ function checkField(field: string) {
   else delete fieldErrors.value.iban;
 }
 const base = '/api/v1/inbox';
-const sections = [{ key: 'documents', label: 'Vorgänge' }, { key: 'messages', label: 'Nachrichten' }];
+const sections = [
+  { key: 'documents', label: 'Vorgänge', icon: 'clipboardList' },
+  { key: 'messages', label: 'Nachrichten', icon: 'mail' },
+];
 const section = ref('documents'); const state = ref('open'); const skip = ref(0); const total = ref(0);
 const messageState = ref('open'); const pendingActions = ref(0); const failedActions = ref(0);
 const disposition = ref('irrelevant'); const dispositionReason = ref('');
@@ -362,11 +387,26 @@ onMounted(() => perform(load));
 .editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }.editor > .loading-feedback { margin-bottom: 20px; }
 .mail-fields, .mail-original { min-width: 0; }.field-error { color: var(--danger-text); font-size: 13px; line-height: 1.5; }[aria-invalid=true] { border-color: var(--danger-line); }.error-box ul { padding-left: 22px; line-height: 1.8; }.error-box a { text-decoration: underline; }
 @media(min-width:1200px) { .mail-intake-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }.mail-original { position: sticky; top: 20px; } }.card, .item { padding: clamp(18px, 3vw, 28px); margin-bottom: 18px; }.item h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
-.item-heading, .toolbar { display: flex; justify-content: space-between; align-items: start; gap: 16px; }.item-heading > div { min-width: 0; }.toolbar { align-items: end; margin: 20px 0; }.toolbar label { min-width: 240px; }
-.actions, .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }.tabs [aria-current] { background: var(--accent); color: var(--on-accent); }.item .actions { margin-top: 18px; }
+.inbox-bar { container-type:inline-size; display:flex; flex-wrap:wrap; row-gap:12px; margin-block:14px 22px; }
+.inbox-views { flex:1; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); }
+.inbox-tabs { display:flex; gap:20px; align-self:stretch; }
+.inbox-tabs + .inbox-total { margin-left:auto; }
+.inbox-filter { flex-direction:row; align-items:center; gap:10px; padding:6px 0 6px 20px; border-bottom:1px solid var(--line); }
+.inbox-filter select { width:212px; }
+@container (max-width:735px) {
+  .inbox-total span { display:none; }
+}
+@container (max-width:580px) {
+  .inbox-views { flex-basis:100%; }
+  .inbox-filter { margin-left:auto; padding:0; border:0; }
+  .inbox-total:only-child { padding-bottom:10px; }
+}
+@media print { .inbox-bar { display:none; } }
+.item-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; }.item-heading > div { min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }.item .actions { margin-top: 18px; }
 .invoice-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }.wide { grid-column: 1 / -1; }.check { display: flex; gap: 10px; align-items: start; line-height: 1.5; }.check input { margin-top: 5px; }
 .editor { border: 2px solid var(--accent-line); scroll-margin-top: 24px; }.editor .item-heading { margin-bottom: 20px; }.editor p { margin: 12px 0; line-height: 1.6; }.assign { margin-top: 12px; }.editor h3 { margin-top: 24px; font-weight: 700; }.ignore-form { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 12px; }.ignore-form button { margin-top: 12px; }
 .notice { padding: 16px; border-radius: 10px; background: var(--surface-subtle); color: var(--success-text); }.duplicate { padding: 12px; background: var(--surface-subtle); border-radius: 8px; }.pagination { justify-content: center; margin: 24px 0; }
 .mail-dialog { width: min(760px, calc(100vw - 28px)); max-height: 85dvh; padding: 24px; border: 0; border-radius: 14px; }.mail-dialog::backdrop { background: #17202eb0; }.mail-dialog h2 { overflow-wrap: anywhere; }.mail-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: var(--surface-subtle); padding: 16px; border-radius: 8px; max-height: 45dvh; overflow: auto; }
-@media (max-width: 640px) { .invoice-form { grid-template-columns: minmax(0, 1fr); }.editor { scroll-margin-top: 85px; }.toolbar { display: grid; }.toolbar label { min-width: 0; }.actions > *, .tabs > * { flex: 1 1 auto; }.item-heading { flex-wrap: wrap; }.mail-dialog { padding: 18px; } }
+@media (max-width: 640px) { .invoice-form { grid-template-columns: minmax(0, 1fr); }.editor { scroll-margin-top: 85px; }.actions > * { flex: 1 1 auto; }.item-heading { flex-wrap: wrap; }.mail-dialog { padding: 18px; } }
 </style>

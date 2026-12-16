@@ -56,6 +56,10 @@ table{font-variant-numeric:tabular-nums}
 .page-title{font-size:clamp(25px,3vw,34px);font-weight:700;letter-spacing:-.035em;line-height:1.2;color:var(--heading);margin:0}
 .page-description{color:var(--muted);font-size:13px;line-height:1.7;margin:12px 0 0;max-width:650px}
 .page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin-bottom:30px}
+.workspace-tab{display:inline-flex;align-items:center;gap:7px;min-height:44px;min-width:0;text-decoration:none;font-size:13px;font-weight:600;line-height:1.35;color:var(--muted);background:transparent;padding:8px 0;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;overflow-wrap:anywhere}
+.workspace-tab svg{width:17px;height:17px;flex-shrink:0}
+.workspace-tab:hover,.workspace-tab:focus-visible{color:var(--accent-text)}
+.workspace-tab.router-link-active,.workspace-tab[aria-current=page]{color:var(--accent-text);border-color:currentColor}
 .primary-button,.secondary-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 16px;border-radius:9px;border:1px solid transparent;font-size:12px;font-weight:650;text-decoration:none;min-height:43px;white-space:normal}
 .primary-button{background:var(--accent);color:var(--on-accent);box-shadow:0 2px 3px #8c0e1f14}
 .primary-button:hover{background:var(--accent-hover)}
