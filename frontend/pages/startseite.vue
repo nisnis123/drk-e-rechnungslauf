@@ -120,6 +120,7 @@ import { workspaceFilters, workspaceQuery, type WorkspaceFilters, type TaskCateg
 definePageMeta({ middleware: ['auth'] });
 const { user } = useAuth();
 const { can } = useAccess();
+const menu = useNavigationUpdates();
 const api = useApi();
 const route = useRoute();
 const router = useRouter();
@@ -128,6 +129,9 @@ function setFilters(changes: Partial<WorkspaceFilters>) {
   return router.replace({ query: workspaceQuery({ ...query.value, ...changes }) });
 }
 const { data, pending, error, refresh } = await useAsyncData('workspace-overview', () => api.get<WorkspaceOverview>('/api/v1/workspace', { ...query.value }), { watch: [query] });
+watch(data, result => {
+  if (result) menu.update({ tasks: result.tasks?.counts.all ?? 0 });
+}, { immediate: true });
 const taskFilters = computed(() => [
   { key: 'all' as const, label: 'Alle' }, { key: 'review' as const, label: 'Prüfen' },
   { key: 'approval' as const, label: 'Freigeben' }, { key: 'send' as const, label: 'Versenden' },

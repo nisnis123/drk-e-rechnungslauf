@@ -1,5 +1,5 @@
 """Mailbox settings and durable incoming-document work queue."""
-from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Integer, String, Text, UniqueConstraint, event
 from core.db_types import DocumentBytes as LONGBLOB
 
 from core.db_types import UTCDateTime as DateTime, DocumentJSON as JSON
@@ -71,6 +71,7 @@ class InboxDocument(Base):
     filename = Column(String(255), nullable=False)
     media_type = Column(String(100), nullable=False)
     sha256 = Column(String(64), nullable=False, index=True)
+    match_number = Column(String(64), index=True)
     content = Column(LONGBLOB, nullable=False)
     check_cache = deferred(Column(JSON, nullable=True))
     status = Column(String(30), nullable=False, default="new", index=True)
@@ -82,6 +83,15 @@ class InboxDocument(Base):
     version = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, nullable=False)
     modified_at = Column(DateTime, nullable=False)
+
+
+@event.listens_for(InboxDocument, 'before_insert')
+@event.listens_for(InboxDocument, 'before_update')
+def index_inbox_number(mapper, connection, row):
+    from core.invoice_identity import match_number
+    extracted = row.extracted or {}
+    row.match_number = match_number((extracted.get('metadata') or {}).get('rechnungsnummer')
+                                    or (extracted.get('pdf_hints') or {}).get('invoice_number'))
 
 
 class InboxRule(Base):

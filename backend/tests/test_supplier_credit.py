@@ -41,7 +41,9 @@ class SupplierCreditTests(unittest.TestCase):
     def create(self, *, xml=None, credit=True, status=201, **updates):
         value = dict(invoice=self.fields | updates, reviewed=True, review_reason='Original geprüft', is_supplier_credit=credit)
         result = self.client.post(self.path, headers=self.headers(),
-            files={'datei': ('beleg.xml', xml) if xml else ('beleg.pdf', pdf_with_xml())},
+            # Separate expense and credit fixtures must not reuse identical original bytes.
+            files={'datei': ('beleg.xml', xml) if xml else ('beleg.pdf', pdf_with_xml() if credit else
+                pdf_with_xml(size=(595, 843 if updates.get('invoice_number') == 'RE-123' else 844)))},
             data={'data': json.dumps(value)})
         self.assertEqual(result.status_code, status, result.text[:900])
         if status == 201:

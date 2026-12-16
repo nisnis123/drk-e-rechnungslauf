@@ -7,11 +7,11 @@ defineProps<{ topic: NavigationTopic }>();
 <template>
   <nav class="topic-tabs" :aria-label="topic.label">
     <NuxtLink
-      :to="topic.to" class="topic-index"
+      :to="topic.to" class="workspace-tab topic-index"
       :aria-label="topic.label + ' – alle Bereiche'" title="Zur Themenübersicht">
       <AppIcon name="tiles" />
     </NuxtLink>
-    <NuxtLink v-for="page in topic.items" :key="page.to" :to="page.to" class="topic-tab">
+    <NuxtLink v-for="page in topic.items" :key="page.to" :to="page.to" class="workspace-tab topic-tab">
       <AppIcon :name="page.icon" /><span>{{ page.label }}</span>
     </NuxtLink>
   </nav>
@@ -19,10 +19,6 @@ defineProps<{ topic: NavigationTopic }>();
 
 <style scoped>
 .topic-tabs{display:flex;align-items:stretch;flex-wrap:wrap;gap:4px 20px;margin-block:14px 22px;border-bottom:1px solid var(--line);min-width:0}
-.topic-tabs a{display:inline-flex;align-items:center;gap:7px;min-height:44px;min-width:0;text-decoration:none;font-size:13px;font-weight:600;line-height:1.35;color:var(--muted);padding-block:8px;margin-bottom:-1px;border-bottom:2px solid transparent;overflow-wrap:anywhere}
-.topic-tabs svg{width:17px;height:17px;flex-shrink:0}
-.topic-tabs a:hover,.topic-tabs a:focus-visible{color:var(--accent-text)}
-.topic-tabs a.router-link-active{color:var(--accent-text);border-color:currentColor}
 .topic-index{padding-inline:6px;position:relative}
 .topic-index::after{content:'';position:absolute;right:-10px;height:18px;border-right:1px solid var(--line)}
 @media(max-width:1050px){

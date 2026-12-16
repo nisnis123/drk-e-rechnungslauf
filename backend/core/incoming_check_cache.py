@@ -14,7 +14,7 @@ from core.config import settings
 from core.incoming_documents import IncomingDocument
 from schema.e_invoice import DokumentPruefbericht
 
-VERSION = 4  # Distinguish seller identifiers from SEPA IDs and preserve buyer contacts.
+VERSION = 5  # Include optional labeled PDF fields, separate from validated XML.
 MAX_AGE = timedelta(days=7)
 
 
@@ -30,7 +30,7 @@ def pack(checked):
     payload = dict(version=VERSION, stored_at=utcnow().isoformat(), filename=checked.filename,
         input_sha256=hashlib.sha256(checked.original).hexdigest(), suffix=checked.suffix,
         xml=base64.b64encode(checked.xml).decode() if checked.xml else None,
-        metadata=checked.metadata, report=checked.report, kind=checked.kind)
+        metadata=checked.metadata, report=checked.report, kind=checked.kind, pdf_hints=checked.pdf_hints)
     return {'payload': payload, 'signature': signature(payload)}
 
 
@@ -50,7 +50,7 @@ def unpack(cache, content, filename):
             return None
         xml = base64.b64decode(payload['xml'], validate=True) if payload['xml'] else None
         return IncomingDocument(content, payload['filename'], payload['suffix'], xml,
-                                payload['metadata'], report, payload['kind'])
+                                payload['metadata'], report, payload['kind'], payload.get('pdf_hints'))
     except (ValueError, TypeError, KeyError):
         return None
 

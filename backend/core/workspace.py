@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, null, or_, select
 from sqlalchemy.orm import joinedload, load_only, selectinload
 
 from core.access import roles_for, responsible_org_ids
@@ -74,7 +74,7 @@ def step_display(step, outgoing):
 
 
 def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_page=1,
-                    info_filter='all', debit_page=1, unit_id=None, unit_page=1, now=None):
+                    info_filter='all', debit_page=1, unit_id=None, unit_page=1, now=None, tasks_only=False):
     now = utc(now or datetime.now(timezone.utc))
     today = now.date()
     user_id = User.get_internal_id_by_keycloak_id(db, token['sub'])
@@ -90,7 +90,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
     from core.org_memberships import staffed_org_ids
     staffed = staffed_org_ids(db)
     leads = {u for u in direct if units[u].voted or any(c.parent_id == u for c in units.values())}
-    leadership_ids = (finance_ids if 'treasurer' in roles else
+    leadership_ids = (set() if tasks_only else finance_ids if 'treasurer' in roles else
                       set(responsible_org_ids(db, user_id)) & finance_ids if leads else set())
     if unit_id is not None and (not leadership_ids or (unit_id != 0 and unit_id not in leadership_ids)):
         raise HTTPException(403, 'Kein Leitungszugriff auf diese Vorgänge.')
@@ -115,9 +115,15 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
                            Invoice.status == InvoiceStatus.REJECTED, Invoice.direct_debit_blocked_at.is_(None))
     recent_condition = and_(Invoice.is_outgoing.is_(True), payment_scope, Invoice.status.in_(PAID),
                             paid_at.c.paid_at <= now)
-    invoices = db.query(Invoice, paid_at.c.paid_at).join(Budget).outerjoin(
-        paid_at, paid_at.c.invoice_id == Invoice.id).filter(
-        invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement), or_(open_condition, recent_condition, block_condition)).options(
+    # Menu counts use the same assignment checks, without fetching payment history.
+    invoices = db.query(Invoice, null() if tasks_only else paid_at.c.paid_at).join(Budget)
+    if tasks_only:
+        invoices = invoices.filter(or_(open_condition, block_condition))
+    else:
+        invoices = invoices.outerjoin(paid_at, paid_at.c.invoice_id == Invoice.id).filter(
+            or_(open_condition, recent_condition, block_condition))
+    invoices = invoices.filter(
+        invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement)).options(
         load_only(Invoice.id, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
                   Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date,
                   Invoice.status, Invoice.is_archived, Invoice.is_outgoing, Invoice.is_supplier_credit, Invoice.expense_reduction, Invoice.creator_id, Invoice.dispatch_data,
@@ -150,7 +156,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
         if invoice.is_supplier_credit and category == 'payment':
             next_action, button = 'Gutschrift ausgleichen', 'Eingang bestätigen'
         amount = invoice.amount
-        if category == 'payment' and not paid and invoice.cash_paid_amount is not None:
+        if not tasks_only and category == 'payment' and not paid and invoice.cash_paid_amount is not None:
             amount = balance(db, invoice).outstanding
         row = {'id': invoice.id, 'invoice_number': invoice.invoice_number,
                'is_supplier_credit': invoice.is_supplier_credit, 'expense_reduction': invoice.expense_reduction,
@@ -175,7 +181,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             if related_units & leadership_ids:
                 portfolio.append(row)
             continue
-        if invoice.is_outgoing and ('treasurer' in roles or personally_related) and (waiting or paid):
+        if not tasks_only and invoice.is_outgoing and ('treasurer' in roles or personally_related) and (waiting or paid):
             information.append({**row, 'info_status': 'paid' if paid else 'waiting',
                                 'paid_at': payment_time if paid else None})
         if invoice.is_archived or invoice.status in CLOSED:
@@ -207,8 +213,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
         if invoice.is_outgoing and step.step_id in FOLLOWUP and not overdue:
             continue
         validator = ActionValidationUtils(db, user_id, invoice, step, 'treasurer' in roles, roles=roles)
-        from core.budget_monitoring import board_task
-        if board_task(db, invoice, step):
+        if needs_board:
             if board_task(db, invoice, step, user_id):
                 tasks.append({**row, 'category':'approval', 'next_action':'Budget gesperrt · Vorstandfreigabe erforderlich',
                               'action_label':'Ausgabe prüfen'})
@@ -254,6 +259,9 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             tasks.append(row)
         if refund.org_unit_id in leadership_ids:
             portfolio.append(row)
+
+    if tasks_only:
+        return {'tasks': {'counts': {'all': len(tasks)}}}
 
     def due_order(row):
         return (utc(row['due_date']) or datetime.max.replace(tzinfo=timezone.utc), row['id'])

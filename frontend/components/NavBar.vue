@@ -14,8 +14,10 @@
             <li v-for="item in section.items" :key="item.to">
               <NuxtLink
                 :to="item.to" class="workspace-nav-link" :class="{ 'router-link-active': parentPage === item.to }"
+                :aria-label="badges[item.to] ? item.label + ', ' + badges[item.to]?.label : undefined"
                 v-bind="parentPage === item.to ? { 'aria-current': 'location' } : {}" @click="$emit('navigate')">
                 <AppIcon :name="item.icon" /><span>{{ item.label }}</span>
+                <span v-if="badges[item.to]" class="nav-count" aria-hidden="true" :title="badges[item.to]?.label">{{ badges[item.to]?.text }}</span>
               </NuxtLink>
             </li>
           </ul>
@@ -33,7 +35,18 @@
   </div>
 </template>
 <script setup lang="ts">
+import type { NavigationCounts } from '~/composables/useNavigationCounts';
+
+const props = defineProps<{ counts?: NavigationCounts }>();
 defineEmits<{ navigate: [] }>();
+function badge(count: number | undefined, singular: string, plural: string) {
+  if (!count || count < 0) return;
+  return { text: count > 99 ? '99+' : String(count), label: count + ' ' + (count === 1 ? singular : plural) };
+}
+const badges = computed<Record<string, ReturnType<typeof badge>>>(() => ({
+  '/startseite': badge(props.counts?.tasks, 'offene Aufgabe', 'offene Aufgaben'),
+  '/posteingang': badge(props.counts?.inbox, 'offener Rechnungseingang', 'offene Rechnungseingänge'),
+}));
 const { groups, sectionTopic } = useNavigation();
 const route = useRoute();
 const parentPage = computed(() => route.path === '/rechnungen/zuordnungsregeln'
@@ -44,6 +57,24 @@ const initials = computed(() => (user.value?.fullName || user.value?.username ||
   .split(' ').filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase());
 </script>
 <style scoped>
+.nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
 @media(min-width:768px) { .sidebar-drk { display:none!important; } }
 .sidebar-drk { display:flex; justify-content:center; margin:-12px 0 18px; }
 </style>

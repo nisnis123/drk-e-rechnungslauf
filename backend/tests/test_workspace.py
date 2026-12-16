@@ -67,6 +67,20 @@ class WorkspaceTests(unittest.TestCase):
             db.commit()
             return invoice.id
 
+    def test_navigation_counts_personal_tasks_across_pages_excluding_information_and_leadership(self):
+        for _ in range(4):
+            self.outgoing(due=-1)
+        self.outgoing(due=1)
+        self.outgoing(paid=NOW)
+        for user, expected in [('member', 1), ('admin', 0), ('treasurer', 4)]:
+            with self.subTest(user=user):
+                dashboard = self.get(user, task_filter='approval', task_page=2)
+                self.assertEqual(dashboard['tasks']['counts']['all'], expected)
+                self.assertEqual(dashboard['tasks']['total'], 0)
+                result = self.client.get('/api/v1/workspace/counts', headers=self.headers(user))
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(result.json(), {'tasks': expected, 'inbox': 0})
+
     def test_direct_tasks_are_distinct_from_inherited_visibility(self):
         own = self.get()
         self.assertEqual([r['id'] for r in own['tasks']['items']], [invoice_fixture_id(1)])
@@ -107,6 +121,7 @@ class WorkspaceTests(unittest.TestCase):
             db.commit()
         self.assertEqual([r['id'] for r in self.get('treasurer')['tasks']['items']], [invoice_fixture_id(1)])
         self.assertEqual(self.get('admin')['tasks']['total'], 0)
+        self.assertEqual(self.client.get('/api/v1/workspace/counts', headers=self.headers('admin')).json()['tasks'], 0)
 
     def test_outgoing_information_is_creator_or_direct_budget_and_still_acl_scoped(self):
         direct = self.outgoing()

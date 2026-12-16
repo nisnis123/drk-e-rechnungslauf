@@ -90,6 +90,50 @@ class MailboxTests(TestCase):
         with self.sessions() as db:
             return message_id, db.query(InboxDocument).filter_by(message_id=message_id).one().id
 
+    def test_navigation_counts_only_visible_open_mails_once_and_does_not_extend_idle_sessions(self):
+        from models.identity import BrowserSession
+        url = "/api/v1/workspace/counts"
+        self.assertEqual(self.client.get(url).status_code, 403)  # Administration alone has no finance access.
+        message_id, original_id = self.imported()
+        member_id = self.local_session(roles=[], username="member", subject="member")
+        with self.sessions() as db:
+            db.add(UserOrgUnit(user_id=member_id, org_unit_id=1, responsible=False))
+            original = db.get(InboxDocument, original_id)
+            for index, (budget, status, related) in enumerate([
+                (1, "assigned", None), (1, "assigned", None), (1, "assigned", original_id),
+                (2, "assigned", None), (1, "converted", None), (1, "ignored", None),
+            ]):
+                db.add(InboxDocument(id=str(uuid4()), message_id=message_id, filename=f"demo-{index}.pdf",
+                    media_type=original.media_type, sha256=original.sha256, content=original.content,
+                    created_at=original.created_at, modified_at=original.modified_at,
+                    budget_id=budget, status=status, related_to=related))
+            db.commit()
+            last_seen = {s.token_hash: s.last_seen_at for s in db.query(BrowserSession)}
+        self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 1})
+        with self.sessions() as db:
+            self.assertEqual({s.token_hash: s.last_seen_at for s in db.query(BrowserSession)}, last_seen)
+            db.query(InboxDocument).filter_by(budget_id=1, status="assigned", related_to=None).update({"status": "ignored"})
+            db.commit()
+        self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 0})
+        with self.sessions() as db:
+            db.query(UserOrgUnit).filter_by(user_id=member_id).delete()
+            db.commit()
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.local_session(roles=["secretary"], username="secretary", subject="secretary")
+        self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 1})
+
+    def test_navigation_count_disappears_after_last_inbox_case_is_closed(self):
+        _, doc_id = self.imported()
+        self.local_session(roles=["secretary"], username="secretary", subject="secretary")
+        url = "/api/v1/workspace/counts"
+        self.assertEqual(self.client.get(url).json()["inbox"], 1)
+        self.assertEqual(self.client.get(INBOX + "/documents?group_by_mail=true").json()["total"], 1)
+        self.assertEqual(self.client.get(url).json()["inbox"], 1)
+        response = self.client.post(f"{INBOX}/documents/{doc_id}/ignore", headers=self.origin,
+                                    json={"version": 1, "reason": "Synthetic test case"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.get(url).json()["inbox"], 0)
+
     def test_admin_redacts_secrets_and_activation_requires_current_successful_test(self):
         result = self.request("put", "/candidate", mailbox=self.input.model_dump(mode="json"))
         self.assertEqual(result.status_code, 200, result.text)
@@ -286,6 +330,65 @@ class MailboxTests(TestCase):
             invoice = db.query(Invoice).one()
             self.assertEqual(invoice.file_blob, b"%PDF-synthetic")
             self.assertFalse(any(step.completed for step in invoice.workflows))
+
+    def test_inbox_clarification_keeps_mail_open_for_finance(self):
+        _, document_id = self.imported()
+        member = self.local_session(roles=[], username='member', subject='member')
+        with self.sessions() as db:
+            db.add(UserOrgUnit(user_id=member, org_unit_id=1))
+            row = db.get(InboxDocument, document_id)
+            row.budget_id, row.status = 1, 'assigned'
+            db.commit()
+        url = INBOX + '/documents/' + document_id
+        note = {'version': 1, 'reason': 'Bitte zweiten Beleg prüfen.'}
+        response = self.client.post(url+'/duplicate-request', headers=self.origin, json=note)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.post(url+'/duplicate-request', headers=self.origin, json=note).status_code, 409)
+        body = dict(version=2, reviewed=True, review_reason='Original kontrolliert', invoice=dict(
+            invoice_number='M-1', supplier_name='Example', description='Synthetic',
+            amount='100.00', budget_id=1, is_outgoing=False, currency='EUR'))
+        self.assertEqual(self.client.post(url+'/invoice', headers=self.origin, json=body).status_code, 409)
+        queue = INBOX + '/documents?group_by_mail=true'
+        self.assertIsNone(self.client.get(queue).json()['items'][0]['duplicate_request']['reason'])
+        self.local_session(roles=['secretary'], username='secretary', subject='secretary')
+        inbox = self.client.get(queue).json()
+        self.assertEqual(inbox['duplicate_requests'][0]['document_id'], document_id)
+        self.assertEqual(inbox['items'][0]['duplicate_request']['reason'], note['reason'])
+        self.assertEqual(self.client.post(url+'/ignore', headers=self.origin, json=note | {'version': 2}).status_code, 200)
+        self.assertEqual(self.client.get(queue).json()['duplicate_requests'], [])
+        self.assertEqual(self.client.get('/api/v1/workspace/counts').json()['inbox'], 0)
+
+    def test_plain_pdf_and_earlier_xml_require_review_and_preserve_it_after_capture(self):
+        from models.invoice import InvoiceStatus
+        _, document_id = self.imported()
+        self.local_session(roles=['secretary'], username='secretary', subject='secretary')
+        values = dict(invoice_number='MAIL-4', supplier_name='Example Supplier', description='Synthetic',
+                      amount='100.00', budget_id=1, is_outgoing=False, currency='EUR')
+        with self.sessions() as db:
+            row = db.get(InboxDocument, document_id)
+            row.extracted = dict(pdf_hints=values)
+            prior = Invoice(**(values | {'amount': 120}), xml_blob=b'<Invoice/>', vat_id='DE123456789',
+                status=InvoiceStatus.REJECTED, is_archived=True)
+            db.add(prior)
+            db.commit()
+            previous_id = prior.id
+        item = self.client.get(INBOX+'/documents?group_by_mail=true').json()['groups'][0]['items'][0]
+        self.assertEqual(item['duplicate_check']['matches'][0]['id'], previous_id)
+        url = INBOX + f'/documents/{document_id}/invoice'
+        body = dict(version=1, reviewed=True, review_reason='Original kontrolliert', invoice=values)
+        self.assertEqual(self.client.post(url, headers=self.origin, json=body).status_code, 409)
+        report = self.client.post('/api/v1/incoming-e-invoices/duplicate-check', headers=self.origin,
+            json=dict(**values, document_id=document_id)).json()['report']
+        body['duplicate_decision'] = dict(kind='correction', fingerprint=report['fingerprint'],
+                                           reason='Betrag vom Lieferanten korrigiert')
+        response = self.client.post(url, headers=self.origin, json=body)
+        self.assertEqual(response.status_code, 201, response.text)
+        detail = self.client.get('/api/v1/invoices/'+response.json()['invoice_id']).json()
+        self.assertFalse(detail['duplicate_check']['blocked'])
+        self.assertEqual(detail['duplicate_check']['review']['kind'], 'correction')
+        self.assertEqual(detail['duplicate_check']['matches'][0]['id'], previous_id)
+        with self.sessions() as db:
+            self.assertEqual(db.get(Budget, 1).remaining_amount, 900)
 
     def test_pdf_conversion_assigns_budget_shares_before_the_first_approval(self):
         with patch("core.mailbox_import.parse_message", side_effect=parse_incoming):

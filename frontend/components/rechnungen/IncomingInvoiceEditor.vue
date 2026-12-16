@@ -12,6 +12,10 @@
     <p v-if="sessionExpired" class="notice"><NuxtLink to="/login" target="_blank" rel="noopener">In einem neuen Tab erneut anmelden</NuxtLink>. Danach hier erneut prüfen oder speichern. Die ausgewählte Datei und Ihre Eingaben bleiben in diesem Tab erhalten.</p>
     <p v-if="busy" class="notice" role="status">{{ progress }}</p>
     <EInvoiceValidationReport v-if="preview" :report="preview.pruefbericht" compact class="intake-validation" />
+    <p v-if="preview?.pdf_hints && Object.keys(preview.pdf_hints).length" class="notice">Vorschläge aus dem PDF-Text. Bitte alle Werte am Original prüfen.</p>
+    <RechnungenDuplicateNotice
+      v-model="duplicates.decision" :report="duplicates.report"
+      :current="form" :documents="duplicates.documents" :pending="duplicates.pending" :failed="duplicates.failed" @refresh="duplicates.refresh" />
     <p v-if="requirements" class="subtle">Pflichtfelder sind mit * markiert. Es gelten die Erfassungsregeln der signierten Prozessversion {{ requirements.version_number }}.</p>
     <button v-if="!requirements" class="secondary-button" :disabled="busy" @click="perform('Erfassungsregeln werden geladen.', () => loadRequirements(invoiceId))">Erfassungsregeln erneut laden</button>
     <div v-if="Object.keys(fieldErrors).length" ref="errorSummary" class="error-box" role="alert" tabindex="-1"><strong>Bitte folgende Angaben korrigieren:</strong><ul><li v-for="(message, field) in fieldErrors" :key="field"><a :href="'#incoming-' + field" @click.prevent="focusField(field)">{{ message }}</a></li></ul></div>
@@ -95,7 +99,8 @@
           <label class="check spacing"><input id="incoming-reviewed" v-model="reviewed" :aria-invalid="!!fieldErrors.reviewed" aria-describedby="error-reviewed" type="checkbox" required> Ich habe Angaben und Kontoverbindung mit dem Original abgeglichen und auf eine doppelte Erfassung geprüft.</label>
           <p v-if="fieldErrors.reviewed" id="error-reviewed" class="field-error">{{ fieldErrors.reviewed }}</p>
           <p class="subtle">Die technische Prüfung wird beim Speichern erneut ausgeführt. Original, Prüfbericht, Buchungsdaten und Budgetänderung werden gemeinsam gespeichert.</p>
-          <button class="primary-button" :disabled="busy || !requirements || (!invoiceId && !file)">{{ invoiceId ? 'Änderungen gemeinsam speichern' : supplierCredit ? 'Gutschrift und Original speichern' : 'Rechnung und Original speichern' }}</button>
+          <p v-if="duplicates.blocked && !duplicates.pending" class="error-box">Bitte zuerst den Dublettenhinweis oben prüfen.</p>
+          <button class="primary-button" :disabled="busy || duplicates.blocked || !requirements || (!invoiceId && !file)">{{ invoiceId ? 'Änderungen gemeinsam speichern' : supplierCredit ? 'Gutschrift und Original speichern' : 'Rechnung und Original speichern' }}</button>
         </section>
       </fieldset>
     </form>
@@ -108,6 +113,7 @@
 </template>
 <script setup lang="ts">
 import { uuidFromQuery } from '~/utils/invoiceIds';
+import { duplicateInput } from '~/utils/invoiceDuplicates';
 import { incomingKind, intakeLabel, intakeDescription, type IncomingKind } from '~/types/incomingCancellation';
 import type { DocumentValidationReport } from '~/types/documentValidation';
 import { ibanError } from '~/utils/incomingValidation';
@@ -115,6 +121,7 @@ import { incomingCorrections } from '~/utils/incomingCorrections';
 import type { Invoice } from '~/services/invoiceService';
 import { distributionDraft, distributionPayload, distributionError, type DistributionDraft } from '~/utils/budgetDistribution';
 interface Preview {
+  pdf_hints?: Record<string, string>;
   filename: string; structured: boolean; direct_debit_hint?: string | null; document_type?: string; format?: string;
   metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport;
   rule_budget_id?: number; rule_conflict?: boolean;
@@ -175,6 +182,8 @@ const busy = ref(false); const error = ref(''); const progress = ref(''); const 
 const aiNotice = ref(''); const aiSuggestions = ref<Record<string, string> | null>(null);
 const kind = ref<IncomingKind>('invoice');
 const issuerVat = ref('');
+const duplicates = useDuplicateCheck(() => preview.value && kind.value !== 'correction'
+  ? duplicateInput({ ...baseValues.value, ...form, vat_id: issuerVat.value }, preview.value, { invoice_id: invoiceId.value || undefined }) : null);
 const kindRules = computed(() => incomingKind(preview.value));
 const supplierCredit = computed(() => kind.value === 'credit');
 function changeKind(next: IncomingKind) {
@@ -229,6 +238,7 @@ async function perform(message: string, work: () => Promise<void>) {
   busy.value = true; error.value = ''; progress.value = message; sessionExpired.value = false;
   try { await work(); } catch (e) {
     sessionExpired.value = (e as { status?: number }).status === 401;
+    if ((e as { status?: number }).status === 409) duplicates.refresh();
     error.value = apiError(e);
     if (Object.keys(fieldErrors.value).length) await showErrors();
   } finally { busy.value = false; }
@@ -300,7 +310,7 @@ async function readText() {
   });
 }
 async function save() {
-  if (busy.value || !preview.value || kind.value === 'correction') return;
+  if (busy.value || duplicates.blocked || !preview.value || kind.value === 'correction') return;
   if (!invoiceId.value && !file.value) {
     error.value = 'Das Original fehlt. Bitte dieselbe Datei erneut auswählen. Ihre Eingaben bleiben erhalten.';
     fileInput.value?.focus();
@@ -317,7 +327,7 @@ async function save() {
       budget_id: budgetId.value, is_outgoing: false, notes: notes.value || null, payment_method: supplierCredit.value ? 'transfer' : paymentMethod.value,
       vat_id: issuerVat.value.trim() || null,
       budget_distribution: multipleBudgets.value ? distributionPayload(budgetDistribution.value) : null };
-    const data = { invoice: values, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };
+    const data = { invoice: values, duplicate_decision: duplicates.decision, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };
     let saved: Invoice;
     if (invoiceId.value) {
       saved = await $fetch<Invoice>('/api/v1/incoming-e-invoices/invoice/' + invoiceId.value,
@@ -374,6 +384,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .kind-card { min-width:0; margin-bottom:18px; }
 .intake-validation{margin-bottom:20px}
+.error-box + .primary-button { margin-top:14px; }
 
 .intake-layout > * { min-width: 0; }.field-error { color: var(--danger-text); font-size: 13px; line-height: 1.5; }[aria-invalid=true] { border-color: var(--danger-line); box-shadow: 0 0 0 1px #b32134; }.error-box ul { padding-left: 22px; line-height: 1.8; }.error-box a { text-decoration: underline; }
 @media(min-width:1200px) { .intake-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }.document-column { position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow: auto; }.field-grid { grid-template-columns: minmax(0, 1fr); } }.card { padding: clamp(18px, 3vw, 30px); margin: 24px 0; }

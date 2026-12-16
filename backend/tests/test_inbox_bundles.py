@@ -44,6 +44,12 @@ class IdentityTests(TestCase):
         self.assertTrue(match(self.row('pdf'), self.row('xml', gesamtbetrag_brutto='100.000')))
         self.assertFalse(match(self.row('pdf', gesamtbetrag_brutto='9999999999999999.99'), self.row('xml', gesamtbetrag_brutto='9999999999999999.98')))
 
+    def test_equal_totals_do_not_hide_changes_in_structured_line_items(self):
+        lines = [dict(beschreibung='Papier', menge='1', einzelpreis_netto='100.00')]
+        updated = [dict(beschreibung='Papier', menge='2', einzelpreis_netto='50.00')]
+        self.assertFalse(match(self.row('pdf', posten=lines), self.row('xml', posten=updated)))
+        self.assertTrue(match(self.row('pdf', posten=lines), self.row('xml', posten=lines)))
+
     def test_missing_identifiers_and_conflicting_facts_fail_closed(self):
         for key, value in [('rechnungsnummer', 'OTHER'), ('rechnungsdatum', '2026-10-22'),
                            ('waehrung', 'USD'), ('kunde_name', 'Other'), ('steuernummer', 'OTHER'),

@@ -62,6 +62,8 @@ export interface Budget {
   used_amount?: number;
 }
 
+export type JournalBudget = Pick<Budget, 'id' | 'name' | 'monitoring'>;
+
 export interface BudgetList {
   items: Budget[];
   total: number;

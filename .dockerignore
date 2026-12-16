@@ -24,6 +24,7 @@
 !backend/core/invoice_document.py
 !backend/core/invoice_xml.py
 !backend/core/invoice_pdf.py
+!backend/core/pdf_hints.py
 !backend/core/invoice_units.py
 !backend/core/invoice_units_de.json
 !backend/core/invoice_generation.py

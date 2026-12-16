@@ -447,6 +447,10 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
         cancel_stale_reminders(db, invoice)
     if target:
         cancel_stale_reminders(db, target)
+    from core.invoice_duplicates import require_cleared
+    require_cleared(db, claims, invoice)
+    if target:
+        require_cleared(db, claims, target)
     event = record_settlement(db, invoice, actor, command.kind, command.amount,
                               command.booking_date, command.evidence, offset=target)
     if supplier:

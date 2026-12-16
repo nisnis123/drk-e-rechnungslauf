@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parse, compileScript } from '@vue/compiler-sfc';
-import { computed, createSSRApp, h, reactive, ref } from 'vue';
+import { computed, createSSRApp, h, reactive, ref, watch } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import ts from 'typescript';
 import * as display from '../utils/workspace.ts';
@@ -79,8 +79,9 @@ test('dashboard links preserve the active list, but only allow local overview de
   assert.equal(display.invoiceOverviewLink(false, { from: 'dashboard', unit_id: '-1', task_page: '0', info_filter: ['paid'], unit_page: '12', redirect: 'https://other.example' }), '/startseite');
 });
 
-async function dashboard(data, query = {}) {
-  const page = component('../pages/startseite.vue', { computed, reactive, definePageMeta() {},
+async function dashboard(data, query = {}, update = () => {}) {
+  const page = component('../pages/startseite.vue', { computed, reactive, watch, definePageMeta() {},
+    useNavigationUpdates: () => ({ update }),
     useRoute: () => ({ query }), useRouter: () => ({}),
     useAuth: () => ({ user: ref({ firstName: 'Nils' }) }), useAccess: () => ({ can: () => true }),
     useApi: () => ({ get: async () => data }),
@@ -89,6 +90,46 @@ async function dashboard(data, query = {}) {
   return renderToString(appFor(page));
 }
 const empty = { items: [], total: 0, page: 1, pages: 1, counts: {} };
+test('filtered dashboard sends the unfiltered personal task total to the menu', async () => {
+  const updates = [];
+  await dashboard({ tasks: { ...empty, total: 0, counts: { all: 5, approval: 0 } } },
+    { task_filter: 'approval' }, totals => updates.push(totals));
+  assert.deepEqual(updates, [{ tasks: 5 }]);
+});
+
+test('menu badges are independent, keep exact accessible totals and only appear on the two target links', async () => {
+  const items = [
+    { to: '/startseite', label: 'Übersicht', icon: 'home' },
+    { to: '/posteingang', label: 'Posteingang', icon: 'inbox' },
+    { to: '/rechnungen/Rechnungseingang', label: 'Eingangsrechnungen', icon: 'inbox' },
+  ];
+  const menu = component('../components/NavBar.vue', {
+    computed, useRoute: () => ({ path: '/posteingang' }),
+    useBranding: () => ({ hasLogo: ref(false), organization: ref('') }),
+    useNavigation: () => ({ groups: ref([{ label: 'Arbeitsplatz', sections: [{ label: '', items }] }]), sectionTopic: ref() }),
+    useAuth: () => ({ user: ref(), logout() {} }),
+  });
+  const render = counts => {
+    const app = appFor(menu, { counts });
+    app.component('BrandLogo', { render: () => null });
+    return renderToString(app);
+  };
+  for (const counts of [undefined, { tasks: 0, inbox: 0 }]) {
+    assert.doesNotMatch(await render(counts), /nav-count|99\+/);
+  }
+  const both = await render({ tasks: 12, inbox: 1 });
+  assert.equal(both.match(/class="nav-count"/g).length, 2);
+  assert.match(both, /aria-label="Übersicht, 12 offene Aufgaben"[^>]*>.*?title="12 offene Aufgaben">12<\/span>/);
+  assert.match(both, /aria-label="Posteingang, 1 offener Rechnungseingang"[^>]*>.*?title="1 offener Rechnungseingang">1<\/span>/);
+  assert.doesNotMatch(both, /aria-label="Eingangsrechnungen,/);
+  const onlyTasks = await render({ tasks: 103, inbox: 0 });
+  assert.equal(onlyTasks.match(/class="nav-count"/g).length, 1);
+  assert.match(onlyTasks, /title="103 offene Aufgaben">99\+<\/span>/);
+  const onlyInbox = await render({ tasks: 0, inbox: 2 });
+  assert.equal(onlyInbox.match(/class="nav-count"/g).length, 1);
+  assert.match(onlyInbox, /aria-label="Posteingang, 2 offene Rechnungseingänge"/);
+});
+
 test('dashboard separates actions, payment information and optional leadership in that order', async () => {
   const own = { tasks: { ...empty, items: [{ ...invoice, counterparty: 'Eigene Aufgabe' }], counts: { all: 1, review: 1 } },
     outgoing_info: { ...empty, items: [{ ...invoice, id: 15, info_status: 'waiting' }], counts: { all: 1, waiting: 1 } } };

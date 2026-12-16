@@ -70,6 +70,7 @@ COPY ocr-service/ocrmypdf/__init__.py ocr-service/ocrmypdf/main.py ocr-service/o
 COPY backend/core/document_jobs.py backend/core/einvoice_extract.py backend/core/document_validation.py backend/core/request_limits.py backend/core/invoice_ids.py backend/core/ai_contract.py backend/core/bank_validation.py ./core/
 COPY backend/core/invoice_document.py backend/core/invoice_xml.py backend/core/invoice_pdf.py backend/core/invoice_generation.py ./core/
 COPY backend/core/invoice_units.py backend/core/invoice_units_de.json ./core/
+COPY backend/core/pdf_hints.py ./core/
 COPY backend/core/letterhead_schema.py backend/core/letterhead_worker.py backend/core/branding_limits.py ./core/
 COPY backend/core/letterhead_fonts.py ./core/
 COPY --from=arial-fonts /arial/Arial.TTF /arial/Arialbd.TTF /arial/Ariali.TTF /arial/Arialbi.TTF /usr/share/fonts/truetype/msttcorefonts/

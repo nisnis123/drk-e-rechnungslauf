@@ -130,7 +130,8 @@ def session_claims(request, db):
             db.delete(session)
             db.commit()
             raise HTTPException(401, "Die Anmeldung muss erneuert werden.")
-    session.last_seen_at = now
+    if not getattr(request.state, "background_poll", False):
+        session.last_seen_at = now
     claims = claims_for(db, user, identity, session)
     # Release the session lock before business code locks invoices or budgets.
     db.commit()
