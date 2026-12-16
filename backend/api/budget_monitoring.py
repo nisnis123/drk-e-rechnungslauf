@@ -185,6 +185,8 @@ def approve(value: ApprovalRequest, invoice: Invoice = Depends(get_accessible_in
         key=lambda s:s.step_position) if not s.completed), None), actor):
         raise HTTPException(403, 'Die Vorstandfreigabe ist noch nicht an der Reihe oder es fehlt die zuständige Vorstandsberechtigung.')
     rows = [r for r in control.requirements(db, invoice, actor) if r['required'] and r['can_approve']]
+    from core.invoice_duplicates import require_cleared
+    require_cleared(db, token, invoice)
     reason = value.reason.strip()
     if len(reason) < 3:
         raise HTTPException(422, 'Bitte die Entscheidung begründen.')

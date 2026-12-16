@@ -10,6 +10,15 @@ def normalized(value):
     return ' '.join(unicodedata.normalize('NFKC', str(value or '')).split()).casefold()
 
 
+def match_number(value):
+    number = ''.join(normalized(value).split())
+    return hashlib.sha256(number.encode()).hexdigest() if number else None
+
+
+def digest(blob):
+    return hashlib.sha256(blob).hexdigest() if blob else None
+
+
 def number_identity(*, invoice_number, is_outgoing, status=None, supplier_name=None,
                     vat_id=None, tax_number=None, supplier_address=None,
                     supplier_zip_code=None, supplier_city=None, supplier_country=None):
@@ -42,6 +51,13 @@ def set_number_identity(mapper, connection, invoice):
     # All ORM writers, including rejection/cancellation, maintain the same key.
     # The unique database index also protects imports into different budgets.
     invoice.number_identity = number_identity(**{key: getattr(invoice, key) for key in IDENTITY_FIELDS})
+    if not invoice.is_outgoing:
+        from sqlalchemy import inspect
+        state = inspect(invoice)
+        invoice.match_number = match_number(invoice.invoice_number)
+        for field, column in (('file_blob', 'match_file'), ('xml_blob', 'match_xml')):
+            if state.pending or state.attrs[field].history.has_changes():
+                setattr(invoice, column, digest(getattr(invoice, field)))
 
 
 def number_conflict(error):

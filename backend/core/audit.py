@@ -23,6 +23,8 @@ def record_invoice_change(db, invoice, actor_id, action, *, increment=True, rout
     db.expire(invoice, ["items"])
     data = {}
     for column in invoice.__table__.columns:
+        if column.name in {'match_file', 'match_xml', 'match_number', 'duplicate_review'}:
+            continue  # Match ids and review notes require a fresh access check.
         value = getattr(invoice, column.name)
         if column.name in {"file_blob", "xml_blob"}:
             data[column.name + "_sha256"] = hashlib.sha256(value).hexdigest() if value else None
@@ -41,6 +43,8 @@ def record_invoice_change(db, invoice, actor_id, action, *, increment=True, rout
         data['sent_attachments'] = sent_files(sent_mail)
     if routing is not None:
         data["routing"] = routing
+    if invoice.duplicate_review and action in {'invoice.created', 'invoice.incoming_reviewed', 'duplicate.review', 'invoice.update_invoice'}:
+        data['duplicate_review'] = invoice.duplicate_review
     if cancellation is not None:
         data["cancellation"] = cancellation
     if incoming_cancellation is not None:

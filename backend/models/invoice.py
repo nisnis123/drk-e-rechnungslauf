@@ -93,6 +93,10 @@ class Invoice(Base):
     budget_control_revision = Column(Integer, nullable=False, default=1, server_default='1')
     invoice_number = Column(String(100), index=True)
     number_identity = Column(String(64), unique=True, index=True, nullable=True)
+    match_number = Column(String(64), index=True)
+    match_file = Column(String(64), index=True)
+    match_xml = Column(String(64), index=True)
+    duplicate_review = Column(JSON, nullable=True)
     description = Column(String(500))
     amount = Column(Numeric(18, 2))  # Bruttobetrag
     iban = Column(String(34), nullable=True)
@@ -127,7 +131,7 @@ class Invoice(Base):
     process_version = relationship('ProcessVersion')
 
     # --- Neue optionale Felder ---
-    invoice_date = Column(DateTime(timezone=True), nullable=True)
+    invoice_date = Column(DateTime(timezone=True), nullable=True, index=True)
     supplier_name = Column(String(255), nullable=True)
     customer_name = Column(String(255), nullable=True)
     currency = Column(String(3), nullable=True)

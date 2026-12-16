@@ -10,7 +10,11 @@ from starlette.concurrency import run_in_threadpool
 
 from core.invoice_ids import InvoiceId
 from core.document_client import process_document
-from core.security import require_permission
+from core.security import require_permission, valid_access_token, get_accessible_invoice
+from core import invoice_duplicates as duplicates
+from models.invoice import Invoice
+from models.user import User
+from models.mailbox import InboxMessage
 from core.uploads import read_document
 from schema.e_invoice import ERechnungVerarbeitungAntwort
 from schema.invoice import Invoice as InvoiceResponse, InvoiceCreate
@@ -49,10 +53,57 @@ async def api_rechnung_verarbeiten(datei: Annotated[UploadFile, File(...)]):
 
 class IncomingSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    duplicate_decision: duplicates.Decision | None = None
     invoice: InvoiceCreate
     is_supplier_credit: StrictBool = False
     reviewed: bool
     review_reason: str | None = Field(None, max_length=2000)
+
+
+@router.post('/duplicate-check')
+def duplicate_check(value: duplicates.DuplicateProbe, db: Session = Depends(get_db),
+                    claims=Depends(valid_access_token)):
+    invoice, root_id = None, None
+    hashes, sender = value.hashes, None
+    if value.invoice_id:
+        actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+        invoice = validate_invoice_access(db, value.invoice_id, actor, bool(roles_for(claims) & FINANCE_ROLES))
+        hashes = [invoice.match_file, invoice.match_xml]
+    elif value.document_id:
+        from api.inbox import document
+        row = document(db, claims, value.document_id)
+        root_id = row.related_to or row.id
+        sender = db.query(InboxMessage.sender).filter_by(id=row.message_id).scalar()
+        hashes = [row.sha256, *hashes]
+    data = duplicates.source(value.model_dump(), hashes, invoice_id=value.invoice_id, sender=sender)
+    if invoice:
+        stored = duplicates.invoice_source(invoice)
+        data.update({k: stored[k] for k in ('order', 'seller', 'lines')})
+    else:
+        from core.invoice_identity import normalized
+        data.update(lines=sorted(value.lines), order=normalized(value.order), seller=normalized(value.seller))
+    from api.inbox import documents
+    related = duplicates.inbox_matches(documents(db, claims), {0: data}, {0: root_id})
+    return {'report': duplicates.check(db, claims, data, invoice), 'documents': related.get(0, [])}
+
+
+@router.post('/invoice/{invoice_id}/duplicate-review')
+def review_duplicate(value: duplicates.Decision, request: Request,
+                     invoice: Invoice = Depends(get_accessible_invoice), claims=Depends(valid_access_token),
+                     db: Session = Depends(get_db)):
+    from core.invoice_integrity import require_open
+    require_open(invoice)
+    check_revision(invoice, request.headers.get('if-match'))
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    if not duplicates.can_review(db, claims, invoice, actor):
+        raise HTTPException(403, 'Nur die zuständige Bearbeitung darf den Treffer klären.')
+    report = duplicates.for_invoice(db, claims, invoice)
+    if not report or not report['blocked']:
+        raise HTTPException(409, 'Keine offene Dublettenprüfung. Bitte neu laden.')
+    invoice.duplicate_review = duplicates.review_value(db, actor, report, value, allow_request=True)
+    record_invoice_change(db, invoice, actor, 'duplicate.review')
+    db.commit()
+    return {'version': invoice.version}
 
 
 @router.get('/requirements')
@@ -117,6 +168,8 @@ def persist_checked(value, request, db, data, filename, invoice_id, checked):
     files["document_fields"]["is_supplier_credit"] = value.is_supplier_credit
     try:
         if invoice_id is None:
+            files['document_fields']['duplicate_review'] = duplicates.intake(
+                db, claims, actor, duplicates.from_intake(record, files), value.duplicate_decision)
             invoice = create_invoice_record(db, record, actor, global_finance, **files)
         else:
             invoice = validate_invoice_access(db, invoice_id, actor, global_finance, for_update=True)
@@ -141,6 +194,10 @@ def persist_checked(value, request, db, data, filename, invoice_id, checked):
             # Do not silently discard an unrelated separately stored XML.
             if invoice.xml_blob and files["xml_blob"] != invoice.xml_blob:
                 raise HTTPException(409, "Die separat gespeicherte XML passt nicht zum Original. Bitte den Altbeleg fachlich klären.")
+            invoice.duplicate_review = duplicates.intake(db, claims, actor,
+                duplicates.from_intake(record, files, invoice_id=invoice.id), value.duplicate_decision, invoice)
+            if (invoice.document_data or {}).get('mailbox_source_id'):
+                files['document_fields']['document_data']['mailbox_source_id'] = invoice.document_data['mailbox_source_id']
             for key, val in {**record.model_dump(exclude={"items", "budget_distribution"}), **files["document_fields"],
                              "file_blob": files["file_blob"], "xml_blob": files["xml_blob"]}.items():
                 setattr(invoice, key, val)

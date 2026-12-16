@@ -48,9 +48,14 @@ def changes(db, event):
     return changed_fields(before, after)
 
 
-def history_entry(db, item):
+def history_entry(db, item, *, visible_duplicates=frozenset()):
     from copy import deepcopy
     data = deepcopy(item.data)
+    review = data.pop('duplicate_review', None)
+    if review:
+        from core.invoice_duplicates import public_review
+        ids = set(review.get('ids', []))
+        data['duplicate_review'] = public_review(review, restricted=not ids or not ids <= visible_duplicates)
     routing = data.get('routing') or {}
     for step in routing.get('previous_workflow', []):
         step['completed_by_name'] = actor_label(db, step.get('completed_by')) if step.get('completed') else None

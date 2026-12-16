@@ -29,6 +29,7 @@ from core.security import valid_access_token, has_role, has_global_finance_acces
 from core.access import assigned_org_ids, all_org_ids
 from core.invoice_integrity import lock_invoice, require_editable, check_revision
 from core.invoice_identity import incoming_conflict
+from core import invoice_duplicates as duplicates
 from core.invoice_balance import balance, has_balance_changes, outgoing_gross
 from core.generated_invoices import outgoing_position_view
 from core.audit import record_invoice_change
@@ -218,9 +219,17 @@ def create_invoice_record(db, invoice_data, user_id, global_finance=False, *, fi
     return invoice
 
 
+class IncomingCreate(InvoiceCreate):
+    duplicate_decision: duplicates.Decision | None = None
+
+
+class IncomingUpdate(InvoiceUpdate):
+    duplicate_decision: duplicates.Decision | None = None
+
+
 @router.post("/", response_model=Invoice, status_code=status.HTTP_201_CREATED)
 def create_invoice(
-    invoice_data: InvoiceCreate, 
+    invoice_data: IncomingCreate,
     db: Session = Depends(get_db), 
     token_data: dict = Depends(valid_access_token),
     is_treasurer: bool = Depends(has_global_finance_access),
@@ -237,7 +246,12 @@ def create_invoice(
     if invoice_data.is_outgoing:
         raise HTTPException(422, "Ausgangsrechnungen bitte über die Dokumenterfassung mit automatischer Rechnungsnummer anlegen.")
     try:
-        db_invoice = create_invoice_record(db, invoice_data, user_id, is_treasurer or is_secretary)
+        from core.browser_sessions import get_configuration
+        get_configuration(db, locked=True)
+        values = invoice_data.model_dump(exclude={'duplicate_decision'})
+        review = duplicates.intake(db, token_data, user_id, duplicates.source(values), invoice_data.duplicate_decision)
+        db_invoice = create_invoice_record(db, InvoiceCreate.model_validate(values), user_id, is_treasurer or is_secretary,
+                                           document_fields={'duplicate_review': review})
         db.commit()
         db.refresh(db_invoice)
         return db_invoice
@@ -388,6 +402,13 @@ def get_invoice(
     invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer)
     from core.invoice_responsibility import context, describe
     invoice.responsibility = describe(invoice, context(db, user_id))
+    invoice.duplicate_check = duplicates.for_invoice(db, token_data, invoice)
+    if not invoice.is_outgoing and not invoice.is_self_billed:
+        from api.inbox import documents
+        invoice.duplicate_documents = duplicates.inbox_matches(documents(db, token_data),
+            {0: duplicates.invoice_source(invoice)}, {}).get(0, [])
+    if invoice.duplicate_check:
+        invoice.duplicate_check['can_review'] = duplicates.can_review(db, token_data, invoice, user_id)
     if invoice.is_outgoing or invoice.is_supplier_credit or invoice.cash_paid_amount is not None:
         invoice.current_amounts = balance(db, invoice).current_amounts(invoice)
     if invoice.is_outgoing:
@@ -416,7 +437,8 @@ def invoice_history(
         query = query.filter(AuditEvent.id < before)
     events = query.order_by(AuditEvent.id.desc()).limit(limit).all()
     from core.audit_display import history_entry
-    return {"items": [history_entry(db, item) for item in events],
+    visible_duplicates = duplicates.readable_reviews(db, token_data, events)
+    return {"items": [history_entry(db, item, visible_duplicates=visible_duplicates) for item in events],
             "next_before": events[-1].id if len(events) == limit else None}
 
 
@@ -424,7 +446,7 @@ def invoice_history(
 def update_invoice(
     request: Request,
     invoice_id: InvoiceId,
-    invoice_data: InvoiceUpdate, 
+    invoice_data: IncomingUpdate,
     db: Session = Depends(get_db), 
     token_data: dict = Depends(valid_access_token),
     is_treasurer: bool = Depends(has_global_finance_access)
@@ -434,9 +456,11 @@ def update_invoice(
     
     Berechtigung: Zugriff auf das zugehörige Budget erforderlich.
     """
+    from core.browser_sessions import get_configuration
+    get_configuration(db, locked=True)
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
     invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer, for_update=True)
-    update_data = invoice_data.model_dump(exclude_unset=True)
+    update_data = invoice_data.model_dump(exclude_unset=True, exclude={'duplicate_decision'})
     if invoice.is_outgoing and "invoice_number" in update_data and update_data["invoice_number"] != invoice.invoice_number:
         raise HTTPException(422, "Die Rechnungsnummer einer Ausgangsrechnung kann nicht geändert werden.")
     if "status" in update_data and update_data["status"] != invoice.status:
@@ -461,6 +485,10 @@ def update_invoice(
         raise HTTPException(404, "Budget nicht gefunden.")
     for key, value in update_data.items():
         setattr(invoice, key, value)
+    if not invoice.is_outgoing:
+        with db.no_autoflush:
+            invoice.duplicate_review = duplicates.intake(db, token_data, user_id,
+                duplicates.invoice_source(invoice), invoice_data.duplicate_decision, invoice)
     from core.incoming_policy import validate_intake
     validate_intake(db, invoice)
     unchanged = (new_budget_id, invoice.amount, invoice.currency, new_distribution, invoice.payment_amount) == (
@@ -530,6 +558,8 @@ def delete_invoice(
 # Alle weiteren Endpunkte mit korrekten Berechtigungen
 
 def prepare_attachment(db, invoice_id, token_data, global_finance, request):
+    from core.browser_sessions import get_configuration
+    get_configuration(db, locked=True)
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
     invoice = validate_invoice_access(db, invoice_id, user_id, global_finance, for_update=True)
     require_editable(db, invoice)
@@ -537,11 +567,15 @@ def prepare_attachment(db, invoice_id, token_data, global_finance, request):
     return invoice, user_id
 
 
-def persist_attachment(db, invoice, user_id, content, *, xml=False):
+def persist_attachment(db, invoice, user_id, content, token_data, *, xml=False):
     if xml:
         invoice.xml_blob = content
     else:
         invoice.file_blob = content
+    db.flush()
+    report = duplicates.for_invoice(db, token_data, invoice)
+    if report and report['hard']:
+        raise HTTPException(409, 'Dieses Original wurde bereits erfasst. Bitte den vorhandenen Vorgang verwenden.')
     record_invoice_change(db, invoice, user_id, "invoice.upload_invoice_xml" if xml else "invoice.upload_invoice_file")
     db.commit()
     db.refresh(invoice)
@@ -562,7 +596,7 @@ async def upload_invoice_file(
     invoice, user_id = await run_in_threadpool(prepare_attachment, db, invoice_id, token_data,
                                               is_treasurer or is_secretary, request)
     content = await read_document(file, {".pdf", ".jpg", ".jpeg", ".png"})
-    return await run_in_threadpool(persist_attachment, db, invoice, user_id, content)
+    return await run_in_threadpool(persist_attachment, db, invoice, user_id, content, token_data)
 
 
 @router.get("/{invoice_id}/file")
@@ -610,7 +644,7 @@ async def upload_invoice_xml(
     invoice, user_id = await run_in_threadpool(prepare_attachment, db, invoice_id, token_data,
                                               is_treasurer or is_secretary, request)
     content = await read_document(file, {".xml"})
-    return await run_in_threadpool(persist_attachment, db, invoice, user_id, content, xml=True)
+    return await run_in_threadpool(persist_attachment, db, invoice, user_id, content, token_data, xml=True)
 
 
 @router.get("/{invoice_id}/xml")

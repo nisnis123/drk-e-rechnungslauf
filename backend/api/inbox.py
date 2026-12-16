@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from core.invoice_ids import InvoiceId
+from core import invoice_duplicates
 from core.invoice_routing import can_route, require_route, targets, target
 from api.invoices import create_invoice_record
 from core.access import FINANCE_ROLES, finance_org_ids, roles_for, responsible_org_ids
@@ -50,11 +51,16 @@ class Ignore(Mutation):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class Clarification(Mutation):
+    reason: str = Field(min_length=10, max_length=1000)
+
+
 class Disposition(Ignore):
     kind: Literal["irrelevant", "spam", "fraud"]
 
 
 class Conversion(Mutation):
+    duplicate_decision: invoice_duplicates.Decision | None = None
     is_supplier_credit: StrictBool = False
     invoice: InvoiceCreate
     reviewed: bool = False
@@ -111,7 +117,12 @@ def info(db, token, row, *, duplicates=None, budgets=None, routing_org_ids=None,
                     bool(roles_for(token) & {"secretary", "treasurer"}) or
                     bool(budget and budget.org_unit_id in routing_org_ids))
     from core.mailbox_cases import unresolved
+    request = (row.extracted or {}).get('duplicate_request')
+    finance = bool(roles_for(token) & FINANCE_ROLES)
     return {"id": row.id, "filename": row.filename, "media_type": row.media_type, "status": row.status,
+            "duplicate_request": ({"pending": True, "can_resolve": finance,
+                "reason": request['reason'] if finance else None, "at": request['at'],
+                "actor": request['actor']} if request and row.status in {"new", "assigned"} else None),
             "error_code": row.error_code, "budget_id": row.budget_id, "budget_name": budget.name if budget else None, "invoice_id": row.invoice_id,
             "version": row.version, "created_at": row.created_at, "sha256": row.sha256,
             "buyer_reference": (row.extracted or {}).get("buyer_reference"), "duplicate_count": duplicate_count,
@@ -228,7 +239,26 @@ def list_documents(state: Literal["open", "unassigned", "all"] = "open", skip: i
             groups.append({'id': mail_id, 'subject': mail.subject if can_text else None,
                            'sender': mail.sender if can_text else None, 'imported_at': mail.imported_at,
                            'items': [item for _, item in visible_rows]})
-    return {"total": total, "items": items, 'groups': groups, "can_manage": "secretary" in roles_for(token)}
+    if rows:
+        senders = dict(db.query(InboxMessage.id, InboxMessage.sender).filter(InboxMessage.id.in_(siblings.keys())).all())
+        sources = {r.id: invoice_duplicates.mail_source(r, senders.get(r.message_id)) for r in rows if not r.error_code}
+        reports = invoice_duplicates.reports(db, token, sources)
+        other = invoice_duplicates.inbox_matches(visible, sources, {r.id: r.related_to or r.id for r in rows})
+        for item, row in zip(items, rows):
+            item['duplicate_check'] = reports.get(row.id)
+            data = sources.get(row.id, {})
+            item['comparison'] = {k: data.get(k) for k in ('invoice_number', 'supplier_name', 'invoice_date', 'amount', 'currency', 'order')}
+            item['comparison']['lines'] = len(data.get('lines', []))
+            item['duplicate_documents'] = other.get(row.id, [])
+    requests = []
+    if group_by_mail and roles_for(token) & FINANCE_ROLES:
+        requests = [dict(id=i, invoice_number=n) for i, n in db.query(Invoice.id, Invoice.invoice_number).filter(
+            Invoice.is_archived.is_(False), Invoice.duplicate_review['kind'].as_string() == 'request').order_by(Invoice.created_at)]
+        requests.extend(dict(document_id=i, filename=name) for i, name in inbox_entries(visible, 'open').filter(
+            InboxDocument.extracted['duplicate_request']['at'].as_string().is_not(None)).with_entities(
+                InboxDocument.id, InboxDocument.filename).order_by(InboxDocument.created_at))
+    return {"total": total, "items": items, 'groups': groups, "can_manage": "secretary" in roles_for(token),
+            "duplicate_requests": requests}
 
 
 @router.get("/documents/{document_id}/file")
@@ -318,6 +348,28 @@ def ignore(document_id: str, value: Ignore, request: Request, db: Session = Depe
     return info(db, token, row)
 
 
+@router.post("/documents/{document_id}/duplicate-request")
+def request_clarification(document_id: str, value: Clarification, request: Request, db: Session = Depends(get_db)):
+    """Keep the original in the inbox for finance, including manually identified scans."""
+    from core.audit_display import actor_label
+    _, token, user_id = locked_financial_context(db, request, 'invoice.write')
+    row = document(db, token, document_id, value.version)
+    rows = message_documents(db, row.message_id, locked=True)
+    group = require_bundle_open(rows, row)
+    if row.error_code or any((item.extracted or {}).get('duplicate_request') for item in group):
+        raise HTTPException(409, 'Bitte den Posteingang neu laden und die offene Klärung prüfen.')
+    if len(value.reason.strip()) < 10:
+        raise HTTPException(422, 'Bitte die Rückfrage mit mindestens zehn Zeichen begründen.')
+    now = utcnow()
+    note = dict(actor=actor_label(db, user_id), at=now.isoformat(), reason=value.reason.strip())
+    for item in group:
+        item.extracted = {**(item.extracted or {}), 'duplicate_request': note}
+        item.version, item.modified_at = item.version + 1, now
+    security_event(db, 'inbox.duplicate_requested', actor_id=user_id, target_id=row.id)
+    db.commit()
+    return {'requested': True}
+
+
 @router.post("/documents/{document_id}/invoice", status_code=201)
 async def convert(document_id: str, value: Conversion, request: Request,
                   db: Session = Depends(get_db), token=Depends(valid_access_token)):
@@ -354,6 +406,8 @@ def persist_conversion(document_id, value, request, db, content, digest, checked
     require_resolved(rows)
     group = require_bundle_open(rows, row)
     require_source_choice(db, token, row)
+    if any((item.extracted or {}).get('duplicate_request') for item in group) and not roles_for(token) & FINANCE_ROLES:
+        raise HTTPException(409, 'Die Klärung durch Sekretariat oder Kasse steht noch aus.')
     if (row.status not in {"new", "assigned"} or row.error_code or row.sha256 != digest
             or row.content != content or (row.budget_id and row.budget_id != record.budget_id)):
         raise HTTPException(409, "Das Dokument oder seine Zuordnung wurde inzwischen geändert. Bitte neu laden.")
@@ -368,6 +422,9 @@ def persist_conversion(document_id, value, request, db, content, digest, checked
         files = checked.persistence(value.review_reason, record)
         files['document_fields']['is_supplier_credit'] = value.is_supplier_credit
         files['document_fields']['document_data']['mailbox_source_id'] = row.id
+        sender = db.query(InboxMessage.sender).filter_by(id=row.message_id).scalar()
+        files['document_fields']['duplicate_review'] = invoice_duplicates.intake(
+            db, token, user_id, invoice_duplicates.from_intake(record, files, sender=sender), value.duplicate_decision)
         invoice = create_invoice_record(db, record, user_id, bool(roles_for(token) & {"secretary", "treasurer"}), **files)
         for item in group:
             item.invoice_id, item.budget_id = invoice.id, invoice.budget_id
@@ -412,6 +469,8 @@ def finish_preview(document_id, value, request, db, checked):
     from core.incoming_check_cache import pack, unpack
     if unpack(row.check_cache, row.content, row.filename) is None:
         row.check_cache = pack(checked)
+    if checked.pdf_hints:
+        row.extracted = {**(row.extracted or {}), 'pdf_hints': checked.pdf_hints}
     db.commit()
     return checked.preview()
 

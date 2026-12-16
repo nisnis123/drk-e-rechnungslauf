@@ -136,7 +136,13 @@ class IncomingPersistenceTests(unittest.TestCase):
         invoice_id = first.json()['id']
         withdrawn = self.client.delete(f'/api/v1/invoices/{invoice_id}', headers=self.headers())
         self.assertEqual(withdrawn.status_code, 204, withdrawn.text)
-        retried = self.create()
+        self.assertEqual(self.create().status_code, 409)
+        preview = self.upload_preview(self.data)
+        report = self.client.post(self.path + '/duplicate-check', headers=self.headers(),
+            json={**preview['suggested'], **self.value['invoice'], 'hashes': preview['original_hashes']}).json()['report']
+        self.assertEqual(report['matches'][0]['status'], 'rejected')
+        retried = self.create(value={**self.value, 'duplicate_decision': dict(kind='retry',
+            fingerprint=report['fingerprint'], reason='Zurückgezogenen Beleg erneut geprüft.')})
         self.assertEqual(retried.status_code, 201, retried.text)
         self.assertNotEqual(retried.json()['id'], invoice_id)
         with database.SessionLocal() as db:

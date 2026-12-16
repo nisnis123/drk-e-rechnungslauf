@@ -23,6 +23,7 @@ from workflows.action_validaton_utils import ActionValidationUtils
 from workflows.approval_policy import payment_permission
 from workflows.labels import action_label
 from core.access import roles_for
+from core.invoice_duplicates import require_cleared
 from core import budget_distribution as distribution
 from core.invoice_balance import balance, finalize_legacy_payment, reminder_balance, REMINDERS
 
@@ -408,6 +409,7 @@ def process_next_step(
             manual_delivery=command.manual_delivery, payment_date=command.payment_date
         )
         executor.validate_action()
+        require_cleared(db, token_data, invoice)
         if next_step.step_id in MAIL_STEPS and command.manual_delivery is None:
             # Recheck under the same lock as the outbox, even for default mail
             # content or an unchanged address from a previously opened dialog.
@@ -494,6 +496,7 @@ def mark_invoice_as_paid(
         allowed, reason = payment_permission(db, invoice, user_id)
         if not allowed:
             raise HTTPException(409, reason)
+        require_cleared(db, token_data, invoice)
 
         max_position = db.query(func.max(WorkflowModel.step_position))\
                         .filter_by(invoice_id=invoice.id).scalar() or 0
