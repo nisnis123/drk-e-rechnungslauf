@@ -18,6 +18,20 @@ def limits(validation=False):
         resource.setrlimit(key, (value, value))
 
 
+def pdf_hints(data):
+    """Best-effort native text, bounded and isolated. Never run OCR or a model here."""
+    from core.pdf_hints import labeled_fields
+    try:
+        Path('input.pdf').write_bytes(data)
+        subprocess.run(['pdftotext', '-f', '1', '-l', '2', '-layout', '-enc', 'UTF-8',
+                        'input.pdf', 'hints.txt'], check=True, timeout=4,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with Path('hints.txt').open('rb') as text:
+            return labeled_fields(text.read(65536).decode('utf-8', errors='replace'))
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+
 def ocr(data, force):
     import pikepdf
     from core.einvoice_extract import check_pdf
@@ -88,6 +102,8 @@ def main():
             result = extract_xml(data)
         elif mode == "pdf":
             result = extract_pdf(data)
+            if not result.get('metadaten'):
+                result['pdf_hints'] = pdf_hints(data)
         elif mode in {"ocr", "force_ocr"} and data.startswith(b"%PDF-"):
             result = ocr(data, mode == "force_ocr")
         else:

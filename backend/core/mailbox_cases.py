@@ -48,6 +48,9 @@ def match(left, right):
     if not structured(left) or not structured(right):
         return None
     a, b = (left.extracted or {})['metadata'], (right.extracted or {})['metadata']
+    from core.duplicate_lines import line_keys
+    if line_keys(a) != line_keys(b):
+        return None  # Divergent line items need explicit review even at equal totals.
     required = {'rechnungsnummer': 'Rechnungsnummer', 'rechnungsdatum': 'Rechnungsdatum',
                 'waehrung': 'Währung', 'lieferant_name': 'Lieferant', 'kunde_name': 'Empfänger'}
     for key in required:

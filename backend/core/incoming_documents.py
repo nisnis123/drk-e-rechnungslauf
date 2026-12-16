@@ -72,6 +72,7 @@ class IncomingDocument:
     metadata: dict
     report: dict
     kind: str | None
+    pdf_hints: dict | None = None
 
     @property
     def structured(self):
@@ -81,8 +82,12 @@ class IncomingDocument:
         return suggested_fields(self.metadata)
 
     def preview(self):
+        from core.duplicate_lines import line_keys
         return {"filename": self.filename, "pruefbericht": self.report,
-                "suggested": self.suggested(), "structured": self.structured,
+                "line_keys": line_keys(self.metadata),
+                "original_hashes": sorted({hashlib.sha256(blob).hexdigest() for blob in (self.original, self.xml) if blob}),
+                "suggested": self.suggested() or self.pdf_hints or {}, "structured": self.structured,
+                "pdf_hints": self.pdf_hints,
                 "direct_debit_hint": direct_debit_hint(self.metadata),
                 "document_type": self.metadata.get("dokumenttyp"),
                 "metadata": self.metadata,
@@ -220,7 +225,7 @@ async def check_incoming(data, filename):
         ):
             raise ValueError()
         return IncomingDocument(data, safe_filename(filename, suffix), suffix, xml, metadata, report,
-                                result.get("erkannter_typ"))
+                                result.get("erkannter_typ"), result.get('pdf_hints') if suffix == '.pdf' and not xml else None)
     except (ValidationError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Ungültige Antwort der Dokumentverarbeitung.") from None
 
