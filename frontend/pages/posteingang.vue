@@ -128,6 +128,7 @@ interface MailboxAction { target: string; state: string; error_code?: string; pa
 interface Message { id: string; subject: string; sender: string | null; status: string; error_code: string | null; imported_at: string; preview_text?: string; version: number; can_dispose?: boolean; disposition_reason?: string; mailbox_action?: MailboxAction }
 const mailSender = ref<string | null>(null);
 const { can } = useAccess(); const canManage = computed(() => can('inbox.manage'));
+const menu = useNavigationUpdates();
 const route = useRoute();
 const documentId = computed(() => typeof route.query.document === 'string' ? route.query.document : undefined);
 const { requirements, fieldErrors, loadRequirements, required, validate, apiError } = useIncomingRequirements();
@@ -233,9 +234,13 @@ async function load() {
     const result = await $fetch<{ items: Message[]; total: number; pending_actions: number; failed_actions: number }>(base + '/messages', { query: { skip: skip.value, state: messageState.value } });
     messages.value = result.items; total.value = result.total; pendingActions.value = result.pending_actions; failedActions.value = result.failed_actions; return;
   }
+  const query = { group_by_mail: true, skip: skip.value, state: documentId.value ? 'all' : state.value, document_id: documentId.value };
   const results = await Promise.allSettled([
-    $fetch<{ items: Document[]; total: number; groups: MailGroup[] }>(base + '/documents', { query: { group_by_mail: true, skip: skip.value, state: documentId.value ? 'all' : state.value, document_id: documentId.value } })
-      .then(result => { docs.value = result.items; mailGroups.value = result.groups; total.value = result.total; }),
+    $fetch<{ items: Document[]; total: number; groups: MailGroup[] }>(base + '/documents', { query })
+      .then(result => {
+        docs.value = result.items; mailGroups.value = result.groups; total.value = result.total;
+        if (query.state === 'open' && !query.document_id) menu.update({ inbox: result.total });
+      }),
     canManage.value ? loadReturned() : Promise.resolve(),
   ]);
   for (const result of results) if (result.status === 'rejected') throw result.reason;
@@ -286,14 +291,21 @@ async function resolveAttachments(assignments: Record<string, string>) {
   await perform(async () => {
     const result = await $fetch<InboxBundle>(base + '/documents/' + selected.value!.id + '/bundle', {
       method: 'PUT', body: { versions: attachmentBundle.value!.versions, assignments }, retry: 0 });
+    menu.refresh();
     next = result.document;
   }, 'Anhänge werden zugeordnet …');
   if (next) { await open(next, true); notice.value = 'Anhänge zugeordnet. Bitte die Rechnungsdaten prüfen und den Vorgang erfassen.'; }
 }
-async function assignmentDone() { selected.value = null; await perform(load); notice.value = 'Zuordnung gespeichert. Die zuständige Stelle kann das Dokument jetzt bearbeiten.'; }
+async function reloadAfterChange() {
+  selected.value = null;
+  // Filtered lists and message details do not contain the overall open count.
+  if (section.value !== 'documents' || state.value !== 'open' || documentId.value) menu.refresh();
+  await load();
+}
+async function assignmentDone() { await perform(reloadAfterChange); notice.value = 'Zuordnung gespeichert. Die zuständige Stelle kann das Dokument jetzt bearbeiten.'; }
 function ignore() { return perform(async () => {
-  await $fetch(base + '/documents/' + selected.value!.id + '/ignore', { method: 'POST', body: { version: selected.value!.version, reason: ignoreReason.value } });
-  selected.value = null; await load(); notice.value = 'Dokument mit Begründung zurückgestellt.';
+  await $fetch(base + '/documents/' + selected.value!.id + '/ignore', { method: 'POST', retry: 0, body: { version: selected.value!.version, reason: ignoreReason.value.trim() } });
+  await reloadAfterChange(); notice.value = 'Dokument mit Begründung zurückgestellt.';
 }); }
 function distributionChanged() {
   delete fieldErrors.value.budget_distribution;
@@ -318,6 +330,7 @@ async function convert() {
     invoice_date: invoice.invoice_date ? invoice.invoice_date + 'T00:00:00' : null, due_date: invoice.due_date ? invoice.due_date + 'T00:00:00' : null,
     budget_id: budgetId.value, is_outgoing: false, payment_method: kind.value === 'credit' ? 'transfer' : paymentMethod.value, extraction_source: 'mailbox_reviewed',
     budget_distribution: multipleBudgets.value ? distributionPayload(budgetDistribution.value) : null } } });
+  menu.refresh();
   setProgress('Rechnung gespeichert. Ansicht wird geöffnet …');
   await navigateTo('/rechnungen/RechnungseingangEinzelansicht?id=' + result.invoice_id);
 }, 'Original wird geprüft und Rechnung gespeichert …'); }
@@ -326,7 +339,7 @@ function disposeMessage() { return perform(async () => {
   const message = currentMessage.value!;
   await $fetch(base + '/messages/' + message.id + '/disposition', { method: 'POST', retry: 0,
     body: { version: message.version, kind: disposition.value, reason: dispositionReason.value } });
-  mailDialog.value?.close(); currentMessage.value = null; selected.value = null; await load();
+  mailDialog.value?.close(); currentMessage.value = null; await reloadAfterChange();
   notice.value = disposition.value === 'irrelevant' ? 'Nachricht als irrelevant abgeschlossen. Das externe Postfach bleibt unverändert.' : 'Nachricht abgeschlossen. Das Verschieben nach „Spam“ ist vorgemerkt.';
 }); }
 function retryMove() { return perform(async () => {

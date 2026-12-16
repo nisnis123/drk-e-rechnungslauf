@@ -90,6 +90,50 @@ class MailboxTests(TestCase):
         with self.sessions() as db:
             return message_id, db.query(InboxDocument).filter_by(message_id=message_id).one().id
 
+    def test_navigation_counts_only_visible_open_mails_once_and_does_not_extend_idle_sessions(self):
+        from models.identity import BrowserSession
+        url = "/api/v1/workspace/counts"
+        self.assertEqual(self.client.get(url).status_code, 403)  # Administration alone has no finance access.
+        message_id, original_id = self.imported()
+        member_id = self.local_session(roles=[], username="member", subject="member")
+        with self.sessions() as db:
+            db.add(UserOrgUnit(user_id=member_id, org_unit_id=1, responsible=False))
+            original = db.get(InboxDocument, original_id)
+            for index, (budget, status, related) in enumerate([
+                (1, "assigned", None), (1, "assigned", None), (1, "assigned", original_id),
+                (2, "assigned", None), (1, "converted", None), (1, "ignored", None),
+            ]):
+                db.add(InboxDocument(id=str(uuid4()), message_id=message_id, filename=f"demo-{index}.pdf",
+                    media_type=original.media_type, sha256=original.sha256, content=original.content,
+                    created_at=original.created_at, modified_at=original.modified_at,
+                    budget_id=budget, status=status, related_to=related))
+            db.commit()
+            last_seen = {s.token_hash: s.last_seen_at for s in db.query(BrowserSession)}
+        self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 1})
+        with self.sessions() as db:
+            self.assertEqual({s.token_hash: s.last_seen_at for s in db.query(BrowserSession)}, last_seen)
+            db.query(InboxDocument).filter_by(budget_id=1, status="assigned", related_to=None).update({"status": "ignored"})
+            db.commit()
+        self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 0})
+        with self.sessions() as db:
+            db.query(UserOrgUnit).filter_by(user_id=member_id).delete()
+            db.commit()
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.local_session(roles=["secretary"], username="secretary", subject="secretary")
+        self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 1})
+
+    def test_navigation_count_disappears_after_last_inbox_case_is_closed(self):
+        _, doc_id = self.imported()
+        self.local_session(roles=["secretary"], username="secretary", subject="secretary")
+        url = "/api/v1/workspace/counts"
+        self.assertEqual(self.client.get(url).json()["inbox"], 1)
+        self.assertEqual(self.client.get(INBOX + "/documents?group_by_mail=true").json()["total"], 1)
+        self.assertEqual(self.client.get(url).json()["inbox"], 1)
+        response = self.client.post(f"{INBOX}/documents/{doc_id}/ignore", headers=self.origin,
+                                    json={"version": 1, "reason": "Synthetic test case"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.get(url).json()["inbox"], 0)
+
     def test_admin_redacts_secrets_and_activation_requires_current_successful_test(self):
         result = self.request("put", "/candidate", mailbox=self.input.model_dump(mode="json"))
         self.assertEqual(result.status_code, 200, result.text)

@@ -165,27 +165,37 @@ def invoice_message_text(invoice_id: InvoiceId, db: Session = Depends(get_db), t
     return message_text(db, row.message_id) if row else None
 
 
+def inbox_entries(visible, state):
+    query = visible.filter(InboxDocument.related_to.is_(None))
+    if state != "all":
+        query = query.filter(InboxDocument.status.notin_(["converted", "ignored"]))
+    if state == "unassigned":
+        query = query.filter(InboxDocument.budget_id.is_(None))
+    return query
+
+
+def open_mail_count(db, token):
+    visible = documents(db, token, read_escalations=True)
+    return inbox_entries(visible, "open").with_entities(func.count(func.distinct(InboxDocument.message_id))).scalar()
+
+
 @router.get("/documents")
 def list_documents(state: Literal["open", "unassigned", "all"] = "open", skip: int = Query(0, ge=0),
                    limit: int = Query(25, ge=1, le=100), db: Session = Depends(get_db),
                    token=Depends(valid_access_token), document_id: str | None = Query(None, max_length=36),
                    group_by_mail: bool = False):
     visible = documents(db, token, read_escalations=True)
-    query = visible.filter(InboxDocument.related_to.is_(None))
+    query = inbox_entries(visible, state)
     if document_id:
         linked = visible.with_entities(InboxDocument.related_to).filter(InboxDocument.id == document_id).first()
         query = query.filter(InboxDocument.id == (linked.related_to if linked and linked.related_to else document_id))
-    if state != "all":
-        query = query.filter(InboxDocument.status.notin_(["converted", "ignored"]))
-    if state == "unassigned":
-        query = query.filter(InboxDocument.budget_id.is_(None))
-    total = query.count()
     if group_by_mail:
         mail_query = query.with_entities(InboxDocument.message_id, func.min(InboxDocument.created_at).label('first_at')).group_by(InboxDocument.message_id)
         total = mail_query.count()
         mail_ids = [r.message_id for r in mail_query.order_by(func.min(InboxDocument.created_at), InboxDocument.message_id).offset(skip).limit(limit)]
         rows = query.filter(InboxDocument.message_id.in_(mail_ids)).options(defer(InboxDocument.content)).order_by(InboxDocument.created_at, InboxDocument.id).all()
     else:
+        total = query.count()
         rows = query.options(defer(InboxDocument.content)).order_by(InboxDocument.created_at, InboxDocument.id).offset(skip).limit(limit).all()
     # Scope duplicates to the same authorized query, including other pages and
     # statuses. Resolve display data once per request, never cache permissions.

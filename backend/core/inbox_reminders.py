@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import defer
 
 from core.browser_sessions import utcnow
-from core.org_memberships import responsible_users
+from core.org_memberships import responsible_in, responsible_users
 from models.budget import Budget
 from models.mailbox import InboxDocument, InboxMessage
 from models.organizational_unit import OrganizationalUnit
@@ -71,6 +71,8 @@ def board_portfolios(tasks, now):
 
 def escalated_document_ids(db, user_id, *, now=None):
     """Read-only overview, available only while this board has a due escalation."""
-    if user_id is None:
+    # Avoid loading the entire reminder queue for non-board users on every menu refresh.
+    roots = db.query(OrganizationalUnit.id).filter_by(parent_id=None, is_archived=False)
+    if user_id is None or not responsible_in(db, user_id, roots):
         return set()
     return {task.document.id for task in board_portfolios(open_inbox_tasks(db), now or utcnow()).get(user_id, [])}

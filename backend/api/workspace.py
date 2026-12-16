@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from core.access import access_summary
@@ -13,6 +13,23 @@ from models.mailbox import MailboxConfiguration
 
 
 router = APIRouter(prefix="/workspace", tags=["workspace"])
+
+
+def background_poll(request: Request):
+    # Automatic menu refreshes are not user activity, even in a visible tab.
+    request.state.background_poll = True
+
+
+@router.get("/counts", dependencies=[Depends(background_poll)])
+def navigation_counts(db: Session = Depends(get_db), token: dict = Depends(valid_access_token)):
+    from api.inbox import open_mail_count
+    from core.workspace import build_workspace
+
+    access = access_summary(db, token)
+    if "invoice.read" not in access["permissions"]:
+        raise HTTPException(403, "Keine Berechtigung für diese Funktion.")
+    tasks = build_workspace(db, token, access, tasks_only=True)["tasks"]["counts"]["all"]
+    return {"tasks": tasks, "inbox": open_mail_count(db, token)}
 
 
 @router.get("")
@@ -28,7 +45,6 @@ def overview(db: Session = Depends(get_db), token: dict = Depends(valid_access_t
         result["mailbox_configured"] = bool(mailbox and mailbox.active)
         from models.process import ProcessHead, ProcessVersion
         from processes.store import require_verified
-        from fastapi import HTTPException
         current = db.get(ProcessHead, 1)
         result['process_ready'] = False
         if current and current.active_id:

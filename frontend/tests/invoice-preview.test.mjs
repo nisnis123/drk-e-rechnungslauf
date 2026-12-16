@@ -126,8 +126,8 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
     if (specifier === './types') return { statusDisplayMap: {}, getStatusClass: () => '' };
     return require(specifier);
   };
-  new Function('require', 'exports', 'ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useRoute', 'useAccess', 'useApi', compiled)(
-    resolve, page, ref, computed, watch, onServerPrefetch, onBeforeUnmount,
+  new Function('require', 'exports', 'ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useNavigationUpdates', 'useRoute', 'useAccess', 'useApi', compiled)(
+    resolve, page, ref, computed, watch, onServerPrefetch, onBeforeUnmount, () => ({ refresh() {} }),
     () => ({ query: { id: invoiceId, ...query } }), () => ({ can: permission => writable && permission === 'invoice.write' }), () => ({ get: async () => ({ rows:[], budgets:[], history:[], pending:false, ready:false, rejection:null }) }));
   const app = createSSRApp(page.default, { outgoing });
   app.component('NuxtLink', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) });

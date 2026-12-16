@@ -216,6 +216,7 @@ import OutgoingInvoicePositions from './OutgoingInvoicePositions.vue';
 const props = defineProps<{ outgoing: boolean }>();
 const route = useRoute();
 const access = useAccess();
+const menu = useNavigationUpdates();
 const mailSender = ref<string | null>(null);
 const ruleDialog = ref<{ start: () => void }>();
 const canCreateRule = computed(() => {
@@ -306,6 +307,8 @@ const detailFields = computed(() => {
   ].filter(field => !nonEInvoice.value || hasDetailValue(field.value));
 });
 async function load() {
+  // Workflow changes reload the current invoice without navigating away.
+  if (invoice.value) menu.refresh();
   const ticket = ++generation;
   loading.value = true; error.value = ''; budgetError.value = ''; workflowError.value = ''; started.value = true;
   budget.value = null; nextStep.value = null;

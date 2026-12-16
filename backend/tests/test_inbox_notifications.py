@@ -158,7 +158,11 @@ class InboxNotificationTests(TestCase):
 
     def test_reading_does_not_reset_timer_and_access_closes_when_escalation_is_resolved(self):
         old, young = self.incoming(days=7), self.incoming(days=1)
+        def menu_count():
+            return self.client.get('/api/v1/workspace/counts', headers=self.headers('admin', [])).json()['inbox']
+
         with patch('core.inbox_reminders.utcnow', return_value=self.now):
+            self.assertEqual(menu_count(), 2)
             self.assertEqual(self.listing(young).json()['total'], 1)
             self.assertEqual(self.listing(old).json()['total'], 1)
             with database.SessionLocal() as db:
@@ -166,6 +170,7 @@ class InboxNotificationTests(TestCase):
                 db.get(InboxDocument, old).status = 'ignored'
                 db.commit()
             self.assertEqual(self.listing(young).json()['total'], 0)
+            self.assertEqual(menu_count(), 0)
             self.assertEqual(self.listing(old).json()['total'], 0)
             self.assertEqual(self.client.get(BASE + f'/documents/{young}/file',
                 headers=self.headers('admin', [])).status_code, 404)
