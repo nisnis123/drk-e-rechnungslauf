@@ -14,6 +14,7 @@ export interface InvoiceOverview {
 }
 
 export interface InvoiceUpdate {
+  duplicate_decision?: import('~/utils/invoiceDuplicates').DuplicateDecision | null;
   invoice_number?: string;
   description?: string;
   amount?: number;
@@ -83,6 +84,8 @@ export interface OutgoingPositions {
 }
 
 export interface Invoice {
+  duplicate_check?: import('~/utils/invoiceDuplicates').DuplicateReport | null;
+  duplicate_documents?: import('~/utils/invoiceDuplicates').DuplicateHit[];
   is_self_billed?: boolean;
   is_supplier_credit?: boolean;
   expense_reduction?: boolean;

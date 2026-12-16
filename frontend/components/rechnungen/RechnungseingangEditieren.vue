@@ -46,6 +46,9 @@
   
         <!-- Form -->
         <form v-else class="p-5 space-y-6" @submit.prevent="handleSubmit">
+          <RechnungenDuplicateNotice
+            v-model="duplicates.decision" :report="duplicates.report" :documents="duplicates.documents"
+            :pending="duplicates.pending" :failed="duplicates.failed" @refresh="duplicates.refresh" />
           <!-- E-Rechnung Info Banner wenn Daten extrahiert wurden -->
           <div
 v-if="invoiceData.extraction_source && invoiceData.extraction_source !== 'manual'"
@@ -539,6 +542,7 @@ v-if="invoiceData.extraction_source && invoiceData.account_name"
 <script setup lang="ts">
 import { intakeLabels, validateIncoming } from '~/utils/incomingValidation';
 import { ref, computed, onMounted, watch } from 'vue';
+import { duplicateInput } from '~/utils/invoiceDuplicates';
 import { useRouter } from 'vue-router';
 import { useInvoiceService } from '~/services/invoiceService';
 import type { InvoiceUpdate } from '~/services/invoiceService';
@@ -606,8 +610,11 @@ const invoiceData = ref({
   notes: ''
 });
 
+const duplicates = useDuplicateCheck(() => invoiceData.value.invoice_number
+  ? duplicateInput(invoiceData.value, null, { invoice_id: props.invoiceId }) : null);
 const isValid = computed(() => {
   return !!(
+    !duplicates.blocked &&
     invoiceData.value.invoice_number &&
     invoiceData.value.description &&
     invoiceData.value.amount > 0 &&
@@ -735,6 +742,7 @@ async function loadInvoice() {
 }
 
 async function handleSubmit() {
+  if (duplicates.blocked) return;
   captureErrors.value = validateIncoming(invoiceData.value as unknown as Record<string, unknown>, capturePolicy.value?.required_fields || []);
   if (!capturePolicy.value || Object.keys(captureErrors.value).length) { showNotification('Bitte die angegebenen Pflichtfelder und die IBAN prüfen.', 'error'); return; }
 
@@ -746,6 +754,7 @@ async function handleSubmit() {
   isSubmitting.value = true;
   try {
     const updateData: InvoiceUpdate = {
+      duplicate_decision: duplicates.decision,
       invoice_number: invoiceData.value.invoice_number,
       description: invoiceData.value.description,
       amount: invoiceData.value.amount,

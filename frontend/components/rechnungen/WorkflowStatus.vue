@@ -28,6 +28,7 @@
       <div v-else-if="error" class="error-box" role="alert">{{ error }} <button type="button" class="secondary-button" @click="loadWorkflowData">Erneut laden</button></div>
       <p v-else-if="!workflowSteps.length" class="workflow-empty">Für diesen Vorgang sind keine Prozessschritte hinterlegt.</p>
       <template v-else>
+        <p v-if="duplicateBlocked && !closed" class="error-box" role="status">Dublettenprüfung offen. Freigabe und Zahlung sind bis zur Klärung gesperrt.</p>
         <p v-if="budgetControlError" class="error-box" role="alert">{{ budgetControlError }} <button type="button" class="secondary-button" @click="emit('status-changed')">Neu laden</button></p>
         <p v-if="correctionError" class="error-box" role="alert">Korrekturen und Zahlungen konnten nicht geladen werden. <button type="button" class="secondary-button" @click="loadCorrections">Neu laden</button></p>
         <div v-if="nextStepInfo.cancelled" class="workflow-cancellation" role="status">
@@ -109,7 +110,7 @@
               <template v-if="isCurrentStep(row.step) && !row.step.budget_control">
                 <p v-if="blockedActionReason" class="workflow-action-notice" role="status"><AppIcon name="clock" />{{ blockedHint }}</p>
                 <RechnungenInvoiceSettlementForm
-                  v-if="creditPayment && corrections?.can_record_payment && !budgetControlError && !closed"
+                  v-if="creditPayment && corrections?.can_record_payment && !budgetControlError && !closed && !duplicateBlocked"
                   :key="invoiceId + ':' + version + ':' + corrections.balance.outstanding"
                   :invoice-id="invoiceId" :version="version" :currency="currency" :maximum="corrections.balance.outstanding"
                   :document-date="documentDate" :budget-start-date="budgetStartDate"
@@ -130,7 +131,7 @@
                 type="button" class="draft-button" :disabled="isExecuting || returning" @click="openDraft(version)">
                 <AppIcon name="undo" />Zurück zum Entwurf
               </button>
-              <BudgetInvoiceControl v-if="row.step.budget_control && isCurrentStep(row.step) && budgetControl" :invoice-id="invoiceId" :control="budgetControl" @updated="budgetDecisionChanged" />
+              <BudgetInvoiceControl v-if="row.step.budget_control && isCurrentStep(row.step) && budgetControl" :invoice-id="invoiceId" :control="budgetControl" :duplicate-blocked="duplicateBlocked" @updated="budgetDecisionChanged" />
             </div>
           </li>
           </template>
@@ -255,6 +256,7 @@ const cancellationBase = computed(() => `/api/v1/workflows/invoice/${props.invoi
 
 // Props
 const props = defineProps<{
+  duplicateBlocked?: boolean;
   invoiceId: string;
   invoiceNumber: string;
   documentDate?: string;
@@ -448,7 +450,7 @@ const primaryButtonAction = computed(() => {
     };
   }
   if (isGenericExecuteStep.value) {
-    const disabled = isExecuting.value || !nextStepInfo.value.canExecute || !!dateError.value;
+    const disabled = !!props.duplicateBlocked || isExecuting.value || !nextStepInfo.value.canExecute || !!dateError.value;
     return {
       label: isExecuting.value
         ? "Wird verarbeitet..."
@@ -464,7 +466,7 @@ const primaryButtonAction = computed(() => {
     };
   }
   if (!props.outgoing && nextStepInfo.value.canComplete) {
-    const disabled = isCompleting.value || !nextStepInfo.value.canComplete || !!dateError.value;
+    const disabled = !!props.duplicateBlocked || isCompleting.value || !nextStepInfo.value.canComplete || !!dateError.value;
     return {
       label: isCompleting.value
         ? "Wird abgeschlossen..."
@@ -704,6 +706,7 @@ const handleExecuteNextStep = async () => {
   } catch (e) {
     const errorMessage =
       (e as Error)?.message || "Fehler beim Ausführen des nächsten Schritts";
+    if (errorMessage.includes('Dublette')) emit('status-changed');
     showNotification(errorMessage, "error");
   } finally {
     isExecuting.value = false;
@@ -724,6 +727,7 @@ const handleCompleteWorkflow = async () => {
   } catch (e) {
     const errorMessage =
       (e as Error)?.message || "Fehler beim Abschließen des Workflows";
+    if (errorMessage.includes('Dublette')) emit('status-changed');
     showNotification(errorMessage, "error");
   } finally {
     isCompleting.value = false;
@@ -792,6 +796,7 @@ onBeforeUnmount(() => {
 
 .workflow-header { position: relative; padding-inline-end: 70px; }
 .workflow-empty.awaiting-budget { padding: 18px 22px; }
+.workflow-content > .error-box { margin-bottom: 18px; }
 .workflow-menu { position: absolute; inset-block-start: 14px; inset-inline-end: 16px; z-index: 5; }
 .workflow-menu-trigger { display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: transparent; cursor: pointer; border-radius: 8px; }
 .workflow-menu-trigger:hover, .workflow-menu-trigger[aria-expanded=true] { background: var(--surface-subtle); }

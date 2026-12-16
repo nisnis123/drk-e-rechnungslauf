@@ -13,6 +13,7 @@ export interface HistoryEntry {
   changes: { field: string; label: string; before: unknown; after: unknown }[];
   data: {
     sent_attachments?: string[];
+    duplicate_review?: { kind: string; actor: string; reason?: string | null };
     version?: number; invoice_number?: string; amount?: string; currency?: string;
     budget_id?: number | null; status?: string; action_comment?: string;
     budget_control?: { reason: string };
@@ -27,6 +28,7 @@ export interface HistoryEntry {
   };
 }
 const titles: Record<string, string> = {
+  'duplicate.review': 'Dublettenprüfung dokumentiert',
   'workflow.BUDGET_APPROVAL': 'Rechnung freigegeben',
   'workflow.LEAD_APPROVAL': 'Leitungsfreigabe erteilt',
   'workflow.MARK_AS_PAID': 'Zahlung bestätigt', 'workflow.paid': 'Zahlung bestätigt',
@@ -66,6 +68,7 @@ export function historyComments(event: HistoryEntry) {
   return [
     { label: 'Versendete Anhänge', text: event.data.sent_attachments?.join(' · ') },
     { label: 'Kommentar', text: event.data.action_comment },
+    { label: 'Dublettenprüfung', text: event.data.duplicate_review?.reason },
     { label: 'Begründung', text: event.data.budget_control?.reason },
     { label: 'Begründung der Zuordnung', text: event.data.routing?.reason },
     { label: 'Begründung des Quellenwechsels', text: event.data.document_data?.source_change?.reason },

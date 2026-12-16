@@ -35,6 +35,11 @@
           <div><dt>{{ pendingDispatch ? 'Zahlungsfrist' : 'Fällig am' }}</dt><dd>{{ pendingDispatch ? invoice.dispatch_data ? invoice.dispatch_data.payment_days + ' Tage ab Versand' : 'Wird beim Versand berechnet' : invoiceDate(invoice.due_date) }}</dd></div>
         </dl>
         <RechnungenIncomingCorrections v-if="!outgoing" :corrections="invoice.source_corrections" />
+        <RechnungenDuplicateNotice
+          v-if="!outgoing" :key="'duplicates-' + invoice.id + ':' + invoice.version"
+          :report="invoice.duplicate_check" :documents="invoice.duplicate_documents"
+          :current="{ supplier_name: invoice.supplier_name, invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date, amount: String(invoice.amount), currency: invoice.currency }"
+          :invoice-id="invoice.id" :version="invoice.version" :stage="nextStep?.step_id" :closed="invoiceClosed(invoice)" @refresh="load" />
         <p v-if="!outgoing && invoice.payment_method === 'direct_debit'" class="notice"><strong>Lastschrift – keine Überweisung tätigen.</strong> {{ invoice.status === 'rejected' ? invoice.direct_debit_blocked_at ? 'Die Lastschriftsperre wurde bestätigt.' : 'Rechnung abgelehnt: Die Kasse muss die Lastschrift blockieren.' : invoice.is_paid ? 'Der Einzug wurde als bezahlt bestätigt.' : 'Der Lieferant zieht den Betrag automatisch ein. Die Freigabe bestätigt noch keinen erfolgten Einzug.' }}</p>
         <section v-if="!outgoing && invoice.payment_method === 'direct_debit' && invoice.status === 'rejected' && !invoice.direct_debit_blocked_at" class="notice" aria-label="Lastschrift blockieren">
           <h2>Lastschrift blockieren</h2><p>Die Sperre bei der Bank beziehungsweise beim Lieferanten veranlassen und anschließend hier bestätigen.</p>
@@ -58,7 +63,8 @@
       <div class="detail-columns">
         <section class="workflow-section" aria-label="Prüfung und Freigabe">
           <WorkflowStatus
-            :key="invoice.id + ':' + invoice.version" :invoice-id="invoice.id" :invoice-number="invoice.invoice_number || ''" :version="invoice.version"
+            :key="invoice.id + ':' + invoice.version"
+            :duplicate-blocked="invoice.duplicate_check?.blocked" :invoice-id="invoice.id" :invoice-number="invoice.invoice_number || ''" :version="invoice.version"
             :can-create-rule="canCreateRule" :document-date="invoice.invoice_date"
             :budget-start-date="budget?.start_date" :awaiting-budget="!invoice.budget_id"
             :incoming-edit-link="!outgoing && canEdit ? editLink : undefined" :supplier-credit="invoice.is_supplier_credit"

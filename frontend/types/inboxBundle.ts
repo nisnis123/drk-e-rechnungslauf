@@ -1,5 +1,9 @@
 import type { DocumentValidationReport } from './documentValidation';
 export interface InboxDocument {
+  duplicate_request?: { pending: boolean; can_resolve: boolean; reason?: string; actor: string; at: string };
+  duplicate_check?: import('../utils/invoiceDuplicates').DuplicateReport | null;
+  duplicate_documents?: import('../utils/invoiceDuplicates').DuplicateHit[];
+  comparison?: import('../utils/invoiceDuplicates').Comparison;
   rule_conflict?: boolean;
   can_reassign: boolean; read_only?: boolean; ai_assignment?: { status: string; decision?: { reason: string } }; last_assignment?: { reason: string };
   id: string; filename: string; media_type: string; status: string; error_code: string | null; budget_id: number | null;

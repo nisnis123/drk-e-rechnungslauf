@@ -11,6 +11,7 @@ import * as outgoingDocument from '../services/outgoingDocument.ts';
 import * as outgoingAmounts from '../utils/outgoingAmounts.ts';
 import * as incomingValidation from '../utils/incomingValidation.ts';
 import * as incomingCorrections from '../utils/incomingCorrections.ts';
+import * as invoiceDuplicates from '../utils/invoiceDuplicates.ts';
 import * as budgetDistribution from '../utils/budgetDistribution.ts';
 import * as documentFieldValidation from '../utils/documentFieldValidation.ts';
 import { incomingKind, intakeLabel, intakeDescription } from '../types/incomingCancellation.ts';
@@ -63,6 +64,7 @@ function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', inv
       if (name === '~/utils/outgoingAmounts') return outgoingAmounts;
       if (name === '~/utils/incomingValidation') return incomingValidation;
       if (name === '~/utils/incomingCorrections') return incomingCorrections;
+      if (name === '~/utils/invoiceDuplicates') return invoiceDuplicates;
       if (name === '~/utils/budgetDistribution') return budgetDistribution;
       if (name === '~/utils/documentFieldValidation') return documentFieldValidation;
       if (name === '~/composables/useInvoiceFormValidation') return load(source('../composables/useInvoiceFormValidation.ts'));
@@ -73,6 +75,7 @@ function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', inv
     return context.exports;
   }
   scope.useInvoiceDraft = load(source('../composables/useInvoiceDraft.ts')).useInvoiceDraft;
+  scope.useDuplicateCheck = () => ({ blocked: false, refresh() {} });
   scope.useIncomingRequirements = load(source('../composables/useIncomingRequirements.ts')).useIncomingRequirements;
   return {
     storage, owner, events, guards, key: invoiceDraftKey(userId, kind, invoiceId),

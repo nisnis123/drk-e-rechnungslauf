@@ -135,7 +135,7 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
   for (const name of ['LoadingState', 'BudgetMonitoringBadge', 'EInvoiceValidationReport', 'AppIcon',
     'RechnungenSelfBillingDelivery', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoiceCorrections',
     'BudgetReassignment', 'InboxMailText', 'RechnungenIncomingCorrections', 'RechnungenInvoiceOriginals',
-    'RechnungenIncomingCancellationsPanel', 'RechnungenBudgetDistributionSummary']) app.component(name, stub);
+    'RechnungenIncomingCancellationsPanel', 'RechnungenDuplicateNotice', 'RechnungenBudgetDistributionSummary']) app.component(name, stub);
   return renderToString(app);
 }
 

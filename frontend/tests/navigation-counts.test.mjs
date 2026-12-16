@@ -43,7 +43,7 @@ function setup(t) {
   return { counts, access, user, calls, updates: exports.useNavigationUpdates(), hidden, close };
 }
 
-function inboxPage(t, h, fetcher) {
+function inboxPage(t, h, fetcher, duplicates = { blocked: false, refresh() {} }) {
   const file = readFileSync(new URL('../pages/posteingang.vue', import.meta.url), 'utf8');
   const { content } = compileScript(parse(file).descriptor, { id: 'inbox-menu-test' });
   const script = ts.transpileModule(content, {
@@ -55,6 +55,7 @@ function inboxPage(t, h, fetcher) {
     useAccess: () => ({ can: () => true }), useRoute: () => ({ query: {} }),
     useIncomingRequirements: () => ({ apiError: String, fieldErrors: reactive({}) }),
     useActivity: () => ({ begin: () => ({ finish() {} }) }),
+    useDuplicateCheck: () => duplicates,
     useNavigationUpdates: () => h.updates, $fetch: fetcher,
   };
   const require = createRequire(import.meta.url);
@@ -64,6 +65,35 @@ function inboxPage(t, h, fetcher) {
   t.after(() => scope.stop());
   return scope.run(() => exports.default.setup({}, { expose() {} }));
 }
+
+test('the inbox suggests a reason only for current results and never overwrites edits', async t => {
+  const h = setup(t);
+  const duplicates = reactive({ documents: [], report: { current: {}, matches: [
+    { evidence: 'file', status: 'paid', invoice_number: 'DUB-101' },
+  ] } });
+  const sent = [];
+  const page = inboxPage(t, h, async (url, options) => {
+    if (url.endsWith('/ignore')) sent.push(options.body);
+    return { items: [], groups: [], total: 0 };
+  }, duplicates);
+  page.selected.value = { id: 'doc', version: 3 };
+  page.preview.value = { structured: true, suggested: {} };
+  const suggested = page.ignoreReason.value;
+  assert.match(suggested, /DUB-101.*bezahlt/);
+  duplicates.pending = true;
+  assert.equal(page.ignoreReason.value, '');
+  duplicates.pending = false;
+  assert.equal(page.ignoreReason.value, suggested);
+  page.ignoreReason.value = '';
+  assert.equal(page.ignoreReason.value, '');
+  page.ignoreReason.value = 'Eigene Begründung';
+  duplicates.report = null;
+  assert.equal(page.ignoreReason.value, 'Eigene Begründung');
+  assert.equal(sent.length, 0);
+  await page.ignore();
+  assert.deepEqual(sent, [{ version: 3, reason: 'Eigene Begründung' }]);
+  assert.equal(h.counts.value.inbox, 0);
+});
 
 test('marking duplicates updates the menu in the same list load, even during a stale poll', async t => {
   const h = setup(t);
