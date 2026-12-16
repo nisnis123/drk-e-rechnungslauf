@@ -175,7 +175,7 @@
             :document-date="invoice.invoice_date" :budget-start-date="budget?.start_date"
             :version="invoice.version" :currency="invoice.currency || 'EUR'" :outgoing="false" @changed="load" />
           <RechnungenIncomingCancellationsPanel v-if="!outgoing && !invoice.is_supplier_credit && !invoice.is_self_billed && !invoice.refund_reference" :key="'stornos-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id" @changed="load" />
-          <section class="detail-card">
+          <section class="detail-card assignment-card">
             <div class="assignment-heading">
               <h2>Zuordnung</h2>
               <InboxRuleFromInvoice
@@ -184,15 +184,22 @@
                 :budget-id="invoice.budget_id ?? null" :sender="mailSender" />
             </div>
             <dl class="details-grid">
-              <dt>Budget</dt><dd>{{ budget?.name || (invoice.budget_id ? 'Budget #' + invoice.budget_id : 'Nicht zugeordnet') }}</dd>
+              <dt>Budget</dt>
+              <dd>
+                <BudgetJournalLink :budget="canReadBudgets ? budget : null">
+                  {{ invoice.budget_id ? 'Budget #' + invoice.budget_id : 'Nicht zugeordnet' }}
+                </BudgetJournalLink>
+              </dd>
               <template v-if="primaryBudgetAdjustment && !invoice.budget_approvals?.length">
                 <dt>Budget nach Korrektur</dt><dd>{{ money(primaryBudgetAdjustment.gross) }} <span class="subtle">(−{{ money(primaryBudgetAdjustment.reduction) }})</span></dd>
               </template>
-              <dt>Organisationseinheit</dt><dd>{{ budget?.org_unit_name || 'Nicht verfügbar' }}</dd>
+              <dt>Organisationseinheit</dt><dd>{{ (canReadBudgets && budget?.org_unit_name) || 'Nicht verfügbar' }}</dd>
               <dt>Belegversion</dt><dd>{{ invoice.version }}</dd>
             </dl>
             <p v-if="budgetError" class="notice" role="status">{{ budgetError }}</p>
-            <RechnungenBudgetDistributionSummary v-if="invoice.budget_approvals?.length" :approvals="invoice.budget_approvals" :currency="invoice.currency || 'EUR'" :adjustments="outgoingCorrections?.budget_adjustments" />
+            <RechnungenBudgetDistributionSummary
+              v-if="invoice.budget_approvals?.length" :approvals="invoice.budget_approvals" :budgets="allocationBudgets"
+              :currency="invoice.currency || 'EUR'" :adjustments="outgoingCorrections?.budget_adjustments" />
             <BudgetReassignment v-if="!outgoing" :key="invoice.id + ':' + invoice.version" :invoice-id="invoice.id" :budget-id="invoice.budget_id ?? null" :version="invoice.version" @done="navigateTo('/posteingang')" />
             <h3 class="notes-heading">Interne Notiz</h3>
             <p class="multiline">{{ invoice.notes || 'Keine Notiz hinterlegt.' }}</p>
@@ -209,7 +216,7 @@ import { uuidFromQuery } from '~/utils/invoiceIds';
 import type { InvoiceCorrections } from '~/types/invoiceCorrection';
 import { budgetStatusPriority, type InvoiceBudgetControl } from '~/types/budgetMonitoring';
 import { useInvoiceService, type Invoice } from '~/services/invoiceService';
-import { useBudgetService, type Budget } from '~/services/budgetService';
+import { useBudgetService, type Budget, type JournalBudget } from '~/services/budgetService';
 import { useWorkflowService, type WorkflowStep } from '~/services/workflowService';
 import { creditStatus, invoiceMoney, invoiceDate, invoiceClosed } from '~/utils/invoiceDisplay';
 import { statusDisplayMap, getStatusClass } from './types';
@@ -249,6 +256,7 @@ const invoice = ref<Invoice | null>(null);
 const outgoingCorrections = ref<InvoiceCorrections>();
 const hasFullCredit = computed(() => outgoingCorrections.value?.credits.some(credit => credit.kind === 'storno'));
 const primaryBudgetAdjustment = computed(() => outgoingCorrections.value?.budget_adjustments?.find(row => row.budget_id === invoice.value?.budget_id));
+const canReadBudgets = computed(() => access.can('budget.read'));
 const budget = ref<Budget | null>(null);
 const loading = ref(false);
 const error = ref('');
@@ -256,10 +264,23 @@ const budgetError = ref('');
 const workflowError = ref('');
 const started = ref(true);
 const nextStep = ref<WorkflowStep | null>(null);
-const budgetControl = ref<InvoiceBudgetControl | null>(null);
+const invoiceControl = ref<InvoiceBudgetControl | null>(null);
+const budgetControl = computed(() => props.outgoing ? null : invoiceControl.value);
+// The invoice can include shares outside the reader's organization. Only the
+// budget endpoints establish which journals and balances this user may see.
+const allocationBudgets = computed(() => {
+  const visible = new Map<number, JournalBudget>();
+  if (!canReadBudgets.value) return visible;
+  for (const item of invoiceControl.value?.budgets || []) {
+    if (item.id !== invoice.value?.budget_id) visible.set(item.id, item);
+  }
+  if (budget.value) visible.set(budget.value.id, budget.value);
+  return visible;
+});
 const budgetControlError = ref('');
 const budgetBlocked = computed(() => budgetControl.value?.pending && budgetControl.value.ready);
-const invoiceBudgetStatus = computed(() => budgetControl.value?.budgets.map(b => b.monitoring)
+const invoiceBudgetStatus = computed(() => budgetControl.value?.budgets
+  .filter(b => allocationBudgets.value.has(b.id)).map(b => b.monitoring)
   .filter(b => ['yellow', 'orange', 'red', 'purple'].includes(b.state))
   .sort((a, b) => budgetStatusPriority(a) - budgetStatusPriority(b))[0]);
 const api = useApi();
@@ -317,7 +338,7 @@ async function load() {
   if (invoice.value) menu.refresh();
   const ticket = ++generation;
   loading.value = true; error.value = ''; budgetError.value = ''; workflowError.value = ''; started.value = true;
-  budget.value = null; nextStep.value = null;
+  budget.value = null; invoiceControl.value = null; nextStep.value = null;
   try {
     const id = uuidFromQuery(route.query.id);
     if (!id) throw new Error('Ungültige Rechnungs-ID.');
@@ -327,16 +348,20 @@ async function load() {
     const resetPdf = invoice.value?.id !== result.id || invoice.value?.has_xml !== result.has_xml || invoice.value?.has_pdf !== result.has_pdf;
     invoice.value = result;
     if (resetPdf) showPdf.value = nonEInvoice.value && result.has_pdf;
+    const needsAllocationBudgets = canReadBudgets.value && result.budget_approvals?.some(row => row.budget_id !== result.budget_id);
     const [budgetResult, stepsResult, controlResult] = await Promise.allSettled([
-      result.budget_id ? budgets.getBudget(result.budget_id) : Promise.resolve(null),
+      canReadBudgets.value && result.budget_id ? budgets.getBudget(result.budget_id) : Promise.resolve(null),
       workflows.getWorkflowsForInvoice(result.id),
-      props.outgoing ? Promise.resolve(null) : api.get<InvoiceBudgetControl>('/api/v1/invoices/' + result.id + '/budget-control'),
+      props.outgoing && !needsAllocationBudgets ? Promise.resolve(null) : api.get<InvoiceBudgetControl>('/api/v1/invoices/' + result.id + '/budget-control'),
     ]);
     if (ticket !== generation) return;
-    budgetControl.value = controlResult.status === 'fulfilled' ? controlResult.value : null;
-    budgetControlError.value = controlResult.status === 'rejected' ? 'Die Budgetkontrolle konnte nicht geladen werden. Bitte die Rechnung neu laden.' : '';
-    if (budgetResult.status === 'fulfilled') budget.value = budgetResult.value;
-    else budgetError.value = 'Die Budgetangaben konnten nicht geladen werden.';
+    invoiceControl.value = controlResult.status === 'fulfilled' ? controlResult.value : null;
+    budgetControlError.value = !props.outgoing && controlResult.status === 'rejected' ? 'Die Budgetkontrolle konnte nicht geladen werden. Bitte die Rechnung neu laden.' : '';
+    if (budgetResult.status === 'fulfilled') {
+      if (budgetResult.value?.id === result.budget_id) budget.value = budgetResult.value;
+    } else if (budgetResult.reason?.statusCode !== 403) {
+      budgetError.value = 'Die Budgetangaben konnten nicht geladen werden.';
+    }
     if (stepsResult.status === 'fulfilled') {
       started.value = stepsResult.value.some(step => step.completed);
       nextStep.value = [...stepsResult.value].sort((a, b) => a.step_position - b.step_position).find(step => !step.completed) || null;
@@ -380,6 +405,7 @@ onBeforeUnmount(() => { generation++; });
 .detail-column { display:grid; gap:24px; }.detail-column :deep(.history) { margin-top:0; }
 .document-column { grid-area:document; }
 .context-column { grid-area:context; }
+.assignment-card { container-type:inline-size; }
 .assignment-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
 .assignment-heading h2 { margin:0; }
 .workflow-section { grid-area:workflow; margin-bottom:24px; min-width:0; }
@@ -389,6 +415,11 @@ h2 { font-size:1.15rem; font-weight:700; margin-bottom:14px; }h3 { font-size:.9r
 .amount { font-size:1.5rem; font-weight:700; }.notice { margin:16px 0; padding:14px; border-radius:8px; background:var(--surface-subtle); font-size:.875rem; line-height:1.6; }
 .treasury-review-notice { grid-area:notice; margin:0 0 16px; }
 .file-actions { display:flex; flex-wrap:wrap; gap:10px; margin:20px 0; }.details-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); gap:12px 18px; }
+.assignment-card > .details-grid { grid-template-columns:minmax(max-content,1fr) minmax(0,2fr); }
+@container (max-width:360px) {
+  .assignment-card > .details-grid { grid-template-columns:minmax(0,1fr); gap:4px; }
+  .assignment-card > .details-grid dd { margin-bottom:10px; }
+}
 .original-heading { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px 20px; margin-bottom:14px; }.original-heading h2 { margin-bottom:0; }
 .addresses { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }.addresses p { margin:4px 0; }.multiline { white-space:pre-wrap; }.notes-heading { margin-top:24px; }
 .invoice-introduction { margin-bottom:24px; overflow-wrap:anywhere; }.invoice-introduction h3 { margin-bottom:12px; }

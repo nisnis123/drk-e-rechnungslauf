@@ -22,12 +22,13 @@ function loadPreview(name) {
   const source = compileScript(descriptor, { id: name, inlineTemplate: true }).content;
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
-  new Function('require', 'exports', compiled)(specifier => {
+  new Function('require', 'exports', 'computed', compiled)(specifier => {
+    if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/invoiceDisplay') return display;
     if (specifier === '~/utils/invoiceIds') return invoiceIds;
     if (specifier === '~/utils/inboxPreview') return preview;
     return require(specifier);
-  }, exports);
+  }, exports, computed);
   return exports.default;
 }
 const documentPreview = loadPreview('InvoiceDocumentPreview.vue');
@@ -97,8 +98,12 @@ test('all invoice texts appear once before positions, with line breaks and escap
 // Exercise the actual invoice load and template, using SSR's awaited lifecycle
 // for the page's onMounted request and stubbing only unrelated services/widgets.
 const invoiceId = '00000000-0000-4000-8000-000000000001';
+const journalLink = loadPreview('../budget/JournalLink.vue');
+const monitoringBadge = loadPreview('../budget/MonitoringBadge.vue');
+const distributionSummary = loadPreview('BudgetDistributionSummary.vue');
 
-async function renderDetail(invoice, outgoing = false, { writable = false, steps = [], query = {} } = {}) {
+async function renderDetail(invoice, outgoing = false, { writable = false, steps = [], query = {},
+  budgetRead = true, getBudget = async id => ({ id, name: 'Kurse' }), visibleBudgets = [] } = {}) {
   const pageFile = new URL('../components/rechnungen/InvoiceDetail.vue', import.meta.url);
   const { descriptor } = parse(readFileSync(pageFile, 'utf8'));
   const source = compileScript(descriptor, { id: 'invoice-detail-test', inlineTemplate: true }).content;
@@ -117,7 +122,7 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
     } };
     if (specifier.endsWith('.vue')) return { __esModule: true, default: stub };
     if (specifier === '~/services/invoiceService') return { useInvoiceService: () => ({ getInvoice: async () => invoice }) };
-    if (specifier === '~/services/budgetService') return { useBudgetService: () => ({ getBudget: async () => ({ name: 'Kurse' }) }) };
+    if (specifier === '~/services/budgetService') return { useBudgetService: () => ({ getBudget }) };
     if (specifier === '~/services/workflowService') return { useWorkflowService: () => ({ getWorkflowsForInvoice: async () => steps }) };
     if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/workspace') return workspace;
@@ -128,16 +133,64 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
   };
   new Function('require', 'exports', 'ref', 'computed', 'watch', 'onMounted', 'onBeforeUnmount', 'useNavigationUpdates', 'useRoute', 'useAccess', 'useApi', compiled)(
     resolve, page, ref, computed, watch, onServerPrefetch, onBeforeUnmount, () => ({ refresh() {} }),
-    () => ({ query: { id: invoiceId, ...query } }), () => ({ can: permission => writable && permission === 'invoice.write' }), () => ({ get: async () => ({ rows:[], budgets:[], history:[], pending:false, ready:false, rejection:null }) }));
+    () => ({ query: { id: invoiceId, ...query } }),
+    () => ({ can: permission => permission === 'budget.read' ? budgetRead : writable && permission === 'invoice.write' }),
+    () => ({ get: async () => ({ rows:[], budgets:visibleBudgets, history:[], pending:false, ready:false, rejection:null }) }));
   const app = createSSRApp(page.default, { outgoing });
   app.component('NuxtLink', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) });
   app.component('WorkspacePageHeader', { setup: (_, { slots }) => () => h('header', slots.actions?.()) });
-  for (const name of ['LoadingState', 'BudgetMonitoringBadge', 'EInvoiceValidationReport', 'AppIcon',
+  app.component('BudgetJournalLink', journalLink);
+  app.component('BudgetMonitoringBadge', monitoringBadge);
+  app.component('RechnungenBudgetDistributionSummary', distributionSummary);
+  for (const name of ['LoadingState', 'EInvoiceValidationReport', 'AppIcon',
     'RechnungenSelfBillingDelivery', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoiceCorrections',
     'BudgetReassignment', 'InboxMailText', 'RechnungenIncomingCorrections', 'RechnungenInvoiceOriginals',
-    'RechnungenIncomingCancellationsPanel', 'RechnungenDuplicateNotice', 'RechnungenBudgetDistributionSummary']) app.component(name, stub);
+    'RechnungenIncomingCancellationsPanel', 'RechnungenDuplicateNotice', 'InboxRuleFromInvoice']) app.component(name, stub);
   return renderToString(app);
 }
+
+test('budget readers can open the selected journal from a closed credit or an outgoing invoice', async () => {
+  const getBudget = async id => ({ id, name: 'Strom', org_unit_name: 'Vorstand',
+    monitoring: { state: 'green', percentage: 40, label: 'Im Plan' } });
+  for (const outgoing of [false, true]) {
+    const html = await renderDetail({ id: invoiceId, is_outgoing: outgoing, is_supplier_credit: !outgoing,
+      is_paid: true, is_archived: true, status: 'PAID', budget_id: 17, amount: '619.47', items: [] }, outgoing, { getBudget });
+    const assignment = html.split('<dt>Budget</dt>')[1];
+    assert.match(assignment, /href="\/budget\/buchungen\?budget=17"/);
+    assert.match(assignment, /Strom – Buchungsübersicht öffnen/);
+    assert.match(assignment, /data-state="green".*Im Plan.*· 40 %/);
+  }
+});
+
+test('missing permissions, denied budget access and unassigned invoices have no journal link or signal', async () => {
+  const row = { id: invoiceId, is_outgoing: false, budget_id: 17, amount: '19.00', items: [] };
+  let requests = 0;
+  const getBudget = async () => { requests++; throw { statusCode: 403 }; };
+  for (const html of [
+    await renderDetail(row, false, { getBudget, budgetRead: false }),
+    await renderDetail(row, false, { getBudget }),
+    await renderDetail({ ...row, budget_id: null }, false, { getBudget }),
+  ]) {
+    assert.doesNotMatch(html, /\/budget\/buchungen|budget-status|Budgetangaben konnten nicht geladen/);
+    assert.match(html, /Budget #17|Nicht zugeordnet/);
+  }
+  assert.equal(requests, 1);
+});
+
+test('only individually authorized shares have journal links and their own budget signal', async () => {
+  const visibleBudgets = [{ id: 21, name: 'Material', monitoring: { state: 'yellow', percentage: 93 } }];
+  for (const outgoing of [false, true]) {
+    const html = await renderDetail({ id: invoiceId, is_outgoing: outgoing, budget_id: 17, amount: '30.00',
+      budget_approvals: [{ budget_id: 17, budget_name: 'Strom', amount: '10.00' },
+        { budget_id: 21, budget_name: 'Material', amount: '20.00' }], items: [] }, outgoing,
+    { visibleBudgets, getBudget: async () => { throw { statusCode: 403 }; } });
+    const shares = html.split('aria-label="Budgetverteilung und Teilfreigaben"')[1];
+    assert.match(shares, /<strong>Strom<\/strong>/);
+    assert.doesNotMatch(html, /buchungen\?budget=17/);
+    assert.match(shares, /buchungen\?budget=21/);
+    assert.match(shares, /data-state="yellow".*93 %/);
+  }
+});
 
 test('both invoice headers return to the dashboard or the matching invoice overview', async () => {
   for (const outgoing of [false, true]) {
