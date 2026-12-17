@@ -76,18 +76,26 @@ services:
       retries: 30
       start_period: 30s
   mailpit:
-    image: axllent/mailpit:latest
+    build:
+      context: ./infra/mailpit
+      target: mailpit
     # No relay, forwarding, published SMTP port or route to external servers.
-    command: [--disable-version-check, --block-remote-css-and-fonts, --database, /data/mailpit.db]
+    command: [--disable-version-check, --block-remote-css-and-fonts, --allowed-hosts, 'localhost,127.0.0.1', --database, /data/mailpit.db]
     networks: [test_mail]
     volumes: [mailpit_data:/data]
+    read_only: true
+    tmpfs: ['/tmp:size=64m,mode=1777']
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
   mailpit-web:
     # Docker Desktop cannot publish ports on an internal-only container.
     # Expose only the Mailpit HTTP UI/API through a fixed upstream.
-    image: caddy:2-alpine
-    command: [caddy, reverse-proxy, --from, ':8025', --to, 'http://mailpit:8025']
+    build:
+      context: ./infra/mailpit
+      target: proxy
+    command: [reverse-proxy, --from, ':8025', --to, 'http://mailpit:8025']
+    read_only: true
+    tmpfs: ['/tmp:size=16m,mode=1777']
     networks: [default, test_mail]
     ports: ['127.0.0.1:8025:8025']
     depends_on:

@@ -21,6 +21,8 @@ python3 scripts/update_local_keycloak.py
 python3 scripts/smoke_keycloak.py
 ```
 
+Bei bestehenden Testumgebungen mit aktualisiertem Keycloak genügt für den Rollenabgleich `python3 scripts/update_local_keycloak.py --sync-permissions-only`. Der Befehl ordnet dem lokalen Dienstkonto `drk-user-sync` die Zielgruppe der Admin-API (`kc-admin-api`) zu und beschränkt die Rollen für den Abgleich auf `view-users`, `query-users` und `view-clients`. Der Anmeldeclient der App braucht diese Zielgruppe nicht.
+
 Öffne [die App](http://localhost:3000). Die zufälligen Passwörter stehen in `.local/access.json` unter `users → Benutzername → password`. Teste mit `admin` die Administration, mit `treasurer` Finanzfunktionen und mit `member` die Sicht eines Mitglieds. Weitere Konten sind `secretary` und `outsider`. Die [Keycloak-Verwaltung](http://localhost:8080) verwendet `local-admin` und `keycloak_admin_password`.
 
 ### Demobelege einrichten
@@ -104,6 +106,8 @@ Mit aktiviertem Standardprozess und ohne aktives Rechnungspostfach erzeugt `./sc
 ### Lokale Dienste
 
 Die [API-Dokumentation](http://localhost:8000/api/v1/docs) und [Mailpit](http://localhost:8025) sind lokal erreichbar. Mailpit fängt Testmails auf. Mit `app.seed_budget_monitoring` und `app.seed_mailbox_demo` kannst du nach demselben Muster weitere Beispiele anlegen.
+
+Öffne das Testpostfach über `localhost:8025` oder `127.0.0.1:8025`. Mailpit weist Anfragen mit fremden Hostnamen ab. Der SMTP-Port bleibt im internen Docker-Netz. Die Images für Mailpit und den vorgeschalteten Caddy-Proxy werden über `infra/mailpit/Dockerfile` gebaut. Beim ersten Start benötigt die Kompilierung des Proxys zusätzliche Zeit und Platz im Docker-Buildcache.
 
 ```sh
 ./scripts/local.sh ps

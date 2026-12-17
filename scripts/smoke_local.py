@@ -74,6 +74,8 @@ try:
             if time.monotonic() > deadline:
                 raise RuntimeError('Startup timeout: ' + url)
             time.sleep(2)
+    check('Mailpit rejects unlisted hosts',
+          request('http://localhost:8025/api/v1/info', headers={'Host': 'unlisted.invalid:8025'}), expected=403)
     check_smoke_environment()
     tokens = {}
     for username in access['users']:

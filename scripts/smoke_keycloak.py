@@ -56,7 +56,7 @@ def main():
         return value
 
     info = admin("serverinfo")
-    assert info["systemInfo"]["version"] == "26.8.1"
+    assert info["systemInfo"]["version"] == "26.8.3"
     assert any(t["name"] == "drk" for t in info["themes"]["login"])
     for name in ("master", "DRK-local"):
         realm = admin("realms/" + name)
@@ -74,6 +74,9 @@ def main():
     assert client["redirectUris"] == ["http://localhost:3000/api/v1/auth/callback"]
     assert client["attributes"]["pkce.code.challenge.method"] == "S256"
     assert not admin(path + client["id"] + "/optional-client-scopes")
+    assert "kc-admin-api" not in client["defaultClientScopes"]
+    sync = admin(path + "?clientId=drk-user-sync")[0]
+    assert not sync["fullScopeAllowed"] and "kc-admin-api" in sync["defaultClientScopes"]
     endpoint = "/realms/DRK-local/protocol/openid-connect/token"
     form = {"grant_type": "password", "client_id": "backend", "username": "treasurer", "password": access["users"]["treasurer"]["password"]}
     status, error = request(endpoint, method="POST", form=form)
@@ -132,7 +135,7 @@ def main():
     finally:
         if created:
             admin("realms/" + name, "DELETE", expected=204)
-    print("Keycloak 26.8.1: theme discovery, realm/client defenses, exact scopes, refresh replay, production realm/MFA import, weak-password rejection and temporary lockout passed.")
+    print("Keycloak 26.8.3: theme discovery, realm/client defenses, exact scopes, refresh replay, production realm/MFA import, weak-password rejection and temporary lockout passed.")
     print("Temporary test realm removed; synthetic password grant disabled. Interactive login/passkey/OTP visual checks remain separate.")
 
 

@@ -4,6 +4,7 @@ import re
 
 APP_ROLES = ("admin", "treasurer", "secretary", "org_reader", "org_editor", "auditor")
 THEME = "drk"
+SYNC_READ_ROLES = ("view-users", "query-users", "view-clients")
 
 
 def origin(value, *, local=False):

@@ -59,6 +59,8 @@ Eine hochgeladene Datei darf höchstens 10 MiB groß sein. Für PDFs gilt eine G
 
 Der Dokumentdienst läuft im internen Docker-Netz ohne Datenbank- und Anbieterzugänge. Er begrenzt Laufzeit, Speicher und Ausgabe. Die [Werkzeugversionen und Prüfsummen](../ocr-service/validation/manifest.json) gelten für die beim Image-Build installierten Validatoren. Originalhash, Bericht, Regelstand und Zeitpunkt gehören zusammen. Bei einer geänderten Prüfung bleiben frühere Nachweise erhalten.
 
+Für lokale PDFs baut der Dokumentdienst die Poppler-Werkzeuge `pdftotext` und `pdftoppm` aus dem Debian-Quellpaket. Die Layouttests verwenden zusätzlich `pdftohtml`. Das Laufzeitimage enthält das Paket `poppler-utils-offline` mit der Debian-Quellversion und ohne libcurl. Bei Sicherheitsupdates für Poppler den Build mit aktualisierten Paketlisten wiederholen und die folgenden Tests ausführen.
+
 ## Reproduzierbare Prüfung
 
 Führe die folgenden Befehle in der [lokalen Demo](ENTWICKLUNG.md) aus. Das Skript `fetch_validation_fixtures.py` lädt externe Testdateien nach `.local/`, damit sie außerhalb des Repositorys bleiben.

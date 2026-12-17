@@ -7,7 +7,7 @@ from pathlib import Path
 import secrets
 import base64
 import argparse
-from keycloak_policy import APP_ROLES, app_client, realm_policy
+from keycloak_policy import APP_ROLES, SYNC_READ_ROLES, app_client, realm_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / '.local'
@@ -81,13 +81,17 @@ os.chmod(LOCAL / 'backend.env', 0o600)
 realm = {
     'realm': 'DRK-local', 'enabled': True, **realm_policy(local=True),
     'roles': {'client': {'backend': [{'name': r} for r in APP_ROLES]}},
-    'clientScopeMappings': {'backend': [{'client': 'backend', 'roles': list(APP_ROLES)}]},
+    'clientScopeMappings': {
+        'backend': [{'client': 'backend', 'roles': list(APP_ROLES)}],
+        'realm-management': [{'client': 'drk-user-sync', 'roles': list(SYNC_READ_ROLES)}],
+    },
     'clients': [
         app_client('http://localhost:3000', local=True, test_password_grant=args.test_password_grant),
         {'clientId': 'drk-user-sync', 'enabled': True, 'protocol': 'openid-connect',
          'publicClient': False, 'secret': access['sync_secret'],
          'standardFlowEnabled': False, 'directAccessGrantsEnabled': False,
-         'serviceAccountsEnabled': True},
+         'serviceAccountsEnabled': True, 'fullScopeAllowed': False,
+         'defaultClientScopes': ['basic', 'roles', 'kc-admin-api'], 'optionalClientScopes': []},
     ],
     'users': [
         {'id': data['id'], 'username': name, 'enabled': True, 'emailVerified': True,
@@ -97,7 +101,7 @@ realm = {
         for name, data in access['users'].items()
     ] + [{'username': 'service-account-drk-user-sync', 'enabled': True,
           'serviceAccountClientId': 'drk-user-sync',
-          'clientRoles': {'realm-management': ['view-users', 'query-users', 'view-clients']}}],
+          'clientRoles': {'realm-management': list(SYNC_READ_ROLES)}}],
 }
 (LOCAL / 'realm').mkdir(exist_ok=True)
 (LOCAL / 'realm/DRK-local-realm.json').write_text(json.dumps(realm, indent=2) + '\n')
