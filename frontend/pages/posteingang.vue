@@ -124,7 +124,7 @@
                 prefix="mail-" :form="invoice" :errors="fieldErrors" :required="required(field.key)"
                 @update:model-value="reviewed = false; delete fieldErrors.manual_discount"
                 @update:due="reviewed = false; delete fieldErrors.due_date" />
-              <label v-else class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; delete fieldErrors.manual_discount; reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>
+              <label v-else class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="payable.input(field.key); reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>
             </template>
             <RechnungenIncomingCorrections class="wide" :corrections="sourceCorrections" />
             <div id="mail-budget_distribution" class="wide" tabindex="-1">
@@ -208,7 +208,7 @@ const { can } = useAccess(); const canManage = computed(() => can('inbox.manage'
 const menu = useNavigationUpdates();
 const route = useRoute();
 const documentId = computed(() => typeof route.query.document === 'string' ? route.query.document : undefined);
-const { requirements, fieldErrors, loadRequirements, required, validate, apiError } = useIncomingRequirements();
+const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements();
 const originalUrl = ref('');
 const intakeHeader = ref<IntakeHeaderHandle>();
 const attachments = ref<HTMLDetailsElement>();
@@ -225,10 +225,7 @@ function focusField(field: string) {
 async function showErrors() { await nextTick(); intakeHeader.value?.showErrors(); }
 function clearOriginal() { if (originalUrl.value) URL.revokeObjectURL(originalUrl.value); originalUrl.value = ''; }
 function checkField(field: string) {
-  if (field === 'amount' && kind.value === 'credit' && !invoice.payment_amount && !preview.value?.structured) {
-    invoice.payment_amount = invoice.amount;
-    delete fieldErrors.value.payment_amount;
-  }
+  if (field === 'payment_amount') payable.sync();
   if (field !== 'iban') return;
   const issue = ibanError(invoice.iban);
   if (issue) fieldErrors.value.iban = issue;
@@ -258,6 +255,7 @@ let previewRequest: AbortController | undefined;
 function setProgress(label: string) { progress.value = label; operation?.update(label); }
 const emptyInvoice = () => ({ invoice_number: '', supplier_name: '', description: '', amount: '', currency: 'EUR', iban: '', invoice_date: '', due_date: '', payment_amount: '', vat_id: '', notes: '' });
 const invoice = reactive(emptyInvoice());
+const payable = linkPayable(invoice);
 const inputFields = (Object.keys(emptyInvoice()) as (keyof typeof invoice)[]).map(key => ({ key, label: intakeLabels[key], type: ['invoice_date', 'due_date'].includes(key) ? 'date' : 'text', decimal: ['amount', 'payment_amount'].includes(key), max: key === 'vat_id' ? 50 : key === 'notes' ? 5000 : key === 'description' ? 500 : key === 'supplier_name' ? 255 : key === 'currency' ? 3 : 100 }));
 const preview = ref<Preview | null>(null); const reviewReason = ref('');
 const paymentMethod = ref<'transfer' | 'direct_debit'>('transfer');
@@ -416,6 +414,7 @@ async function open(doc: Document, keepSource = false) {
           for (const key of Object.keys(invoice) as (keyof typeof invoice)[]) {
             if (result.suggested[key] != null) invoice[key] = String(result.suggested[key]);
           }
+          payable.initialize();
           invoice.description = intakeDescription(invoice.supplier_name, kind.value === 'credit');
         }),
       $fetch<Blob>(base + '/documents/' + doc.id + '/file', { responseType: 'blob', signal })

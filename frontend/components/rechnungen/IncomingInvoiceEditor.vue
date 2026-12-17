@@ -56,7 +56,7 @@
                 @update:model-value="reviewed = false; delete fieldErrors.manual_discount"
                 @update:due="reviewed = false; delete fieldErrors.due_date" />
               <label v-else class="form-field" :for="'incoming-' + field.key">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, supplierCredit) }}{{ required(field.key) || (supplierCredit && field.key === 'supplier_name') ? ' *' : ' (optional)' }}
-                <input :id="'incoming-' + field.key" v-model="form[field.key]" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :required="required(field.key)" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; delete fieldErrors.manual_discount; reviewed = false" @blur="checkField(field.key)">
+                <input :id="'incoming-' + field.key" v-model="form[field.key]" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :required="required(field.key)" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'error-' + field.key : undefined" autocomplete="off" @input="payable.input(field.key); reviewed = false" @blur="checkField(field.key)">
                 <span v-if="fieldErrors[field.key]" :id="'error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span>
               </label>
             </template>
@@ -134,7 +134,7 @@ interface Preview {
   metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport;
   rule_budget_id?: number; rule_conflict?: boolean;
 }
-const { requirements, fieldErrors, loadRequirements, required, validate, apiError } = useIncomingRequirements();
+const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements();
 const dragging = ref(false);
 const intakeHeader = ref<IntakeHeaderHandle>();
 const bankAlert = ref<HTMLElement>();
@@ -169,6 +169,7 @@ const originalUrl = ref('');
 const metadata = ref<Record<string, unknown> | null>(null);
 const baseValues = ref<Record<string, unknown>>({});
 const form = reactive({ invoice_number: '', supplier_name: '', amount: '', currency: 'EUR', invoice_date: '', due_date: '', iban: '', payment_amount: '', description: '' });
+const payable = linkPayable(form);
 const paymentMethod = ref<'transfer' | 'direct_debit'>('transfer');
 const corrections = computed(() => incomingCorrections(preview.value?.suggested || {}, form));
 const inputFields: { key: Exclude<keyof typeof form, 'description'>; label: string; type?: string; decimal?: boolean; max?: number }[] = [
@@ -182,10 +183,7 @@ const xmlOnly = computed(() => !!originalUrl.value && !hasPdf.value && kind.valu
   !!preview.value?.filename?.toLowerCase().endsWith('.xml') && preview.value.pruefbericht?.scope !== 'hybrid_pdf');
 const ibanCheck = ref<{ status: string; candidate: string | null; issues: { code: string; message: string }[] } | null>(null);
 function checkField(field: string) {
-  if (field === 'amount' && supplierCredit.value && !form.payment_amount && !preview.value?.structured) {
-    form.payment_amount = form.amount;
-    delete fieldErrors.value.payment_amount;
-  }
+  if (field === 'payment_amount') payable.sync();
   if (field !== 'iban') return;
   const issue = ibanError(form.iban);
   if (issue) fieldErrors.value.iban = issue;
@@ -215,7 +213,7 @@ function changeKind(next: IncomingKind) {
 const draft = useInvoiceDraft({
   kind: 'incoming', invoiceId: invoiceId.value, file,
   snapshot: () => ({ kind: kind.value, issuerVat: issuerVat.value, form: { ...form }, paymentMethod: paymentMethod.value, budgetId: budgetId.value, notes: notes.value, reviewReason: reviewReason.value,
-    discount: discount.value, multipleBudgets: multipleBudgets.value, budgetDistribution: budgetDistribution.value,
+    discount: discount.value, manualPayable: payable.overridden.value, multipleBudgets: multipleBudgets.value, budgetDistribution: budgetDistribution.value,
     reviewed: reviewed.value, version: version.value, preview: preview.value, metadata: metadata.value, baseValues: baseValues.value,
     hasPdf: hasPdf.value, ocrText: ocrText.value, aiNotice: aiNotice.value, aiSuggestions: aiSuggestions.value, ibanCheck: ibanCheck.value }),
   restore: state => {
@@ -225,6 +223,7 @@ const draft = useInvoiceDraft({
     reviewed.value = state.reviewed; version.value = state.version; preview.value = state.preview; metadata.value = state.metadata;
     kind.value = state.kind || kindRules.value.initial;
     discount.value = Array.isArray(state.discount) ? state.discount : state.discount ? [state.discount] : discountDrafts();
+    payable.initialize(state.manualPayable);
     issuerVat.value = state.issuerVat ?? state.baseValues?.vat_id ?? '';
     baseValues.value = state.baseValues; hasPdf.value = state.hasPdf; ocrText.value = state.ocrText;
     aiNotice.value = state.aiNotice; aiSuggestions.value = state.aiSuggestions; ibanCheck.value = state.ibanCheck;
@@ -268,6 +267,7 @@ function clearUrl() { if (originalUrl.value.startsWith('blob:')) URL.revokeObjec
 function populate(values: Record<string, unknown>) {
   baseValues.value = { ...values };
   for (const key of Object.keys(form) as (keyof typeof form)[]) form[key] = values[key] == null ? (key === 'currency' ? 'EUR' : '') : String(values[key]);
+  payable.initialize();
   form.invoice_date = form.invoice_date.slice(0, 10); form.due_date = form.due_date.slice(0, 10);
   if (!form.description) form.description = intakeDescription(form.supplier_name, supplierCredit.value);
 }
@@ -327,6 +327,7 @@ async function checkFile(preserveInputs = false) {
   if (!selected) return;
   await perform('Original wird ausgelesen und geprüft. Das kann bis zu zwei Minuten dauern.', async () => {
     const previous = preserveInputs ? { ...form } : null;
+    const manualPayable = payable.overridden.value;
     const firstPreview = !preview.value && !invoiceId.value && !preserveInputs;
     const body = new FormData(); body.append('datei', selected);
     preview.value = await $fetch<Preview>('/api/v1/incoming-e-invoices/preview', { method: 'POST', body, timeout: 130000, retry: 0 });
@@ -346,6 +347,7 @@ async function checkFile(preserveInputs = false) {
     if (previous) for (const key of Object.keys(form) as (keyof typeof form)[]) {
       form[key] = previous[key];
     }
+    if (previous) payable.initialize(manualPayable);
   });
 }
 async function readText() {

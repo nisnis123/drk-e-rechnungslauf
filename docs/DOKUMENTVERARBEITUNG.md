@@ -18,6 +18,8 @@ Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig.
 
 ### Skonto und Artikelbeschreibungen
 
+Beim Upload und im Posteingang übernimmt das Feld **Zahlbetrag** den Bruttobetrag und folgt seinen Änderungen. Ein abweichender Zahlbetrag aus der Rechnung oder eine manuelle Eingabe bleibt erhalten. Um die Automatik wieder einzuschalten, leere den Zahlbetrag und verlasse das Feld.
+
 Bei PDF-Rechnungen ohne Rechnungs-XML öffnest du neben **Fällig am** über **+ Skonto** die Eingabe. Gib den Prozentsatz und entweder die Anzahl der Kalendertage ab Rechnungsdatum oder das feste Datum aus dem Original ein. Bei einer Änderung des Rechnungsdatums verschiebt sich nur die Frist in Tagen. Im Feld **Zahlbetrag vor Skonto** steht der noch zu zahlende Betrag vor Abzug.
 
 Sobald die erste Stufe vollständig ist, kannst du über **Weitere Stufe** zusätzliche Konditionen mit jeweils eigener Frist eintragen. Prüfe für jede Stufe den Abzug und den reduzierten Zahlbetrag am PDF. Die Kasse kann genau eine der gültigen Stufen oder den vollen Betrag wählen. Eingeklappt siehst du bei einer Stufe den Satz und den letzten Skontotag, bei mehreren die Anzahl der Stufen. **Entfernen** löscht die jeweilige Stufe. Die App speichert die manuellen Angaben getrennt vom Original.

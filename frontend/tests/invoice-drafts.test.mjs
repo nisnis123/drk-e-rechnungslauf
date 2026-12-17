@@ -751,6 +751,50 @@ test('PDF terms survive draft restoration, are validated and never reduce the su
   next.close();
 });
 
+test('gross follows through until a manual or extracted payable takes precedence', async t => {
+  const h = harness({ kind: 'incoming' });
+  t.after(() => h.close());
+  const p = await h.editor();
+  p.form.amount = '1250,00';
+  assert.equal(p.form.payment_amount, '1250,00');
+  p.form.amount = '1500';
+  assert.equal(p.form.payment_amount, '1500');
+  p.form.payment_amount = '500';
+  p.payable.input('payment_amount');
+  p.form.amount = '500'; p.form.amount = '800';
+  assert.equal(p.form.payment_amount, '500');
+  p.form.payment_amount = '';
+  p.payable.input('payment_amount');
+  p.checkField('payment_amount');
+  assert.equal(p.form.payment_amount, '800');
+  p.populate({ amount: '119.00', payment_amount: '69.00' });
+  p.form.amount = '120.00';
+  assert.equal(p.form.payment_amount, '69.00');
+  p.populate({ amount: '100.00', payment_amount: '0' });
+  p.form.amount = '150';
+  assert.equal(p.form.payment_amount, '0');
+  p.populate({ amount: '200.00' });
+  assert.equal(p.form.payment_amount, '200.00');
+  p.form.amount = '450,00';
+  assert.equal(p.form.payment_amount, '450,00');
+});
+
+test('staged PDF terms and a manual payable survive draft restoration together', async () => {
+  const h = harness({ kind: 'incoming' });
+  const p = await h.editor();
+  p.form.amount = '1250';
+  p.form.payment_amount = '1000';
+  p.payable.input('payment_amount');
+  p.discount.value = [{ percent: '2,5', mode: 'days', term: '7' }, { percent: '1,5', mode: 'days', term: '14' }];
+  await vue.nextTick(); h.close();
+  const next = harness({ kind: 'incoming', storage: h.storage });
+  const q = await next.editor();
+  q.form.amount = '1500';
+  assert.equal(q.form.payment_amount, '1000');
+  assert.deepEqual(plain(q.discount.value), plain(p.discount.value));
+  next.close();
+});
+
 test('missing multipart parts produce one upload message and leave the draft editable', async () => {
   const h = harness({ kind: 'incoming', fetcher: async url => {
     if (url.endsWith('/requirements')) return { required_fields: [] };
