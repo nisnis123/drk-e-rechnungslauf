@@ -472,6 +472,60 @@ class InvoiceCorrectionTests(unittest.TestCase):
         self.assertEqual(Decimal(self.get_balance(key)['goodwill']), 0)
         self.assertEqual(Decimal(self.get_balance(key)['paid']), 119)
 
+    def test_invalid_control_characters_cannot_enter_settlements_or_waiver_history(self):
+        key = self.outgoing()
+        version = self.version(key)
+        self.assertEqual(self.settle(key, 'payment', '60', close_with='request_waiver',
+                                    evidence='Verzicht\x00auf Restbetrag').status_code, 422)
+        self.assertEqual(self.version(key), version)
+        self.assertEqual(self.settle(key, 'payment', '60', close_with='request_waiver',
+                                    evidence='Verzicht\nauf Restbetrag').status_code, 200)
+        version = self.version(key)
+        self.assertEqual(self.decide(key, 'reject', reason='Ablehnung\x00mit Grund').status_code, 422)
+        self.assertEqual(self.version(key), version)
+        self.assertEqual(self.decide(key, 'reject').status_code, 200)
+
+    def test_history_protects_payment_notes_and_waiver_evidence_across_revisions(self):
+        key = self.outgoing()
+        path = f'/api/v1/invoices/{key}/history'
+        bank = 'Interne Kontoreferenz TEST-987'
+        proposal = 'Synthetische Kulanzbegründung'
+        refusal = 'Synthetischer Ablehnungsgrund'
+        self.assertEqual(self.settle(key, 'payment', '30', evidence=bank).status_code, 200)
+        self.assertEqual(self.settle(key, 'remainder', '89', close_with='request_waiver',
+                                     evidence=proposal).status_code, 200)
+        self.assertEqual(self.decide(key, 'reject', reason=refusal).status_code, 200)
+        # A later snapshot also contains the previous decision in the database.
+        self.assertEqual(self.settle(key, 'payment', '89', evidence=bank).status_code, 200)
+        for headers in (self.headers('member'), self.headers('outsider', ['secretary'])):
+            response = self.client.get(path, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            for entry in response.json()['items']:
+                self.assertNotIn('waiver_request', entry['data'])
+                self.assertNotIn('correction', entry['data'])
+            for text in (bank, proposal, refusal):
+                self.assertNotIn(text, str(response.json()))
+        internal = self.client.get(path, headers=self.headers('treasurer')).json()['items']
+        comments = [item['data'].get('action_comment') for item in internal]
+        for text in (bank, proposal, refusal):
+            self.assertIn(text, comments)
+        leadership = self.client.get(self.base(key), headers=self.headers('admin')).json()
+        self.assertIn(refusal, str(leadership))
+        self.assertNotIn(bank, str(leadership))
+
+    def test_history_does_not_repeat_waiver_reasons_in_balance_snapshots(self):
+        key = self.outgoing()
+        reason = 'Vertraulicher Kulanzverzicht'
+        self.assertEqual(self.settle(key, 'payment', '99', close_with='goodwill', evidence=reason).status_code, 200)
+        path = f'/api/v1/invoices/{key}/history'
+        response = self.client.get(path, headers=self.headers('member'), params={'limit': 1})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['items'][0]['action'], 'invoice.balance_settled')
+        self.assertNotIn(reason, str(response.json()))
+        older = self.client.get(path, headers=self.headers('member'), params={'before': response.json()['next_before']})
+        self.assertEqual(older.status_code, 200)
+        self.assertNotIn(reason, str(older.json()))
+
     def test_rejection_withdrawal_and_new_payment_preserve_balance_and_invalidate_request(self):
         key = self.outgoing()
         self.assertEqual(self.settle(key, 'payment', '40').status_code, 200)

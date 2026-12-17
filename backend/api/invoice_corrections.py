@@ -53,6 +53,14 @@ class Revision(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     expected_invoice_version: int = Field(ge=1)
 
+    @field_validator('reason', 'evidence', check_fields=False)
+    @classmethod
+    def plain_text(cls, value):
+        # These fields also enter the audit log and JSON snapshots.
+        if value and any(ord(c) < 32 and c not in '\n\r\t' for c in value):
+            raise ValueError('Bitte keine unzulässigen Steuerzeichen verwenden.')
+        return value
+
 
 class CreditSelection(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)

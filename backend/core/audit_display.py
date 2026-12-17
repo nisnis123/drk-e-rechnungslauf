@@ -48,10 +48,24 @@ def changes(db, event):
     return changed_fields(before, after)
 
 
-def history_entry(db, item, *, visible_duplicates=frozenset()):
+def history_entry(db, item, *, visible_duplicates=frozenset(), treasury=False):
     from copy import deepcopy
-    data = deepcopy(item.data)
-    review = data.pop('duplicate_review', None)
+    # A snapshot contains all invoice columns, including earlier waiver requests
+    # on unrelated later events. Expose only fields used by the history view.
+    snapshot = item.data or {}
+    data = {key: deepcopy(snapshot[key]) for key in (
+        'version', 'invoice_number', 'amount', 'currency', 'budget_id', 'status',
+        'sent_attachments', 'budget_control', 'routing') if key in snapshot}
+    document = snapshot.get('document_data')
+    if isinstance(document, dict):
+        data['document_data'] = {key: document[key] for key in (
+            'corrections', 'review_reason', 'source_change') if key in document}
+    # Leadership receives reasons through the separately authorized decision
+    # history. An invoice reader must not inherit treasury access here.
+    private = item.action.startswith(('invoice.settlement_', 'invoice.waiver_', 'invoice.balance_settled'))
+    if snapshot.get('action_comment') and (treasury or not private):
+        data['action_comment'] = snapshot['action_comment']
+    review = snapshot.get('duplicate_review')
     if review:
         from core.invoice_duplicates import public_review
         ids = set(review.get('ids', []))

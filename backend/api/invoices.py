@@ -26,7 +26,7 @@ from schema.invoice import (
     InvoiceFilter, InvoiceList, InvoiceItem, InvoiceItemCreate, InvoiceItemUpdate, InvoiceStatus
 )
 from core.security import valid_access_token, has_role, has_global_finance_access, require_permission
-from core.access import assigned_org_ids, all_org_ids
+from core.access import assigned_org_ids, all_org_ids, roles_for
 from core.invoice_integrity import lock_invoice, require_editable, check_revision
 from core.invoice_identity import incoming_conflict
 from core import invoice_duplicates as duplicates
@@ -444,7 +444,8 @@ def invoice_history(
     events = query.order_by(AuditEvent.id.desc()).limit(limit).all()
     from core.audit_display import history_entry
     visible_duplicates = duplicates.readable_reviews(db, token_data, events)
-    return {"items": [history_entry(db, item, visible_duplicates=visible_duplicates) for item in events],
+    treasury = 'treasurer' in roles_for(token_data)
+    return {"items": [history_entry(db, item, visible_duplicates=visible_duplicates, treasury=treasury) for item in events],
             "next_before": events[-1].id if len(events) == limit else None}
 
 

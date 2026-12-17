@@ -58,7 +58,7 @@ Die zuständige Leitung sieht **Verzicht auf Restbetrag prüfen** in ihren Aufga
 
 Nach dem Ausgleich weist das Budget nur den tatsächlichen Zahlungseingang als Einnahme aus. Der Prozess zeigt neben dem Betrag das Buchungsdatum. Unter jedem Eintrag steht, wer die Zahlung erfasst, den Verzicht beantragt oder die Freigabe erteilt hat, jeweils mit Datum und Uhrzeit.
 
-Die Kasse sieht die **Begründung** direkt unter **Verzicht bestätigt** oder bei einer Leitungsfreigabe unter **Verzicht beantragt**. Die zuständige Leitung sieht die Begründung bei der Prüfung des Antrags. Interne Zahlungsnotizen und Bankreferenzen erscheinen hier nicht.
+Die Kasse sieht die **Begründung** direkt unter **Verzicht bestätigt** oder bei einer Leitungsfreigabe unter **Verzicht beantragt**. Die zuständige Leitung sieht die Begründung bei der Prüfung des Antrags. Gib in der Begründung daher nur Angaben an, die die Leitung für ihre Entscheidung braucht. Interne Zahlungsnachweise bleiben der Kasse vorbehalten. Das gilt auch im Änderungsverlauf und bei älteren Rechnungsständen. Normale Kommentare zu Freigabeschritten sind für alle Personen mit Leserechten an der Rechnung sichtbar.
 
 Wählt die Leitung **Ablehnen**, kann sie die Ablehnung mit oder ohne Begründung bestätigen. Ein eingetragener Text steht unter **Verzicht abgelehnt**. Die Kasse und die ablehnende Person können ihn auch nach einer weiteren Zahlung oder einem erneuten Antrag im Prozessverlauf nachlesen.
 
