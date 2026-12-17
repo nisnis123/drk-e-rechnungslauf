@@ -116,6 +116,7 @@ v-for="unit in data.leadership.units" :key="unit.id" class="unit-row" :class="{ 
   </div>
 </template>
 <script setup lang="ts">
+import { $fetch as fetchOverview } from 'ofetch';
 import { workspaceFilters, workspaceQuery, type WorkspaceFilters, type TaskCategory, type WorkspaceOverview } from '~/utils/workspace';
 definePageMeta({ middleware: ['auth'] });
 const { user } = useAuth();
@@ -132,6 +133,37 @@ const { data, pending, error, refresh } = await useAsyncData('workspace-overview
 watch(data, result => {
   if (result) menu.update({ tasks: result.tasks?.counts.all ?? 0 });
 }, { immediate: true });
+
+// A returning tab may have exchanged one task for another with the same total.
+// In between, the existing menu poll is enough when the list is up to date.
+let retryOverview = false;
+function denyOverview(statusCode: number) {
+  data.value = undefined;
+  error.value = createError({ statusCode });
+}
+watch([menu.taskPoll, query], async ([poll, filters], [previous], onCleanup) => {
+  if (!poll || poll === previous || pending.value) return;
+  if (poll.kind === 'denied') return denyOverview(poll.status);
+  if (poll.kind === 'counts' && !retryOverview && poll.tasks === data.value?.tasks?.counts.all) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const result = await fetchOverview<WorkspaceOverview>('/api/v1/workspace/refresh', {
+      query: { ...filters }, cache: 'no-store', retry: 0,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    });
+    if (controller.signal.aborted) return;
+    data.value = result;
+    error.value = undefined;
+    retryOverview = false;
+  } catch (cause) {
+    if (controller.signal.aborted) return;
+    // Keep the last successful view during transient failures only.
+    retryOverview = true;
+    const status = (cause as { status?: number }).status;
+    if (status === 401 || status === 403) denyOverview(status);
+  }
+});
 const taskFilters = computed(() => [
   { key: 'all' as const, label: 'Alle' }, { key: 'review' as const, label: 'Prüfen' },
   { key: 'approval' as const, label: 'Freigeben' }, { key: 'send' as const, label: 'Versenden' },

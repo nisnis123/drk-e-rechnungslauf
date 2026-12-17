@@ -110,6 +110,9 @@ class MailboxTests(TestCase):
             db.commit()
             last_seen = {s.token_hash: s.last_seen_at for s in db.query(BrowserSession)}
         self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 1})
+        refreshed = self.client.get("/api/v1/workspace/refresh", params={"task_filter": "approval"})
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        self.assertEqual(refreshed.json()["tasks"]["counts"]["all"], 0)
         with self.sessions() as db:
             self.assertEqual({s.token_hash: s.last_seen_at for s in db.query(BrowserSession)}, last_seen)
             db.query(InboxDocument).filter_by(budget_id=1, status="assigned", related_to=None).update({"status": "ignored"})
@@ -119,6 +122,7 @@ class MailboxTests(TestCase):
             db.query(UserOrgUnit).filter_by(user_id=member_id).delete()
             db.commit()
         self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertNotIn("tasks", self.client.get("/api/v1/workspace/refresh").json())
         self.local_session(roles=["secretary"], username="secretary", subject="secretary")
         self.assertEqual(self.client.get(url).json(), {"tasks": 0, "inbox": 1})
 

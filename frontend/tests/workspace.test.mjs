@@ -81,7 +81,7 @@ test('dashboard links preserve the active list, but only allow local overview de
 
 async function dashboard(data, query = {}, update = () => {}) {
   const page = component('../pages/startseite.vue', { computed, reactive, watch, definePageMeta() {},
-    useNavigationUpdates: () => ({ update }),
+    useNavigationUpdates: () => ({ update, taskPoll: ref() }),
     useRoute: () => ({ query }), useRouter: () => ({}),
     useAuth: () => ({ user: ref({ firstName: 'Nils' }) }), useAccess: () => ({ can: () => true }),
     useApi: () => ({ get: async () => data }),
