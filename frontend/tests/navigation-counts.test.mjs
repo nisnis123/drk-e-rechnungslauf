@@ -189,7 +189,7 @@ function inboxPage(t, h, fetcher, duplicates = { blocked: false, refresh() {} })
   const globals = {
     ref, watch, computed, nextTick, reactive, onMounted() {}, onBeforeUnmount() {}, definePageMeta() {},
     useAccess: () => ({ can: () => true }), useRoute: () => ({ query: {} }),
-    useIncomingRequirements: () => ({ apiError: String, fieldErrors: reactive({}) }),
+    useIncomingRequirements: () => ({ apiError: String, fieldErrors: ref({}) }),
     useActivity: () => ({ begin: () => ({ finish() {} }) }),
     useDuplicateCheck: () => duplicates,
     useNavigationUpdates: () => h.updates, $fetch: fetcher,

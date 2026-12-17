@@ -2,9 +2,15 @@ import type { DocumentValidationReport } from '../types/documentValidation';
 import { validationOverview } from './eInvoiceGuidance.ts';
 import { hitLabels, type DuplicateHit, type DuplicateReport } from './invoiceDuplicates.ts';
 import { intakeLabels } from './incomingValidation.ts';
+import type { InboxDocument } from '../types/inboxBundle';
 
 export interface IntakeStatus {
   draft?: { dirty: boolean; restored: boolean; savingFile: boolean; error: string };
+  inbox?: {
+    hasOriginal: boolean; hasForm: boolean; structured?: boolean;
+    canIgnore: boolean; canRequest: boolean;
+    needsReview?: boolean; request?: InboxDocument['duplicate_request'];
+  };
   validation?: DocumentValidationReport;
   pdfSuggestions?: boolean;
   version?: number;
@@ -21,7 +27,7 @@ export interface IntakeStatus {
   };
 }
 
-export type IntakeAction = 'compare' | 'retry' | 'login' | 'validation' | 'fields' | 'rules' | 'draft' | 'bank' | 'budget' | 'file' | 'error';
+export type IntakeAction = 'compare' | 'retry' | 'login' | 'validation' | 'fields' | 'rules' | 'draft' | 'bank' | 'budget' | 'file' | 'error' | 'attachments' | 'clarification';
 export interface IntakeHeaderHandle {
   activate: (action: IntakeAction) => void;
   showErrors: (focusTrigger?: boolean) => void;
@@ -38,11 +44,12 @@ export interface IntakeMessage {
 // Display priority is independent of permission to save. A manual PDF or a
 // failed local draft write alone never prevents submitting the original.
 export function intakeMessages(state: IntakeStatus, blockingOnly = false) {
-  const { duplicate, fields, validation, draft } = state;
+  const { duplicate, fields, validation, draft, inbox } = state;
   const messages: IntakeMessage[] = [];
   const add = (action: IntakeAction, title: string, detail: string, link: string, severity: IntakeMessage['severity'] = 'error') => {
     const blocking = action === 'compare' ? !!duplicate?.blocked
-      : ['retry', 'login', 'file', 'fields', 'rules', 'budget'].includes(action);
+      : action === 'clarification' ? !inbox?.request?.can_resolve
+      : ['retry', 'login', 'file', 'fields', 'rules', 'budget', 'attachments'].includes(action);
     if (blocking || !blockingOnly) messages.push({ action, title, detail, link, severity, blocking });
   };
 
@@ -60,6 +67,10 @@ export function intakeMessages(state: IntakeStatus, blockingOnly = false) {
     }
   }
   if (state.sessionExpired) add('login', 'Sitzung abgelaufen', 'Eingaben bleiben in diesem Tab.', 'Anmelden');
+  if (inbox?.request) {
+    add('clarification', 'Klärung angefordert', 'Rückfrage von ' + inbox.request.actor, 'Details', inbox.request.can_resolve ? 'warning' : 'error');
+  }
+  if (inbox?.needsReview) add('attachments', 'Anhänge prüfen', 'Die Zuordnung weiterer Anhänge ist noch offen.', 'Zu den Anhängen');
   if (state.missingFile) add('file', 'Original fehlt', 'Bitte dieselbe Datei erneut auswählen.', 'Datei auswählen');
   if (validation) {
     const check = validationOverview(validation);

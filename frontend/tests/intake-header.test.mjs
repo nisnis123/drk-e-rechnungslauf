@@ -12,6 +12,23 @@ test('normal PDF, valid XML and a restored draft need no separate message', () =
   assert.equal(intakeMessages(state).messages.length, 0);
 });
 
+test('mail intake has no local draft, combines outstanding attachments and clarification with the live duplicate result', () => {
+  const { validation, duplicate } = intakeCase('bezahlt');
+  const inbox = { hasOriginal: true, hasForm: true, canIgnore: true, canRequest: false };
+  const state = { validation, fields: {}, inbox };
+  assert.deepEqual(intakeMessages(state), { messages: [], locked: false });
+  inbox.needsReview = true;
+  assert.equal(intakeMessages(state).locked, true);
+  inbox.request = { actor: 'Kasse', can_resolve: false };
+  const { messages } = intakeMessages({ ...state, duplicate });
+  assert.deepEqual(messages.map(item => item.action), ['compare', 'clarification', 'attachments']);
+  assert.match(messages[1].detail, /Kasse/);
+  inbox.needsReview = false;
+  assert.equal(intakeMessages(state).locked, true);
+  inbox.request.can_resolve = true;
+  assert.equal(intakeMessages(state).locked, false);
+});
+
 test('the combined scenario lists all eight issues once, with actionable targets', () => {
   const { messages, locked } = intakeMessages(intakeCase('alle'));
   assert.ok(locked);

@@ -1,7 +1,8 @@
 <template>
   <header ref="header" class="intake-header" @keydown.esc="closePanel(true)" @focusout="leaveHeader">
     <div class="bar">
-      <NuxtLink class="tool back" to="/rechnungen/Rechnungseingang" aria-label="Zur Übersicht" title="Zur Übersicht"><AppIcon name="arrow" /></NuxtLink>
+      <button v-if="state.inbox" type="button" class="tool back" :disabled="!!progress" aria-label="Zurück zum Posteingang" title="Zurück zum Posteingang" @click="emit('back')"><AppIcon name="arrow" /></button>
+      <NuxtLink v-else class="tool back" to="/rechnungen/Rechnungseingang" aria-label="Zur Übersicht" title="Zur Übersicht"><AppIcon name="arrow" /></NuxtLink>
       <h1>{{ editing ? 'Eingangsbeleg bearbeiten' : 'Eingang erfassen' }}</h1>
       <button type="button" class="tool" aria-label="Hilfe zur Erfassung" title="Hilfe zur Erfassung" @click="show('help')"><AppIcon name="help" /></button>
       <div class="status" aria-live="polite">
@@ -18,6 +19,7 @@
             <span class="draft-short">{{ state.draft.savingFile ? 'Sicherung …' : state.draft.restored ? 'Fortgesetzt' : 'Gesichert' }}</span>
           </button>
         </RechnungenIntakeAlerts>
+        <slot name="context" :close="closePanel" />
       </div>
       <button
         ref="more" type="button" class="tool" aria-label="Weitere Optionen" title="Weitere Optionen"
@@ -29,6 +31,9 @@
       <button type="button" @click="show('help')"><AppIcon name="help" /> Erfassungsregeln und Hilfe</button>
       <button v-if="state.draft" type="button" @click="show('draft')"><AppIcon name="journal" /> {{ draftLabel }}</button>
       <button v-if="state.draft?.dirty" type="button" class="discard" :disabled="!!progress || state.draft.savingFile" @click="discard"><AppIcon name="trash" /> Entwurf verwerfen</button>
+      <button v-if="state.inbox?.hasOriginal" type="button" @click="focus('original')"><AppIcon name="document" /> 1. Original ansehen</button>
+      <button v-if="state.inbox?.hasOriginal" type="button" @click="focus('data')"><AppIcon name="wallet" /> 2. Angaben &amp; Budget prüfen</button>
+      <button v-if="state.inbox?.hasForm" type="button" @click="focus('confirm')"><AppIcon name="checked" /> 3. Zur Freigabe erfassen</button>
     </div>
 
     <RechnungenInvoiceWorkflowDialog v-if="dialog" :title="titles[dialog]" invoice-number="" @close="dialog = null">
@@ -36,7 +41,9 @@
         <template v-if="dialog === 'help'">
           <p>Original prüfen, einem Budget zuordnen und gemeinsam zur Freigabe speichern. Zwei verschiedene Personen erteilen die Freigabe.</p>
           <p>* Pflichtfelder sind mit einem Stern markiert.<template v-if="state.version"> Es gelten die Regeln der signierten Prozessversion {{ state.version }}.</template></p>
-          <p>PDF oder XML bis 10 MiB. Das Original wird lokal im Entwurf und erst zusammen mit der Rechnung auf dem Server gespeichert.</p>
+          <p v-if="state.inbox">Prüfen Sie bei mehreren Anhängen, welche Dateien zu einem Vorgang gehören. Das Original bleibt im Posteingang. Änderungen an den Angaben werden erst beim Erfassen gespeichert.</p>
+          <p v-else>PDF oder XML bis 10 MiB. Das Original wird lokal im Entwurf und erst zusammen mit der Rechnung auf dem Server gespeichert.</p>
+          <p v-if="state.inbox?.structured">Die Kerndaten stammen aus dem geprüften Original. Vergleichen Sie die übernommenen Angaben vor der Freigabe.</p>
           <p>Die Dublettenprüfung läuft im Hintergrund. Offene Treffer müssen vor dem Speichern geklärt werden.</p>
         </template>
         <template v-else-if="dialog === 'draft' && state.draft">
@@ -51,8 +58,15 @@
         </template>
         <RechnungenDuplicateNotice
           v-else-if="dialog === 'compare' && state.duplicate" v-model="decision"
-          :current="current" :report="state.duplicate.report" :documents="state.duplicate.documents"
-          initially-expanded @refresh="retry" />
+          :current="current" :report="state.duplicate.report" :documents="state.duplicate.documents" :can-ignore="state.inbox?.canIgnore"
+          :can-request="state.inbox?.canRequest" initially-expanded @refresh="retry"
+          @ignore="ignore" @request="reason => { dialog = null; emit('request', reason) }" />
+        <template v-else-if="dialog === 'clarification' && state.inbox?.request">
+          <p><strong>{{ state.inbox.request.actor }}</strong> hat um Klärung gebeten.</p>
+          <p v-if="state.inbox.request.reason">{{ state.inbox.request.reason }}</p>
+          <p v-if="!state.inbox.request.can_resolve">Bis zur Klärung durch das Sekretariat oder die Kasse bleibt die Erfassung gesperrt.</p>
+          <button v-if="intakeMessages(state).messages.some(item => item.action === 'compare')" type="button" class="secondary-button" @click="show('compare')">Dubletten vergleichen</button>
+        </template>
         <template v-else-if="dialog === 'login'">
           <p>Ihre Eingaben und das Original bleiben in diesem Tab. Nach der Anmeldung hier erneut prüfen oder speichern.</p>
           <NuxtLink class="primary-button" to="/login" target="_blank" rel="noopener">In einem neuen Tab erneut anmelden</NuxtLink>
@@ -67,11 +81,11 @@
 </template>
 <script setup lang="ts">
 import { validationOverview } from '~/utils/eInvoiceGuidance';
-import type { IntakeAction, IntakeStatus } from '~/utils/intakeMessages';
+import { intakeMessages, type IntakeAction, type IntakeStatus } from '~/utils/intakeMessages';
 import type { Comparison, DuplicateDecision } from '~/utils/invoiceDuplicates';
 
 const props = defineProps<{ state: IntakeStatus; current?: Comparison; editing?: boolean; progress?: string }>();
-const emit = defineEmits<{ discard: []; retry: []; rules: []; focus: [field: string] }>();
+const emit = defineEmits<{ discard: []; retry: []; rules: []; focus: [field: string]; back: []; ignore: []; request: [reason: string] }>();
 const decision = defineModel<DuplicateDecision | null>({ default: null });
 const header = ref<HTMLElement>();
 const alerts = ref<{ showErrors: (focusTrigger?: boolean) => void }>();
@@ -81,6 +95,7 @@ const panelId = useId();
 const titles = {
   draft: 'Lokaler Entwurf', help: 'Erfassung und Freigabe', validation: 'Prüfbericht',
   compare: 'Dublettenprüfung', login: 'Sitzung abgelaufen', fields: 'Angaben korrigieren', error: 'Erfassung fehlgeschlagen',
+  clarification: 'Klärung angefordert',
 };
 const dialog = ref<keyof typeof titles | null>(null);
 const check = computed(() => props.state.validation && validationOverview(props.state.validation));
@@ -111,6 +126,11 @@ function retry() {
   closePanel();
   emit('retry');
 }
+async function ignore() {
+  dialog.value = null;
+  await nextTick();
+  emit('ignore');
+}
 async function focus(field: string) {
   dialog.value = null;
   closePanel();
@@ -123,6 +143,7 @@ function activate(action: IntakeAction) {
   if (action === 'file') return focus('file');
   if (action === 'bank') return focus('iban');
   if (action === 'budget') return focus('budget_id');
+  if (action === 'attachments') return focus('attachments');
   show(action);
 }
 function leaveHeader(event: FocusEvent) {
