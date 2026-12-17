@@ -24,6 +24,19 @@
     </section>
     </template>
     <InvoicePositionTable v-if="!hidePositions" :metadata="metadata" :show-totals="!positionsOnly" />
+    <section v-if="metadata.skontostaffeln?.length" class="discounts" aria-label="Skonto laut XML">
+      <div v-for="(tier, index) in metadata.skontostaffeln" :key="index" class="discount">
+        <div>
+          <strong>{{ invoiceQuantity(tier.prozent) }} % Skonto<template v-if="tier.frist"> bis {{ invoiceDate(tier.frist) }}</template></strong>
+          <small>{{ tier.tage }} {{ tier.tage === 1 ? 'Tag' : 'Tage' }}<template v-if="tier.frist"> ab Rechnungsdatum</template><template v-if="tier.basisbetrag"> · Basis {{ money(tier.basisbetrag) }}</template></small>
+        </div>
+        <div v-if="tier.zahlbetrag && tier.abzug" class="discount-amount">
+          <strong><span class="sr-only">Mit Skonto </span>{{ money(tier.zahlbetrag) }}</strong>
+          <small>{{ money(tier.abzug) }} Abzug</small>
+        </div>
+      </div>
+      <p class="subtle">Aus den XML-Zahlungsbedingungen berechnet. Bitte mit dem Original abgleichen.</p>
+    </section>
     <details v-if="!positionsOnly" class="payment"><summary>Zahlungsangaben und Steuerdaten</summary><dl class="invoice-facts">
       <div><dt>Kontoinhaber</dt><dd>{{ metadata.kontoname || 'Nicht hinterlegt' }}</dd></div>
       <div><dt>IBAN</dt><dd>{{ metadata.iban || 'Nicht hinterlegt' }}</dd></div>
@@ -31,17 +44,18 @@
       <div><dt>Bank</dt><dd>{{ metadata.bankname || 'Nicht hinterlegt' }}</dd></div>
       <div><dt>USt-IdNr.</dt><dd>{{ metadata.ust_idnr || 'Nicht hinterlegt' }}</dd></div>
       <div><dt>Steuernummer</dt><dd>{{ metadata.steuernummer || 'Nicht hinterlegt' }}</dd></div>
-      <div v-if="metadata.skonto_prozent != null"><dt>Skonto</dt><dd>{{ sourceNumber(metadata.skonto_prozent) }} %<template v-if="metadata.skonto_tage != null"> innerhalb von {{ sourceNumber(metadata.skonto_tage) }} Tagen</template></dd></div>
+      <div v-if="!metadata.skontostaffeln?.length && metadata.skonto_prozent != null"><dt>Skonto</dt><dd>{{ sourceNumber(metadata.skonto_prozent) }} %<template v-if="metadata.skonto_tage != null"> innerhalb von {{ sourceNumber(metadata.skonto_tage) }} Tagen</template></dd></div>
     </dl><p class="multiline">{{ metadata.zahlungsbedingung_text || 'Keine Zahlungsbedingungen hinterlegt.' }}</p></details>
   </div>
 </template>
 <script setup lang="ts">
 import InvoicePositionTable from './InvoicePositionTable.vue';
-import { invoiceDate } from '~/utils/invoiceDisplay';
-import { sourceNumber, type InboxMetadata } from '~/utils/inboxPreview';
+import { invoiceDate, invoiceQuantity } from '~/utils/invoiceDisplay';
+import { sourceNumber, sourceMoney, type InboxMetadata } from '~/utils/inboxPreview';
 import type { DocumentValidationReport } from '~/types/documentValidation';
 
-defineProps<{ metadata: InboxMetadata; positionsOnly?: boolean; hidePositions?: boolean; report?: DocumentValidationReport }>();
+const props = defineProps<{ metadata: InboxMetadata; positionsOnly?: boolean; hidePositions?: boolean; report?: DocumentValidationReport }>();
+const money = (value: string | number | null | undefined) => sourceMoney(value, props.metadata.waehrung);
 </script>
 <style scoped>
 .invoice-document-preview { container-type: inline-size; min-width: 0; overflow-wrap: anywhere; }
@@ -57,5 +71,11 @@ dt { font-size: .85rem; color: var(--muted); } dd { margin: 4px 0 0; font-weight
 .invoice-position-table:not(:last-child) { margin-bottom:18px; }
 .payment > dl, .payment > p { margin-top: 16px; }
 .notice { padding: 14px; border-radius: 8px; background: var(--surface-subtle); }
+.discounts { margin: 18px 0; padding: 14px 16px; border-left: 3px solid var(--accent-line); border-radius: 8px; background: var(--surface-subtle); }
+.discount { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; font-variant-numeric: tabular-nums; }
+.discount + .discount { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.discount small { display:block; margin-top:4px; color: var(--muted); font-size: .875rem; }
+.discount-amount { margin-left: auto; text-align: right; }
+.discounts p { margin: 12px 0 0; }
 @container(max-width:420px) { .invoice-facts, .parties { grid-template-columns: minmax(0, 1fr); } }
 </style>

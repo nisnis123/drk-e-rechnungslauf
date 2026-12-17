@@ -114,8 +114,8 @@
             :fixed="kindRules.fixed" :allow-standalone="kindRules.allowStandalone" @update:model-value="changeKind" />
           <RechnungenIncomingCancellationIntake v-if="correction || selected.incoming_cancellation_id" :key="selected.id" :document-id="selected.id" :version="selected.version" :budget-id="selected.budget_id" :existing-case-id="selected.incoming_cancellation_id" :disabled="attachmentBundle?.needs_review" @changed="menu.refresh" />
           <RechnungenInvoiceDocumentPreview
-            v-if="!xmlOnly && preview?.metadata?.posten?.length"
-            :metadata="preview.metadata" :report="preview.pruefbericht" positions-only />
+            v-if="(!xmlOnly && preview?.metadata?.posten?.length) || preview?.metadata?.skontostaffeln?.length"
+            :metadata="preview.metadata" :report="preview.pruefbericht" positions-only :hide-positions="xmlOnly" />
           <p v-else-if="preview && !xmlOnly" class="subtle">Keine ausgelesenen Positionen. Bitte im Original prüfen.</p>
           <form v-if="preview && !correction && !selected.incoming_cancellation_id" class="invoice-form" novalidate @submit.prevent="convert">
             <label v-for="field in inputFields" :key="field.key" class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>

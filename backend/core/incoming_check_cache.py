@@ -14,7 +14,7 @@ from core.config import settings
 from core.incoming_documents import IncomingDocument
 from schema.e_invoice import DokumentPruefbericht
 
-VERSION = 5  # Include optional labeled PDF fields, separate from validated XML.
+VERSION = 6  # Re-extract item descriptions and structured payment terms.
 MAX_AGE = timedelta(days=7)
 
 

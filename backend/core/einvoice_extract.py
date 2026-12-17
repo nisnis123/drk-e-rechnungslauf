@@ -14,6 +14,7 @@ import re
 from lxml import etree
 
 from core.document_jobs import DocumentError, MAX_INPUT
+from core.invoice_discounts import with_discounts
 
 NS = {
     "cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
@@ -84,6 +85,38 @@ def invoice_notes(root, *, cii=False):
         if content:
             notes.append({"text": content, "betreff_code": code})
     return notes
+
+
+def payment_terms(node, path):
+    # A payment description can contain free text and multiple BT-20 lines.
+    parts = []
+    length = 0
+    for entry in node.iterfind(path, NS):
+        value = text(entry, ".")
+        if value:
+            length += len(value) + bool(parts)
+            if length > 10000:
+                raise DocumentError("DOCUMENT_XML_LIMIT")
+            parts.append(value)
+    return "\n".join(parts) or None
+
+
+def product_fields(line, *, cii=False):
+    """Keep distinct BT-153/154/155 values even when the name is just a SKU."""
+    if cii:
+        name = text(line, "ram:SpecifiedTradeProduct/ram:Name")
+        description = text(line, "ram:SpecifiedTradeProduct/ram:Description")
+        sku = text(line, "ram:SpecifiedTradeProduct/ram:SellerAssignedID")
+    else:
+        name = text(line, "cac:Item/cbc:Name")
+        description = text(line, "cac:Item/cbc:Description")
+        sku = text(line, "cac:Item/cac:SellersItemIdentification/cbc:ID")
+    result = {"beschreibung": description or name}
+    if name and description and name != description:
+        result["artikelname"] = name
+    if sku:
+        result["artikelnummer"] = sku
+    return result
 
 
 def decimal_value(value):
@@ -170,10 +203,11 @@ def extract_ubl(root, credit):
         "iban": "cac:PaymentMeans/cac:PayeeFinancialAccount/cbc:ID",
         "bic": "cac:PaymentMeans/cac:PayeeFinancialAccount/cac:FinancialInstitutionBranch/cbc:ID",
         "kontoname": "cac:PaymentMeans/cac:PayeeFinancialAccount/cbc:Name",
-        "zahlungsbedingung_text": "cac:PaymentTerms/cbc:Note", "profil_id": "cbc:CustomizationID",
+        "profil_id": "cbc:CustomizationID",
         "prozess_id": "cbc:ProfileID",
     }
     result = {key: text(root, path) for key, path in fields.items()}
+    result["zahlungsbedingung_text"] = payment_terms(root, "cac:PaymentTerms/cbc:Note")
     result['zahlungsart_codes'] = [text(node, 'cbc:PaymentMeansCode') for node in root.findall('cac:PaymentMeans', NS)]
     result["rechnungstexte"] = invoice_notes(root)
     result["dokumenttyp"] = "381" if credit else (text(root, "cbc:InvoiceTypeCode") or "380")
@@ -204,7 +238,7 @@ def extract_ubl(root, credit):
         quantity = "cbc:CreditedQuantity" if credit else "cbc:InvoicedQuantity"
         result["posten"].append({
             "positionsnummer": text(line, "cbc:ID"),
-            "beschreibung": text(line, "cac:Item/cbc:Name") or text(line, "cac:Item/cbc:Description"),
+            **product_fields(line),
             "menge": number(line, quantity), "einheit": attr(line, quantity, "unitCode"),
             "einzelpreis_netto": number(line, "cac:Price/cbc:PriceAmount"),
             "positions_gesamtpreis_netto": number(line, "cbc:LineExtensionAmount"),
@@ -230,7 +264,7 @@ def extract_cii(root):
         "waehrung": text(transaction, settlement + "ram:InvoiceCurrencyCode"),
         "kundennummer": text(transaction, agreement + "ram:BuyerReference"),
         "bestellnummer": text(transaction, agreement + "ram:BuyerOrderReferencedDocument/ram:IssuerAssignedID"),
-        "zahlungsbedingung_text": text(transaction, settlement + "ram:SpecifiedTradePaymentTerms/ram:Description"),
+        "zahlungsbedingung_text": payment_terms(transaction, settlement + "ram:SpecifiedTradePaymentTerms/ram:Description"),
     }
     result["rechnungstexte"] = invoice_notes(root, cii=True)
     result['zahlungsart_codes'] = [text(node, 'ram:TypeCode') for node in transaction.findall(
@@ -292,7 +326,7 @@ def extract_cii(root):
     for line in lines:
         result["posten"].append({
             "positionsnummer": text(line, "ram:AssociatedDocumentLineDocument/ram:LineID"),
-            "beschreibung": text(line, "ram:SpecifiedTradeProduct/ram:Name"),
+            **product_fields(line, cii=True),
             "menge": number(line, "ram:SpecifiedLineTradeDelivery/ram:BilledQuantity"),
             "einheit": attr(line, "ram:SpecifiedLineTradeDelivery/ram:BilledQuantity", "unitCode"),
             "einzelpreis_netto": number(line, "ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:ChargeAmount"),
@@ -312,7 +346,7 @@ def extract_xml(data):
     metadata = extract_cii(root) if syntax == "UN/CEFACT CII" else extract_ubl(root, syntax == "UBL CreditNote")
     metadata["extraktions_quelle"] = syntax
     return {"verarbeitungs_status": "erfolgreich_extrahiert", "nachricht": "Rechnungsdaten ausgelesen. Eine Konformitätsprüfung steht noch aus.",
-            "metadaten": metadata, "erkannter_typ": syntax, "validierungs_status": "nicht_geprueft",
+            "metadaten": with_discounts(metadata), "erkannter_typ": syntax, "validierungs_status": "nicht_geprueft",
             "xml_sha256": hashlib.sha256(data).hexdigest(),
             "_xml_base64": base64.b64encode(data).decode("ascii")}
 

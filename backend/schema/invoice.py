@@ -4,6 +4,7 @@ Pydantic-Schemas für Rechnungen definieren die Validierung und Serialisierung v
 from datetime import datetime, date
 from decimal import Decimal
 from core.invoice_ids import InvoiceId
+from core.invoice_discounts import with_discounts
 from schema.money import Money, Percentage
 from typing import Optional, List, Literal
 from pydantic import AliasPath, BaseModel, Field, field_validator
@@ -246,6 +247,11 @@ class InvoiceDetail(Invoice):
         None, validation_alias=AliasPath("document_data", "metadata"),
         description="Gespeicherte Originalangaben mit vollständigen E-Rechnungspositionen",
     )
+
+    @field_validator("source_metadata")
+    @classmethod
+    def show_stored_payment_terms(cls, metadata):
+        return with_discounts(metadata)
 
 
 # Schema für die Liste von Rechnungen mit Paginierung

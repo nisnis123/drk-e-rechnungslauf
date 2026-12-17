@@ -67,7 +67,7 @@ COPY ocr-service/validation/install.py ocr-service/validation/patch_dependencies
 RUN python /tmp/validation-build/install.py /opt/validation && rm -rf /tmp/validation-build
 
 COPY ocr-service/ocrmypdf/__init__.py ocr-service/ocrmypdf/main.py ocr-service/ocrmypdf/document_worker.py ocr-service/ocrmypdf/llm.py ocr-service/ocrmypdf/ai_main.py ./ocrmypdf/
-COPY backend/core/document_jobs.py backend/core/einvoice_extract.py backend/core/document_validation.py backend/core/request_limits.py backend/core/invoice_ids.py backend/core/ai_contract.py backend/core/bank_validation.py ./core/
+COPY backend/core/document_jobs.py backend/core/einvoice_extract.py backend/core/invoice_discounts.py backend/core/document_validation.py backend/core/request_limits.py backend/core/invoice_ids.py backend/core/ai_contract.py backend/core/bank_validation.py ./core/
 COPY backend/core/invoice_document.py backend/core/invoice_xml.py backend/core/invoice_pdf.py backend/core/invoice_generation.py ./core/
 COPY backend/core/invoice_units.py backend/core/invoice_units_de.json ./core/
 COPY backend/core/pdf_hints.py ./core/

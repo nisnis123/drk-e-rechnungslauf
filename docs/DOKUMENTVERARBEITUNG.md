@@ -16,6 +16,14 @@
 
 Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
 
+### Skonto und Artikelbeschreibungen
+
+Bei E-Rechnungen zeigt die Vorschau strukturierte Skontoangaben aus den Zahlungsbedingungen (BT-20) direkt unter den Beträgen. Im Posteingang stehen sie unter den Positionen. Jede Skontostaffel ist eine eigene Zahlungsoption. Vergleiche die Frist ab Rechnungsdatum mit dem Original und den vereinbarten Bedingungen.
+
+Die App berechnet den Abzug auf den fälligen Betrag (BT-115) oder auf den ausdrücklich genannten Basisbetrag. Bis zur Zahlungsbestätigung bleiben der reguläre Zahlbetrag, die Fälligkeit und die Budgetreservierung unverändert. Bei reinem Freitext prüfe die Zahlungsbedingungen im Original.
+
+Die Vorschau zeigt auch bei älteren Importen Skonto an, wenn die strukturierte Zeile im gespeicherten Zahlungstext enthalten ist. Artikelbeschreibungen und Artikelnummern werden beim Auslesen des Originals übernommen. Bereits gespeicherte Positionen bleiben unverändert.
+
 ## Ausgang erstellen
 
 Trage unter **Administration → Rechnungsausstellung → Rechnungssteller** die Vereins-, Kontakt-, Steuer- und Bankdaten ein. Prüfe vor der ersten Rechnung auch das [Briefpapier](PDF-BRIEFPAPIER.md), das Nummernformat, die Steuervorgaben und das [Adressbuch](ADRESSBUCH.md).

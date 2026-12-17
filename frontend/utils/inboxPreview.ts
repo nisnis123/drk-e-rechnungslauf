@@ -4,6 +4,8 @@ type DecimalSource = string | number | null;
 export interface InboxPosition {
   positionsnummer?: string | null;
   beschreibung?: string | null;
+  artikelname?: string | null;
+  artikelnummer?: string | null;
   menge?: DecimalSource;
   einheit?: string | null;
   einzelpreis_netto?: DecimalSource;
@@ -11,6 +13,14 @@ export interface InboxPosition {
   umsatzsteuersatz?: DecimalSource;
   steuerkategorie?: string | null;
   rabatt_prozent?: DecimalSource;
+}
+export interface DiscountTier {
+  tage: number;
+  prozent: string;
+  basisbetrag?: string | null;
+  frist?: string | null;
+  abzug?: string | null;
+  zahlbetrag?: string | null;
 }
 export interface InboxMetadata {
   lieferant_id?: string | null;
@@ -25,6 +35,7 @@ export interface InboxMetadata {
   gesamtbetrag_netto?: DecimalSource; gesamt_umsatzsteuerbetrag?: DecimalSource; gesamtbetrag_brutto?: DecimalSource; zahlbetrag?: DecimalSource;
   kontoname?: string; iban?: string; bic?: string; bankname?: string; zahlungsbedingung_text?: string;
   skonto_prozent?: DecimalSource; skonto_tage?: DecimalSource; ust_idnr?: string; steuernummer?: string;
+  skontostaffeln?: DiscountTier[];
 }
 
 /** Display the source precision without deriving, rounding or inventing values. */

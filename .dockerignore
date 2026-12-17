@@ -19,6 +19,7 @@
 !backend/core/document_jobs.py
 !backend/core/invoice_ids.py
 !backend/core/einvoice_extract.py
+!backend/core/invoice_discounts.py
 !backend/core/document_validation.py
 !backend/core/request_limits.py
 !backend/core/invoice_document.py

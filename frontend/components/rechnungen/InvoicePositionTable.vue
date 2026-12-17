@@ -6,7 +6,14 @@
       <thead><tr><th scope="col">Pos.</th><th scope="col">Beschreibung</th><th scope="col">Menge / Einheit</th><th scope="col">Preis netto</th><th scope="col">USt.</th><th scope="col">Summe netto</th></tr></thead>
       <tbody><tr v-for="(line, index) in positions" :key="index">
         <td><span class="mobile-label">Position</span>{{ line.positionsnummer || '–' }}</td>
-        <td class="description"><span class="mobile-label">Beschreibung</span><div class="multiline">{{ line.beschreibung || 'Nicht hinterlegt' }}<p v-if="line.rabatt_prozent != null" class="subtle">Rabatt: {{ sourceNumber(line.rabatt_prozent) }} %</p></div></td>
+        <td class="description"><span class="mobile-label">Beschreibung</span>
+          <div>
+            <strong v-if="line.artikelname && line.artikelname !== line.artikelnummer" class="multiline">{{ line.artikelname }}</strong>
+            <div class="multiline">{{ line.beschreibung || line.artikelnummer || 'Nicht hinterlegt' }}</div>
+            <small v-if="line.artikelnummer && line.beschreibung && line.artikelnummer !== line.beschreibung" class="subtle">Art.-Nr. {{ line.artikelnummer }}</small>
+            <p v-if="line.rabatt_prozent != null" class="subtle">Rabatt: {{ sourceNumber(line.rabatt_prozent) }} %</p>
+          </div>
+        </td>
         <td class="number"><span class="mobile-label">Menge / Einheit</span><span>{{ [invoiceQuantity(line.menge), invoiceUnit(line.einheit, line.menge)].filter(Boolean).join(' ') }}</span></td>
         <td class="number"><span class="mobile-label">Preis netto</span>{{ money(line.einzelpreis_netto) }}</td>
         <td class="number"><span class="mobile-label">Umsatzsteuer</span><span>{{ sourceNumber(line.umsatzsteuersatz) }}{{ line.umsatzsteuersatz != null ? ' %' : '' }}<small v-if="line.steuerkategorie" class="subtle">Kategorie {{ line.steuerkategorie }}</small></span></td>

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from core.invoice_ids import InvoiceId
+from core.invoice_discounts import with_discounts
 from core.document_client import process_document
 from core.security import require_permission, valid_access_token, get_accessible_invoice
 from core import invoice_duplicates as duplicates
@@ -269,7 +270,7 @@ def source(invoice_id: InvoiceId, request: Request, db: Session = Depends(get_db
         raise HTTPException(422, "Dies ist keine Eingangsrechnung.")
     stored = invoice.document_data or {}
     has_pdf = bool(invoice.file_blob and invoice.file_blob.startswith(b"%PDF-"))
-    return {"metadata": stored.get("metadata"), "review_reason": stored.get("review_reason"),
+    return {"metadata": with_discounts(stored.get("metadata")), "review_reason": stored.get("review_reason"),
             "direct_debit_hint": direct_debit_hint(stored.get('metadata') or {}),
             "suggested": suggested_fields(stored.get('metadata') or {}),
             "has_pdf": has_pdf, "has_xml": bool(invoice.xml_blob),
