@@ -4,7 +4,7 @@ import re
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from processes.standard import standard_document
 from processes.fields import IncomingField
-from processes.thresholds import Thresholds, DEFAULT_THRESHOLDS, document_thresholds
+from processes.thresholds import Thresholds, DEFAULT_THRESHOLDS, DEFAULT_WAIVER_LIMIT, document_thresholds
 
 BRANCHES = {b['key'] for b in standard_document()['branches']}
 REQUIRED = {b['key']: [s['id'] for s in b['steps']] for b in standard_document()['branches']}
@@ -75,6 +75,8 @@ class Document(Strict):
     branches: list[Branch] = Field(min_length=9, max_length=9)
     incoming_required_fields: list[IncomingField] = Field(default_factory=list, max_length=6)
     thresholds: Thresholds = Field(default_factory=lambda: Thresholds(**DEFAULT_THRESHOLDS))
+    # Separate from thresholds: treasury cannot raise its own waiver authority.
+    waiver_limit_eur: str = Field(default=DEFAULT_WAIVER_LIMIT, pattern=r'^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$', max_length=15)
 
     @model_validator(mode='after')
     def paths(self):
@@ -104,6 +106,8 @@ def validated(value, role_ids):
         result.pop('incoming_required_fields')
     if 'thresholds' not in doc.model_fields_set:
         result.pop('thresholds')
+    if 'waiver_limit_eur' not in doc.model_fields_set:
+        result.pop('waiver_limit_eur')
     return result
 
 
@@ -114,4 +118,7 @@ def document_policy(document):
     if document.get('policy_version') == 2:
         from processes.contract_v2 import POLICY as v2_policy
         return v2_policy
-    return {**POLICY, **document_thresholds(document)}
+    policy = {**POLICY, **document_thresholds(document)}
+    if 'waiver_limit_eur' in document:
+        policy['waiver_limit_eur'] = document['waiver_limit_eur']
+    return policy

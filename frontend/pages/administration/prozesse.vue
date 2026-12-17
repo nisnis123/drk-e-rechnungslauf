@@ -19,7 +19,7 @@
       <p v-if="!state.can_edit_process && !state.can_edit_thresholds" class="notice">Ein Admin muss zuerst den aktuellen Standard aktivieren oder den gemeinsamen Entwurf mit weiteren Prozessänderungen abschließen. Danach können Sie die Wertgrenzen bearbeiten.</p>
       <template v-if="document && viewed">
         <section v-if="canEditProcess && document.policy_version !== 3" class="surface-card general"><h3>Neuen Standard übernehmen</h3><p>Der bisherige Entwurf wird ersetzt. Übernehmen Sie zusätzliche Prüfungen anschließend bewusst in die neuen Pfade. Die Pflichtfelder bleiben erhalten; die aktive Version wird nicht verändert.</p><button class="secondary-button" :disabled="busy" @click="resetStandard">Entwurf durch neuen Standard ersetzen</button></section>
-        <section class="surface-card editor-heading"><div><span class="badge">{{ editable ? 'Entwurf' : 'Signierte Version' }} {{ viewed.number }}</span><strong v-if="dirty" class="unsaved" role="status">Ungespeicherte Änderungen</strong><h2>{{ document.title }}</h2><p v-if="!editable">Diese Version ist unveränderlich. Änderungen beginnen in einem neuen Entwurf.</p><p v-else-if="canEditProcess">Wählen Sie links den passenden Rechnungsfall. Öffnen Sie einen Schritt, um Beschreibung und Zuständigkeit zu bearbeiten.</p><p v-else>Ändern Sie die Wertgrenzen und prüfen Sie die zugehörigen Rechnungsfälle.</p></div><button v-if="canEdit" class="primary-button" :disabled="busy || !normalizedThresholds" @click="save">{{ busy ? 'Bitte warten …' : 'Entwurf speichern' }}</button></section>
+        <section class="surface-card editor-heading"><div><span class="badge">{{ editable ? 'Entwurf' : 'Signierte Version' }} {{ viewed.number }}</span><strong v-if="dirty" class="unsaved" role="status">Ungespeicherte Änderungen</strong><h2>{{ document.title }}</h2><p v-if="!editable">Diese Version ist unveränderlich. Änderungen beginnen in einem neuen Entwurf.</p><p v-else-if="canEditProcess">Wählen Sie links den passenden Rechnungsfall. Öffnen Sie einen Schritt, um Beschreibung und Zuständigkeit zu bearbeiten.</p><p v-else>Ändern Sie die Wertgrenzen und prüfen Sie die zugehörigen Rechnungsfälle.</p></div><button v-if="canEdit" class="primary-button" :disabled="busy || !normalizedThresholds || !normalizedWaiverLimit" @click="save">{{ busy ? 'Bitte warten …' : 'Entwurf speichern' }}</button></section>
         <details v-if="canEditProcess" class="surface-card general"><summary>Bezeichnung und Änderungsnotiz</summary><label class="form-field">Prozessname<input v-model="document.title" maxlength="100" :disabled="busy"></label><label class="form-field">Was ändert sich und warum?<textarea v-model="document.note" maxlength="2000" rows="3" :disabled="busy" /></label></details>
         <section class="surface-card general threshold-settings" aria-labelledby="threshold-title">
           <h3 id="threshold-title">Wertgrenzen für EUR-Rechnungen</h3>
@@ -37,6 +37,22 @@
           <p id="threshold-help" class="subtle">Positive Beträge mit höchstens zwei Nachkommastellen, ohne Tausendertrennzeichen (z. B. 750,50). Die Informationsgrenze muss kleiner als die Freigabegrenze sein. Ausnahmen für Kasse, Wahlamtsbudgets und Fremdwährungen bleiben bestehen.</p>
           <p v-if="!normalizedThresholds" class="error-box" role="alert">Bitte gültige Wertgrenzen eingeben; die Informationsgrenze muss kleiner als die Freigabegrenze sein.</p>
           <p v-if="document.policy_version !== 3" class="subtle">Für anpassbare Wertgrenzen muss ein Admin zuerst den aktuellen Standard vorbereiten.</p>
+        </section>
+        <section class="surface-card general waiver-setting" aria-labelledby="waiver-title">
+          <div>
+            <p class="page-eyebrow">Ausgangsrechnungen</p>
+            <h3 id="waiver-title">Verzicht auf Restbeträge</h3>
+            <p id="waiver-help" class="subtle">Bis einschließlich dieser Grenze darf die Kasse einen Restbetrag selbst erlassen. Darüber entscheidet die zuständige Leitung. Das gilt auch bei abgelaufenem Skonto.</p>
+            <p class="subtle">Nur die Administration kann die Grenze ändern. Sie gilt nach Signatur für neue EUR-Rechnungen. Bei 0,00 EUR muss die Leitung jeden Verzicht freigeben.</p>
+          </div>
+          <label class="form-field">Kassengrenze (EUR)
+            <input
+:value="waiverLimit.replace('.', ',')" type="text" inputmode="decimal" maxlength="15"
+              :disabled="!canEditProcess || document.policy_version !== 3 || busy" :aria-invalid="!normalizedWaiverLimit"
+              aria-describedby="waiver-help" @input="setWaiverLimit(($event.target as HTMLInputElement).value)">
+            <small v-if="!normalizedWaiverLimit" class="field-error" role="alert">Betrag ab 0 mit höchstens zwei Nachkommastellen eingeben.</small>
+            <small v-else class="subtle">Standardwert 50,00 EUR</small>
+          </label>
         </section>
         <section class="surface-card general"><h3>Pflichtfelder beim Rechnungseingang</h3><p class="subtle">Diese Regeln gelten für neue Eingangsrechnungen nach der Signatur. Laufende Rechnungen behalten ihre Prozessversion. Auch optionale IBANs müssen eine gültige Prüfsumme haben.</p><p>Immer erforderlich: {{ Object.values(state.fixed_incoming_fields).join(', ') }}.</p><fieldset :disabled="!canEditProcess || busy"><legend>Zusätzlich erforderlich</legend><label v-for="(label, field) in state.incoming_fields" :key="field" class="check"><input type="checkbox" :checked="document.incoming_required_fields?.includes(field)" @change="setRequired(field, ($event.target as HTMLInputElement).checked)"><span>{{ label }}</span></label></fieldset></section>
         <div class="process-layout">
@@ -72,11 +88,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { defaultThresholds, thresholdLabel, validThresholds, type ProcessThresholds } from '~/utils/processThresholds';
+import { invoiceMoney } from '~/utils/invoiceDisplay';
+import { defaultWaiverLimit, parseThreshold, defaultThresholds, thresholdLabel, validThresholds, type ProcessThresholds } from '~/utils/processThresholds';
 definePageMeta({ middleware: ['auth'] });
 interface Step { id: string; description: string; action: string; role_ids: number[]; relations: string[] }
 interface Branch { key: string; name: string; steps: Step[] }
-interface ProcessDocument { policy_version?: number; title: string; note: string; branches: Branch[]; incoming_required_fields?: string[]; thresholds?: ProcessThresholds }
+interface ProcessDocument { policy_version?: number; title: string; note: string; branches: Branch[]; incoming_required_fields?: string[]; thresholds?: ProcessThresholds; waiver_limit_eur?: string }
 interface Version { id: string; number: number; revision: number; state: string; document: ProcessDocument; editor_id: number; editor_name: string; integrity_valid: boolean; attestation?: { signed_at: string; document_sha256: string; key_id: string } }
 interface State { can_edit_process: boolean; can_edit_thresholds: boolean; incoming_fields: Record<string, string>; fixed_incoming_fields: Record<string, string>; revision: number; active: Version | null; draft: Version | null; history: { id: string; number: number; title: string; signed_at: string }[]; roles: { id: number; code: string; name: string }[]; relations: Record<string, string>; current_user_id: number; reauthenticated: boolean; legacy: { total: number; compatible_ids: string[]; incompatible_ids: string[] } }
 const base = '/api/v1/admin/processes';
@@ -84,6 +101,8 @@ const state = ref<State | null>(null); const viewed = ref<Version | null>(null);
 const busy = ref(false); const error = ref(''); const notice = ref(''); const selected = ref(0); const confirm = ref(false);
 const route = useRoute();
 const thresholds = computed(() => document.value?.thresholds || defaultThresholds);
+const waiverLimit = computed(() => document.value?.waiver_limit_eur ?? defaultWaiverLimit);
+const normalizedWaiverLimit = computed(() => parseThreshold(waiverLimit.value, true));
 const normalizedThresholds = computed(() => validThresholds(thresholds.value));
 const lowerLabel = computed(() => thresholdLabel(thresholds.value.leadership_information_eur_from));
 const upperLabel = computed(() => thresholdLabel(thresholds.value.leadership_approval_eur_above));
@@ -114,6 +133,10 @@ const changes = computed(() => {
   const previous = state.value?.active?.document;
   if (!previous) return ['Erstfreigabe aller Standardpfade und ihrer Zuständigkeiten.'];
   const result: string[] = [];
+  const previousLimit = parseThreshold(previous.waiver_limit_eur ?? defaultWaiverLimit, true);
+  if (normalizedWaiverLimit.value && previousLimit !== normalizedWaiverLimit.value) {
+    result.push('Kassengrenze für Restverzicht von ' + invoiceMoney(previousLimit) + ' auf ' + invoiceMoney(normalizedWaiverLimit.value) + ' geändert.');
+  }
   const oldThresholds = previous.thresholds || defaultThresholds;
   for (const [field, label] of [['leadership_information_eur_from', 'Leitungsinformation ab'], ['leadership_approval_eur_above', 'Leitungsfreigabe über']] as const) {
     if (Number(oldThresholds[field]) !== Number(thresholds.value[field].replace(',', '.'))) result.push(`${label}: ${thresholdLabel(oldThresholds[field])} EUR → ${thresholdLabel(thresholds.value[field])} EUR.`);
@@ -127,6 +150,11 @@ const changes = computed(() => {
   }
   return result.length ? result : ['Inhalt unverändert; erneute Freigabe als neue Version.'];
 });
+function setWaiverLimit(value: string) {
+  if (!document.value || !canEditProcess.value) return;
+  document.value.waiver_limit_eur = value;
+  confirm.value = false;
+}
 function setThreshold(field: keyof ProcessThresholds, value: string) {
   if (!document.value || !canEditThresholds.value) return;
   document.value.thresholds = { ...thresholds.value, [field]: value };
@@ -141,7 +169,21 @@ async function load() { state.value = await $fetch<State>(base); choose(state.va
 async function run(work: () => Promise<void>) { busy.value = true; error.value = ''; notice.value = ''; try { await work(); } catch (e) { const detail = (e as { data?: { detail?: unknown } }).data?.detail; error.value = typeof detail === 'string' ? detail : Array.isArray(detail) ? detail.map(x => x.msg).join(' · ') : 'Die Aktion konnte nicht abgeschlossen werden. Bitte erneut laden und den Stand prüfen.'; } finally { busy.value = false; } }
 function createDraft() { return run(async () => { await $fetch(base + '/draft', { method: 'POST', body: { revision: state.value!.revision, fresh_standard: state.value!.active?.document.policy_version !== 3 } }); await load(); }); }
 function resetStandard() { if (!window.confirm('Den bisherigen Entwurf durch den neuen Standard ersetzen? Zusätzliche Prüfungen müssen danach wieder ergänzt werden.')) return; return run(async () => { await $fetch(base + '/draft/' + viewed.value!.id + '/standard', { method:'POST', body:{ revision:viewed.value!.revision, confirm:true } }); selected.value=0; await load(); }); }
-function save() { return run(async () => { if (!normalizedThresholds.value) { error.value = 'Bitte zwei positive EUR-Beträge mit höchstens zwei Nachkommastellen eingeben. Die Informationsgrenze muss kleiner als die Freigabegrenze sein.'; return; } const payload = { ...document.value! }; if (payload.thresholds) payload.thresholds = normalizedThresholds.value; const v = await $fetch<Version>(base + '/draft/' + viewed.value!.id, { method: 'PUT', body: { revision: viewed.value!.revision, document: payload } }); state.value!.draft = v; state.value!.reauthenticated = false; choose(v); notice.value = 'Entwurf gespeichert. Er kann jetzt nach erneuter Anmeldung signiert werden.'; }); }
+function save() {
+  return run(async () => {
+    if (!normalizedThresholds.value || !normalizedWaiverLimit.value || !document.value || !viewed.value) return;
+    const payload = { ...document.value };
+    if (canEditProcess.value) payload.waiver_limit_eur = normalizedWaiverLimit.value;
+    if (payload.thresholds) payload.thresholds = normalizedThresholds.value;
+    const v = await $fetch<Version>(base + '/draft/' + viewed.value.id, {
+      method: 'PUT', body: { revision: viewed.value.revision, document: payload },
+    });
+    state.value!.draft = v;
+    state.value!.reauthenticated = false;
+    choose(v);
+    notice.value = 'Entwurf gespeichert. Er kann jetzt nach erneuter Anmeldung signiert werden.';
+  });
+}
 function reauthenticate() { return run(async () => { const result = await $fetch<{ url: string }>(base + '/draft/' + viewed.value!.id + '/reauthenticate', { method: 'POST', body: { revision: viewed.value!.revision } }); window.location.assign(result.url); }); }
 function sign() { return run(async () => { await $fetch(base + '/draft/' + viewed.value!.id + '/sign', { method: 'POST', body: { revision: viewed.value!.revision, confirm: confirm.value } }); await load(); notice.value = 'Prozess signiert und aktiviert. Neue Rechnungen verwenden diese Version.'; }); }
 function adopt() { return run(async () => { const result = await $fetch<{ adopted: number }>(base + '/adopt-legacy', { method: 'POST', body: { version_id: state.value!.active!.id, invoice_ids: state.value!.legacy.compatible_ids, confirm: true } }); await load(); notice.value = `${result.adopted} bestehende Prozesse nachvollziehbar übernommen.`; }); }
@@ -168,6 +210,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnload));
 </script>
 <style scoped>
 .process-setting{margin-block-end:20px}
+.waiver-setting { display:grid; grid-template-columns:minmax(0,1fr) minmax(180px,240px); align-items:center; gap:24px; }
+.waiver-setting h3 { margin:4px 0 0; font-size:18px; font-weight:700; }
+.waiver-setting p.subtle { margin:8px 0 0; line-height:1.55; }
+.waiver-setting small { font-weight:400; }
+@media(max-width:700px) { .waiver-setting { grid-template-columns:1fr; gap:14px; } }
 .threshold-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px}.threshold-settings h3{font-size:18px;font-weight:700}.threshold-settings p{margin-top:12px}.threshold-inputs small{font-weight:400;color:var(--muted);line-height:1.6}
 .version-overview{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:24px}.version-card{padding:24px;display:flex;align-items:flex-start;gap:14px}.version-card>div{flex:1;min-width:0}.version-card h2,.editor-heading h2{font-size:21px;margin:7px 0}.version-card p:not(.page-eyebrow),.editor-heading p{line-height:1.65;color:var(--muted);font-size:13px}.version-card>button{align-self:center}.status-dot{width:12px;height:12px;background:#cf912f;border-radius:50%;margin-top:6px;flex-shrink:0}.status-dot.ready{background:#358268}.draft-card{border-top:3px solid var(--accent-line)}.editor-heading{padding:24px;display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:16px}.unsaved{font-size:12px;color:var(--warning-text);margin-left:12px}.general{padding:18px 24px;margin-bottom:20px}.general[open]{display:grid;gap:16px}summary{cursor:pointer}.general summary,.signing summary,.signature-info summary{font-weight:650}.process-layout{display:grid;grid-template-columns:330px minmax(0,1fr);gap:24px;align-items:start}.paths{padding:24px;position:sticky;top:20px}.paths h3,.flow h3{font-size:18px;font-weight:700}.path-start{border:1px solid var(--line);background:var(--surface-subtle);border-radius:10px;padding:14px;display:flex;gap:10px;align-items:center;margin-top:24px;font-size:13px;font-weight:600}.path-start svg{width:20px;height:20px}.path-line{width:1px;height:20px;background:var(--surface-subtle);margin-left:24px}.paths nav{display:grid;gap:9px}.paths nav button{display:flex;gap:10px;align-items:center;width:100%;padding:13px 12px;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--muted)}.paths nav button.selected{border-color:var(--accent-line);background:var(--surface-subtle);box-shadow:inset 3px 0 #bd2131;color:var(--accent-text)}.paths nav button>span:nth-child(2){flex:1}.paths nav strong{display:block;font-size:12px}.paths nav small{display:block;line-height:1.55;font-size:11px;margin-top:4px}.path-symbol{font-size:20px}.fixed-policy{margin-top:22px;padding-top:20px;border-top:1px solid var(--line);font-size:12px}.fixed-policy p{line-height:1.8;color:var(--muted)}.flow{padding:28px}.flow header{padding-bottom:24px;border-bottom:1px solid var(--line)}.flow header p:not(.page-eyebrow){font-size:13px;line-height:1.7;color:var(--muted);margin:8px 0 12px}.step-flow{list-style:none;padding:22px 0 0 35px;margin:0}.flow-item{position:relative;padding:0 0 32px 24px;border-left:2px solid var(--line)}.flow-item:last-child{padding-bottom:24px}.step-number{position:absolute;left:-17px;top:15px;border:1px solid var(--line);background:var(--surface);border-radius:50%;width:32px;height:32px;display:grid;place-items:center;color:var(--accent-text);font-size:12px;font-weight:700}.step-card{border:1px solid var(--line);border-radius:12px;background:var(--surface)}.step-card[open]{border-color:var(--accent-line);box-shadow:0 4px 16px #6d142c08}.step-card>summary{list-style:none;display:flex;gap:16px;justify-content:space-between;align-items:center;padding:18px 20px}.step-card>summary::-webkit-details-marker{display:none}.step-card summary small{font-size:10px;color:var(--accent-text);text-transform:uppercase;font-weight:650;letter-spacing:.07em}.step-card summary strong{display:block;font-size:15px;margin:6px 0}.responsibilities{display:block;font-size:12px;color:var(--muted);line-height:1.6}.expand{font-size:20px}.step-body{padding:0 20px 20px;border-top:1px solid var(--line)}.form-field{margin-top:16px;display:grid;gap:8px}.form-field input,.form-field textarea{width:100%;min-width:0}.step-body fieldset{margin-top:22px;border:0;padding:0}.step-body legend{font-weight:700;font-size:13px}.check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:13px;line-height:1.6}.check input{width:17px;height:17px;margin-top:3px;flex-shrink:0}.check small{display:block;font-size:11px;color:var(--muted)}.check span{min-width:0}.step-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}.danger{color:var(--danger-text)}.insert-step{display:block;margin:13px auto -13px;font-size:11px;color:var(--accent-text);background:var(--surface);border:1px dashed var(--line);padding:6px 12px;border-radius:20px}.flow-finish{margin-left:20px;color:var(--muted);font-size:12px;display:flex;gap:12px;align-items:center}.flow-finish span{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--surface-subtle);color:var(--success-text)}.signing,.signature-info,.legacy,.version-history{padding:28px;margin-top:24px}.signing h2,.legacy h2,.version-history h2{font-size:20px;margin:8px 0 18px}.signing p,.legacy p,.signature-info p{font-size:13px;line-height:1.8;color:var(--muted)}.sign-stages{display:flex;gap:10px;list-style:decimal inside;padding:0;margin:20px 0 24px}.sign-stages li{flex:1;background:var(--surface-subtle);padding:13px;border-radius:9px;font-size:12px;color:var(--muted)}.sign-stages li.done{background:var(--surface-subtle);color:var(--success-text)}.signing details{background:var(--surface-subtle);padding:16px;border-radius:10px;font-size:13px;margin-bottom:20px}.signing details ul{padding-left:20px;line-height:1.8}.signature-confirm{border-top:1px solid var(--line);padding-top:12px}.notice{background:var(--surface-subtle);color:var(--success-text);padding:18px;border-radius:10px;margin-bottom:20px;font-size:13px}.signature-info code{overflow-wrap:anywhere;font-size:11px}.version-history ul{padding:0;list-style:none}.version-history li{display:flex;justify-content:space-between;gap:15px;padding:12px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.text-button{border:0;background:none;color:var(--accent-text);cursor:pointer;font-weight:650;text-align:left}.primary-button:disabled,.secondary-button:disabled,button:disabled{opacity:.5;cursor:not-allowed}input:disabled,textarea:disabled{color:var(--muted);background:var(--surface-subtle)}button:focus-visible,summary:focus-visible{outline:3px solid #bd213177;outline-offset:3px}.subtle{line-height:1.7}.step-card summary strong,.responsibilities,.version-card p,.editor-heading h2{overflow-wrap:anywhere}.step-card summary>span:first-child{min-width:0}.insert-step{min-height:44px}
 @media(max-width:1100px){.version-overview{grid-template-columns:1fr}.process-layout{grid-template-columns:280px minmax(0,1fr)}.paths,.flow{padding:20px}.paths nav button{padding:10px}.step-flow{padding-left:18px}.flow-item{padding-left:22px}.flow-finish{margin-left:3px}}

@@ -1,7 +1,7 @@
 """Version 3: elected budget units can send EUR invoices without an amount ceiling."""
 from copy import deepcopy
 from processes.fields import DEFAULT_REQUIRED
-from processes.thresholds import DEFAULT_THRESHOLDS
+from processes.thresholds import DEFAULT_THRESHOLDS, DEFAULT_WAIVER_LIMIT
 
 
 def step(id, description, action, roles=(), relations=()):
@@ -40,4 +40,4 @@ _STANDARD = dict(policy_version=3, title='DRK-Standardprozess',
 
 def standard_document():
     return {**deepcopy(_STANDARD), 'incoming_required_fields': list(DEFAULT_REQUIRED),
-            'thresholds': dict(DEFAULT_THRESHOLDS)}
+            'thresholds': dict(DEFAULT_THRESHOLDS), 'waiver_limit_eur': DEFAULT_WAIVER_LIMIT}

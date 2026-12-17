@@ -8,9 +8,11 @@ export const defaultThresholds: ProcessThresholds = {
   leadership_approval_eur_above: '1000.00',
 };
 
-export function parseThreshold(value: string): string | null {
+export const defaultWaiverLimit = '50.00';
+
+export function parseThreshold(value: string, allowZero = false): string | null {
   const normalized = value.trim().replace(',', '.');
-  if (!/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/.test(normalized) || Number(normalized) <= 0) return null;
+  if (!/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/.test(normalized) || (!allowZero && Number(normalized) === 0)) return null;
   const [whole, cents = ''] = normalized.split('.');
   return `${whole}.${cents.padEnd(2, '0')}`;
 }
