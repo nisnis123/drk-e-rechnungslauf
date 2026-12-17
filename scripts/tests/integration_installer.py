@@ -45,7 +45,7 @@ def main():
     for name in ('ca.crt', 'server.crt', 'server.key'):
         (certs/name).chmod(0o644)
     runtime=Runtime(root,settings)
-    def prepare(name, broken=False, previous=False):
+    def prepare(name, previous=False):
         release=root/'releases'/name;release.mkdir(parents=True)
         static,dynamic=proxy_config(settings)
         static.pop('certificatesResolvers')
@@ -59,6 +59,9 @@ def main():
         for svc,value in config['services'].items():
             value.pop('build',None)
             if svc=='proxy':
+                if previous and os.environ.get('DRK_TEST_PREVIOUS_PROXY_IMAGE'):
+                    value['image'] = os.environ['DRK_TEST_PREVIOUS_PROXY_IMAGE']
+                    value['pull_policy'] = 'never'
                 value['user']=str(os.getuid())+':'+str(os.getgid())
                 for filename in ('server.crt', 'server.key'):
                     value['volumes'].append(f'{certs}/{filename}:/certs/{filename}:ro')
@@ -77,11 +80,19 @@ def main():
             backend['image'], '-c', 'import certifi; print(certifi.where())',
         ], text=True).strip()
         backend.setdefault('volumes',[]).append(f'{certs}/ca.crt:{ca_path}:ro')
-        if broken:
-            config['services']['backend']['command']=['python','-c',"import os,psycopg; c=psycopg.connect(os.environ['DATABASE_URL'].replace('postgresql+psycopg:', 'postgresql:')); c.execute('DELETE FROM installer_probe'); c.commit(); raise SystemExit(17)"]
         json_write(release/'compose.json',config)
         runtime.compose(release,'config','--quiet')
         return release
+
+    def sql(release, statement):
+        return runtime.compose(release, 'exec', '-T', 'postgres', 'psql', '-XAtq', '-U', 'rechnungen',
+            '-d', 'rechnungen', '-v', 'ON_ERROR_STOP=1', '-c', statement, capture=True).decode().strip()
+
+    def snapshot(release):
+        revision = sql(release, 'SELECT version_num FROM alembic_version')
+        invoice = json.loads(sql(release, "SELECT to_jsonb(i) FROM invoices i WHERE invoice_number='MIGRATION-TEST'"))
+        return revision, invoice
+
     release=prepare('test-v1', previous=True)
     print('Isolated test:',settings['project'],'| evidence:',root,flush=True)
     try:
@@ -110,28 +121,56 @@ def main():
         published={c['Config']['Labels']['com.docker.compose.service']:c['HostConfig']['PortBindings'] for c in inspect if c['HostConfig'].get('PortBindings')}
         assert set(published)=={'proxy'},published
         assert all(b['HostIp']=='127.0.0.1' for entries in published['proxy'].values() for b in entries),published
-        runtime.compose(release,'exec','-T','postgres','psql','-U','rechnungen','-d','rechnungen','-v','ON_ERROR_STOP=1','-c',"CREATE TABLE installer_probe(value text); INSERT INTO installer_probe VALUES ('preserve-me');")
         print('HTTPS, redirect, OIDC, forged-header rejection and port isolation: OK',flush=True)
-        # Success path: both real databases are saved and actually restored for verification.
+        # A real invoice row exercises the migration, including binary and JSON columns.
+        sql(release, """INSERT INTO invoices
+            (id, invoice_number, amount, currency, is_outgoing, status, file_blob, xml_blob, document_data)
+            VALUES (gen_random_uuid(), 'MIGRATION-TEST', 119.25, 'EUR', true, 'OUT_SENT_AWAITING_PAYMENT',
+                decode('255044462d312e3700ff', 'hex'), convert_to('<Invoice/>','UTF8'), '{"test":true}')""")
+        previous, invoice = snapshot(release)
+        assert previous == os.environ.get('DRK_TEST_PREVIOUS_SCHEMA', previous), previous
+        print('Previous schema:', previous, flush=True)
         success=prepare('test-v2')
-        runtime.apply(success,release)
-        assert root.joinpath('current').resolve()==success
-        print(runtime.compose(success,'exec','-T','backend','python','-c',probe,capture=True).decode(),flush=True)
-        print('Successful update, backup and restore verification: OK',flush=True)
-        broken=prepare('test-v3',broken=True)
-        original_start=runtime.start_core
-        def shorter(r):
-            if r==broken:runtime.compose(r,'up','-d','--no-build','--wait','--wait-timeout','25','postgres','keycloak','ocr','backend','frontend')
-            else:original_start(r)
-        runtime.start_core=shorter
-        try:runtime.apply(broken,success)
-        except OperationError:pass
-        else:raise AssertionError('Broken release was accepted')
-        assert root.joinpath('current').resolve()==success
-        saved=runtime.compose(success,'exec','-T','postgres','psql','-U','rechnungen','-d','rechnungen','-At','-c','SELECT value FROM installer_probe',capture=True).decode().strip()
-        assert saved=='preserve-me',saved
+        def verify_upgrade():
+            revision, migrated = snapshot(success)
+            assert revision == os.environ.get('DRK_TEST_SCHEMA', revision), revision
+            assert 'waiver_request' in migrated and migrated['waiver_request'] is None
+            assert migrated == {**invoice, 'waiver_request': None}, 'Invoice changed during migration'
+            print('Migrated schema and preserved invoice:', revision, flush=True)
+
+        # Fail after the target migrations, before workers or public traffic may write.
+        class SimulatedFailure(OperationError):
+            pass
+        original_start = runtime.start_core
+        def fail_after_migration(target):
+            original_start(target)
+            if target == success:
+                running = runtime.compose(target, 'ps', '--services', '--status', 'running', capture=True).decode().split()
+                assert 'proxy' not in running and not any(s.endswith('-worker') for s in running), running
+                verify_upgrade()
+                assert sql(target, "DELETE FROM invoices WHERE invoice_number='MIGRATION-TEST' RETURNING 1") == '1'
+                raise SimulatedFailure('Test rollback after migration')
+        runtime.start_core = fail_after_migration
+        try:
+            runtime.apply(success, release)
+        except SimulatedFailure:
+            pass
+        else:
+            raise AssertionError('Broken release was accepted')
+        finally:
+            runtime.start_core = original_start
+        assert root.joinpath('current').resolve() == release and not (root/'maintenance.json').exists()
+        assert snapshot(release) == (previous, invoice), 'Rollback did not restore original schema and invoice'
         assert json.loads(curl('/api/v1/auth/status'))['setup_available']
-        print('Failed update restored original database contents before opening proxy: OK',flush=True)
+        print(runtime.compose(release,'exec','-T','backend','python','-c',probe,capture=True).decode(),flush=True)
+        print('Rollback to previous schema including invoice and OIDC: OK',flush=True)
+
+        runtime.apply(success,release)
+        assert root.joinpath('current').resolve()==success and not (root/'maintenance.json').exists()
+        verify_upgrade()
+        print(runtime.compose(success,'exec','-T','backend','python','-c',probe,capture=True).decode(),flush=True)
+        assert json.loads(curl('/api/v1/auth/status'))['setup_available']
+        print('Successful update, backup and restore verification: OK',flush=True)
         (root/'RESULT.txt').write_text('PASS: HTTPS/redirect/custom ports/OIDC/header spoofing/port isolation/update/verified backup/rollback\n')
     finally:
         runtime.compose(release,'logs','--no-color','--tail','30',check=False)
