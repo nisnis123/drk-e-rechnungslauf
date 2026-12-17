@@ -15,6 +15,7 @@ from api.e_invoices_outgoing import checked_document
 from api.invoices import validate_invoice_access
 from api.letterhead import active_letterhead
 from core.access import FINANCE_ROLES, roles_for
+from core import receipt_waiver
 from core.audit import record_invoice_change
 from core.bank_validation import optional_iban
 from core.budget_distribution import amounts
@@ -32,6 +33,7 @@ from core.mailbox_cases import normalized
 from core.outgoing import reserve_number
 from core.outgoing_cancellation import require_intact, reversal_document
 from core.outgoing_credit import available, available_position, build_credit, default_credit_mail, default_intro, issue, issued_rows, original_document
+from core.payment_discount import check_receipt_reduction, receipt_options, reduced_income_shares, remainder_action
 from core.security import get_accessible_invoice, require_permission, valid_access_token
 from database import get_db
 from models.incoming_cancellation import IncomingCancellation
@@ -97,7 +99,8 @@ class CreditDispatch(Revision):
 
 
 class Settlement(Revision):
-    kind: Literal['payment', 'refund', 'offset']
+    kind: Literal['payment', 'refund', 'offset', 'remainder']
+    close_with: Literal['discount', 'goodwill', 'request_waiver'] | None = None
     amount: Money = Field(gt=0)
     booking_date: date
     evidence: str = Field(default='', max_length=1000)
@@ -142,6 +145,31 @@ def draft_payload(db, invoice, credit):
         mail=default_refund_mail(invoice, credit, payout) if payout is not None else default_credit_mail(doc))
 
 
+def add_timeline_actors(db, invoice, timeline, waiver_request, actor, treasury):
+    """Resolve all participants together, using the same display names as workflow steps."""
+    decisions, rejections = receipt_waiver.decision_history(db, invoice, actor, treasury)
+    timeline.extend(rejections)
+    if waiver_request:
+        waiver_request['decisions'] = decisions
+    elif (invoice.waiver_request or {}).get('state') == 'approved':
+        for event in timeline:
+            if event['kind'] == 'goodwill':
+                event['decisions'] = decisions
+    participants = list(timeline)
+    for event in timeline:
+        participants.extend(event.get('decisions', []))
+    if waiver_request and waiver_request['state'] != 'rejected':
+        participants.extend(decisions)
+    if not participants:
+        return
+    ids = {row['actor_id'] for row in participants}
+    users = db.query(User).options(load_only(User.first_name, User.last_name, User.username)).filter(User.id.in_(ids))
+    names = {user.id: user.pretty_name for user in users}
+    for row in participants:
+        actor_id = row.pop('actor_id')
+        row['actor_name'] = names.get(actor_id, f'Historisches Benutzerkonto #{actor_id}' if actor_id else 'System')
+
+
 @router.get('/invoice/{invoice_id}')
 def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: Session = Depends(get_db),
                         claims=Depends(valid_access_token)):
@@ -162,8 +190,13 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
                 positions.append(dict(position=line.positionsnummer, description=line.beschreibung, quantity=str(quantity),
                                       net=str(net), unit_net=str(line.net / line.menge), tax=str(line.umsatzsteuersatz),
                                       tax_category=line.steuerkategorie, unit=line.einheit))
-    may_pay = ('treasurer' in roles_for(claims) and not value.correction_pending and value.outstanding > 0
+    treasury = 'treasurer' in roles_for(claims)
+    may_pay = (treasury and not value.correction_pending and value.outstanding > 0
                and for_receiving_payment(db, invoice, actor)[0])
+    discount, waiver = receipt_options(db, invoice, value) if may_pay else (None, None)
+    waiver_request = receipt_waiver.view(db, invoice, actor, treasury)
+    if receipt_waiver.pending(invoice):
+        discount = waiver = None
     events = []
     credit_rows = outgoing_credits(db, invoice).options(
         defer(OutgoingCredit.file_blob), defer(OutgoingCredit.xml_blob)).filter(OutgoingCredit.state != 'draft')
@@ -182,25 +215,32 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
     allocated = amounts(invoice) if adjusted else {}
     budget_adjustments = [dict(budget_id=key, reduction=str(reduction), gross=str(allocated[key] - reduction))
                           for key, reduction in adjusted.items() if key in allocated]
-    timeline = [dict(id=item.id, kind='credit', date=item.issued_at or item.created_at, amount=str(item.amount), number=item.invoice_number)
+    timeline = [dict(id=item.id, kind='credit', date=item.issued_at or item.created_at,
+                     recorded_at=item.created_at, actor_id=item.created_by, amount=str(item.amount), number=item.invoice_number)
                 for item in credit_rows if item.state == 'issued' or item.refund_invoice_id]
     if value.tracked:
-        authorized_evidence = 'treasurer' in roles_for(claims)
         transactions = db.query(InvoiceSettlement).filter(or_(InvoiceSettlement.invoice_id == invoice.id,
             InvoiceSettlement.offset_invoice_id == invoice.id)).order_by(
             InvoiceSettlement.booking_date.desc(), InvoiceSettlement.created_at.desc(), InvoiceSettlement.id.desc())
         if invoice.is_outgoing or invoice.is_supplier_credit:
             for event in transactions:
-                timeline.append(dict(id=event.id, kind=event.kind, date=event.booking_date,
-                    recorded_at=event.created_at, amount=str(event.amount),
-                    number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number) if authorized_evidence else None))
-        if authorized_evidence:
+                entry = dict(id=event.id, kind=event.kind, date=event.booking_date,
+                    recorded_at=event.created_at, actor_id=event.created_by, amount=str(event.amount),
+                    number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number) if treasury else None)
+                # Only a waiver's own evidence is a reason. Payment notes may contain bank references.
+                if treasury and event.kind == 'goodwill' and event.invoice_id == invoice.id:
+                    entry['waiver_reason'] = event.evidence
+                timeline.append(entry)
+        if treasury:
             events = [dict(id=event.id, kind=event.kind, amount=str(event.amount), date=event.booking_date,
                 evidence=event.evidence, other_number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number))
                 for event in transactions.limit(25)]
+    add_timeline_actors(db, invoice, timeline, waiver_request, actor, treasury)
     return dict(balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
                 can_create_full_refund=paid and may_create and not any(item.state in {'queued', 'issued'} for item in credit_rows),
                 needs_refund_approval=bool(paid), manual_refundable=str(manual_refundable(db, invoice, value)),
+                receipt_discount=discount, receipt_waiver=waiver, waiver_request=waiver_request,
+                remainder_action=remainder_action(discount, waiver, value),
                 can_record_payment=may_pay, events=events, credits=credits, timeline=timeline, budget_adjustments=budget_adjustments)
 
 
@@ -229,8 +269,9 @@ def correction_document(db, invoice, number, issue_date, command):
         raise HTTPException(409, 'Vor dem Zahlungseingang ist das Vollstorno im laufenden Workflow verfügbar.')
     if outgoing_credits(db, invoice).filter(OutgoingCredit.state.in_(['queued', 'issued'])).first():
         raise HTTPException(409, 'Nach einer Teilgutschrift können weitere Positionen per Teilgutschrift korrigiert werden.')
+    shares = reduced_income_shares(invoice, balance(db, invoice).reduction)
     return reversal_document(invoice, number, issue_date), {
-        'budget_shares': {str(key): str(amount) for key, amount in amounts(invoice).items()}}
+        'budget_shares': {str(key): str(amount) for key, amount in shares.items()}}
 
 
 def save_credit(db, request, invoice_id, command, doc, position, format_, generated):
@@ -384,6 +425,47 @@ def offset_candidates(search: str = Query('', max_length=100), invoice: Invoice 
     return {'items': results}
 
 
+def apply_reduction(db, invoice, actor, command, option):
+    kind = 'discount' if command.close_with == 'discount' else 'goodwill'
+    note = 'Skonto innerhalb der vereinbarten Frist gewährt.' if kind == 'discount' else command.evidence
+    reduction = record_settlement(db, invoice, actor, kind, Decimal(option['deduction']), command.booking_date, note)
+    option.update(kind=kind, id=reduction.id, reason=note)
+    return reduction
+
+
+class WaiverDecision(Revision):
+    decision: Literal['approve', 'reject', 'withdraw']
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+@router.post('/invoice/{invoice_id}/waiver')
+def decide_waiver(command: WaiverDecision, invoice: Invoice = Depends(get_accessible_invoice),
+                  claims=Depends(valid_access_token), db: Session = Depends(get_db)):
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    check_revision(invoice, str(command.expected_invoice_version))
+    request = receipt_waiver.pending(invoice)
+    if not request:
+        raise HTTPException(409, 'Der Antrag ist nicht mehr aktuell.')
+    if receipt_waiver.decide(db, invoice, actor, 'treasurer' in roles_for(claims), command.decision, command.reason):
+        allowed, reason = for_receiving_payment(db, invoice, actor)
+        if not allowed:
+            raise HTTPException(409, reason)
+        from core.invoice_duplicates import require_cleared
+        require_cleared(db, claims, invoice)
+        payment = Settlement(expected_invoice_version=invoice.version, kind='remainder',
+            amount=request['amount'], booking_date=request['booking_date'],
+            close_with='request_waiver', evidence=request['reason'])
+        option = check_receipt_reduction(db, invoice, balance(db, invoice), payment)
+        cancel_stale_reminders(db, invoice)
+        apply_reduction(db, invoice, actor, payment, option)
+        confirm_adjusted_closure(db, invoice, actor, payment.booking_date, receipt_reduction=option)
+        if not invoice.is_archived:
+            raise HTTPException(409, 'Der Restbetrag konnte nicht vollständig ausgeglichen werden.')
+    result = dict(balance=balance(db, invoice).payload(), version=invoice.version)
+    db.commit()
+    return result
+
+
 @router.post('/invoice/{invoice_id}/settle')
 def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoice), claims=Depends(valid_access_token),
            db: Session = Depends(get_db)):
@@ -391,7 +473,9 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
         raise HTTPException(403, 'Nur die Kasse kann Zahlungen und Verrechnungen erfassen.')
     actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
     check_revision(invoice, str(command.expected_invoice_version))
-    outgoing_payment = invoice.is_outgoing and command.kind == 'payment'
+    outgoing_payment = invoice.is_outgoing and command.kind in {'payment', 'remainder'}
+    if (command.kind == 'remainder' and not command.close_with) or (command.close_with and not outgoing_payment):
+        raise HTTPException(422, 'Ein Restbetrag kann nur bei einer Ausgangsrechnung ausdrücklich ausgeglichen werden.')
     supplier = invoice.is_supplier_credit
     if not supplier and command.expense_reduction is not None:
         raise HTTPException(422, 'Die Ausgabenminderung gilt nur für eigenständige Lieferantengutschriften.')
@@ -412,12 +496,18 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
     value = balance(db, invoice)
     if value.correction_pending:
         raise HTTPException(409, 'Zuerst den ausstehenden Korrekturversand bestätigen.')
-    if command.booking_date.year != budget_year.today().year and (
+    if command.close_with and receipt_waiver.pending(invoice):
+        raise HTTPException(409, 'Bitte zuerst den offenen Verzichtsantrag abschließen oder zurückziehen.')
+    requesting = command.close_with == 'request_waiver'
+    option = check_receipt_reduction(db, invoice, value, command) if command.close_with else None
+    if requesting and command.kind == 'payment' and command.booking_date.year != budget_year.today().year:
+        raise HTTPException(422, 'Eine Teilzahlung mit ausstehender Freigabe darf nicht ins Vorjahr zurückdatiert werden.')
+    if not option and command.booking_date.year != budget_year.today().year and (
             command.kind != 'payment' or command.amount < value.outstanding or invoice.is_archived):
         raise HTTPException(422, 'Nur eine abschließende Zahlung darf ins Vorjahr zurückdatiert werden.')
     target = None
     overpayment = None
-    if command.kind == 'payment' or supplier:
+    if command.kind in {'payment', 'remainder'} or supplier:
         allowed, reason = for_receiving_payment(db, invoice, actor)
         if not allowed:
             raise HTTPException(409, reason)
@@ -443,7 +533,7 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
             raise HTTPException(422, 'Die Zielrechnung muss einen ausreichenden offenen Betrag für dieselbe Partei und Währung haben.')
         if target.invoice_date and command.booking_date < target.invoice_date.date():
             raise HTTPException(422, 'Das Buchungsdatum liegt vor dem Datum der Verrechnungsrechnung.')
-    if command.kind == 'payment':
+    if command.kind in {'payment', 'remainder'}:
         cancel_stale_reminders(db, invoice)
     if target:
         cancel_stale_reminders(db, target)
@@ -451,8 +541,14 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
     require_cleared(db, claims, invoice)
     if target:
         require_cleared(db, claims, target)
-    event = record_settlement(db, invoice, actor, command.kind, command.amount,
-                              command.booking_date, command.evidence, offset=target)
+    event = None
+    if command.kind != 'remainder':
+        event = record_settlement(db, invoice, actor, command.kind, command.amount,
+                                  command.booking_date, command.evidence, offset=target)
+    if option and not requesting:
+        reduction = apply_reduction(db, invoice, actor, command, option)
+        if command.kind == 'remainder':
+            event = reduction
     if supplier:
         from core.supplier_credit import book
         book(db, invoice, event, actor)
@@ -464,19 +560,25 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
             if not balance(db, invoice).refundable:
                 full.state, full.confirmed_at, full.confirmed_by = 'settled', utcnow(), actor
                 full.booking_date = command.booking_date
-    details = dict(id=event.id, kind=event.kind, amount=str(event.amount), booking_date=event.booking_date.isoformat(),
-                   offset_invoice_number=event.offset_number)
-    if supplier:
-        details['expense_reduction'] = invoice.expense_reduction
-    if overpayment is not None:
-        details['overpayment'] = str(overpayment)
-    record_invoice_change(db, invoice, actor, 'invoice.settlement_' + command.kind, correction=details, comment=command.evidence)
+    if event:
+        details = dict(id=event.id, kind=event.kind, amount=str(event.amount), booking_date=event.booking_date.isoformat(),
+                       offset_invoice_number=event.offset_number)
+        if supplier:
+            details['expense_reduction'] = invoice.expense_reduction
+        if overpayment is not None:
+            details['overpayment'] = str(overpayment)
+        record_invoice_change(db, invoice, actor, 'invoice.settlement_' + event.kind, correction=details, comment=command.evidence)
     if target:
         record_invoice_change(db, target, actor, 'invoice.settlement_offset_received',
                               correction=details | {'source_invoice_number': invoice.invoice_number}, comment=command.evidence)
         confirm_adjusted_closure(db, target, actor, command.booking_date)
-    if command.kind == 'payment' or supplier:
-        confirm_adjusted_closure(db, invoice, actor, command.booking_date, allow_refundable=overpayment is not None)
+    if requesting:
+        receipt_waiver.submit(db, invoice, actor, option, command)
+    elif command.kind in {'payment', 'remainder'} or supplier:
+        confirm_adjusted_closure(db, invoice, actor, command.booking_date, allow_refundable=overpayment is not None,
+                                 receipt_reduction=option)
+        if option and not invoice.is_archived:
+            raise HTTPException(409, 'Der Restbetrag konnte nicht vollständig ausgeglichen werden.')
     result = dict(balance=balance(db, invoice).payload(), version=invoice.version)
     db.commit()
     return result

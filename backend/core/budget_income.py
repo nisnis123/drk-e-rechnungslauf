@@ -75,10 +75,11 @@ def income_invoice_counts(db, budget_ids):
 
 def corrected_income_shares(db, invoice, *, open_invoice):
     from core.budget_distribution import accounting_rows, amounts
+    from core.payment_discount import reduced_income_shares
 
     value = balance(db, invoice)
     allocated = amounts(invoice)
-    corrected = {key: ZERO for key in allocated} if value.cancelled else dict(allocated)
+    corrected = {key: ZERO for key in allocated} if value.cancelled else reduced_income_shares(invoice, value.reduction)
     if value.credit and not value.cancelled:
         for inputs, in outgoing_credits(db, invoice).filter_by(state='issued').with_entities(OutgoingCredit.inputs):
             for key, amount in inputs['budget_shares'].items():

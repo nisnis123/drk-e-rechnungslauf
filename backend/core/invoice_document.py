@@ -229,6 +229,7 @@ class IssuerProfile(DocumentModel):
 class CreditAccount(DocumentModel):
     original: Money = Field(ge=0)
     previous_credits: Money = Field(ge=0)
+    reduction: Money = Field(default=ZERO, ge=0)
     payments: Money = Field(ge=0)
     offsets: Money = Field(ge=0)
     settlements: Money = Field(ge=0)
@@ -412,7 +413,7 @@ class InvoiceDocument(IssuerProfile):
     @property
     def credit_balance(self):
         if account := self.korrekturabrechnung:
-            return account.original - account.previous_credits - self.gross - account.payments - account.offsets + account.settlements
+            return account.original - account.reduction - account.previous_credits - self.gross - account.payments - account.offsets + account.settlements
         return None
 
     @property
@@ -420,6 +421,7 @@ class InvoiceDocument(IssuerProfile):
         if not (account := self.korrekturabrechnung):
             return []
         rows = [('Ursprünglicher Zahlbetrag', account.original),
+                ('Skonto oder Kulanz', -account.reduction),
                 ('Frühere Gutschriften', -account.previous_credits), ('Diese Teilgutschrift', -self.gross),
                 ('Erfasste Zahlungen', -account.payments), ('Verrechnungen', -account.offsets),
                 ('Bereits ausgeglichenes Guthaben', account.settlements)]

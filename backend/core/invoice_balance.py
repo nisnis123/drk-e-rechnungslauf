@@ -250,6 +250,9 @@ def cancel_stale_reminders(db, invoice, *, queued_only=False):
 
 
 def reminder_balance(db, invoice):
+    from core.receipt_waiver import pending
+    if pending(invoice):
+        raise HTTPException(409, 'Die Mahnung pausiert bis zur Entscheidung über den Restbetrag.')
     value = balance(db, invoice)
     if value.correction_pending:
         raise HTTPException(409, 'Bitte zuerst den Versand des Korrekturbelegs bestätigen.')
@@ -316,7 +319,7 @@ def for_receiving_payment(db, invoice, actor):
     return payment_permission(db, invoice, actor, allow_queued_reminders=True)
 
 
-def confirm_adjusted_closure(db, invoice, actor, booking_date, *, allow_refundable=False):
+def confirm_adjusted_closure(db, invoice, actor, booking_date, *, allow_refundable=False, receipt_reduction=None):
     from core.budget_year import confirm_payment
     value = balance(db, invoice)
     if invoice.is_archived or value.outstanding or (value.refundable and not allow_refundable) or not value.tracked:
@@ -332,4 +335,7 @@ def confirm_adjusted_closure(db, invoice, actor, booking_date, *, allow_refundab
         step.completed, step.completed_by, step.completed_at = True, actor, utcnow()
     invoice.is_archived = True
     invoice.status = InvoiceStatus.PAID
-    record_invoice_change(db, invoice, actor, 'invoice.balance_settled')
+    if receipt_reduction:
+        from core.payment_discount import reduce_income
+        receipt_reduction['budget_shares'] = reduce_income(db, invoice, receipt_reduction['kind'], receipt_reduction)
+    record_invoice_change(db, invoice, actor, 'invoice.balance_settled', correction=receipt_reduction)

@@ -124,7 +124,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             or_(open_condition, recent_condition, block_condition))
     invoices = invoices.filter(
         invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement)).options(
-        load_only(Invoice.id, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
+        load_only(Invoice.id, Invoice.version, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
                   Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date,
                   Invoice.status, Invoice.is_archived, Invoice.is_outgoing, Invoice.is_supplier_credit, Invoice.expense_reduction, Invoice.creator_id, Invoice.dispatch_data,
                   Invoice.budget_id, Invoice.process_version_id, Invoice.process_branch,
@@ -174,6 +174,15 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
         row['scope_units'] = [{'id': id, 'name': units[id].name} for id in sorted(related_units & leadership_ids)]
         if len(invoice.budget_allocations) > 1:
             row['budget_name'] = f'Mehrere Budgets ({len(invoice.budget_allocations)})'
+        from core import receipt_waiver
+        if request := receipt_waiver.pending(invoice):
+            row.update(category='approval', next_action='Verzicht auf Restbetrag prüfen',
+                       action_label='Verzicht prüfen', amount=request['amount'], overdue=False)
+            if user_id in receipt_waiver.reviewers(db, invoice):
+                tasks.append(row)
+            if related_units & leadership_ids:
+                portfolio.append(row)
+            continue
         if block_pending(invoice):
             row.update(category='payment', next_action='Lastschrift blockieren', action_label='Lastschrift blockieren', overdue=False)
             if 'treasurer' in roles:

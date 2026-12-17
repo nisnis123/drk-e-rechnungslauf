@@ -7,7 +7,8 @@ from pydantic import ValidationError
 from sqlalchemy.orm import load_only
 
 from core.audit import record_invoice_change
-from core.budget_distribution import amounts, document_lines
+from core.budget_distribution import document_lines
+from core.payment_discount import reduced_income_shares
 from core.correspondence import formal_letter
 from core.generated_invoices import require_validated_outgoing
 from core.invoice_balance import PAID, ZERO, adjust_budget, balance, outgoing_credits, proportional
@@ -105,7 +106,7 @@ def build_credit(db, invoice, number, issued, inputs):
                 bezugsrechnung=original.rechnungsnummer, bezugsrechnungsdatum=original.rechnungsdatum,
                 faelligkeitsdatum=None, skonto_prozent='0', skonto_tage=None, vorausgezahlt='0', rundungsbetrag='0',
                 betreff=None, einleitung=inputs.intro or default_intro(original),
-                korrekturabrechnung=dict(original=current.original, previous_credits=current.credit,
+                korrekturabrechnung=dict(original=current.original, previous_credits=current.credit, reduction=current.reduction,
                                          payments=current.paid, offsets=current.offset_in, settlements=current.settled),
                 zahlungsbedingung_text='Dieser Beleg mindert die Originalrechnung. Ein etwaiges Guthaben wird separat ausgeglichen.')
     for key in ('gesamtbetrag_netto', 'gesamtbetrag_brutto', 'gesamt_umsatzsteuerbetrag', 'zahlbetrag'):
@@ -119,7 +120,7 @@ def build_credit(db, invoice, number, issued, inputs):
     credit_total = sum((row.amount for row in history), ZERO)
     if document.gross >= original.gross or credit_total + document.gross > original.gross:
         raise HTTPException(422, 'Der Betrag überschreitet den verfügbaren Rechnungsbetrag. Für eine vollständige Aufhebung die Stornorechnung verwenden.')
-    allocations = amounts(invoice)
+    allocations = reduced_income_shares(invoice, current.reduction)
     for row in history:
         for key, value in row.inputs['budget_shares'].items():
             allocations[int(key)] -= Decimal(value)

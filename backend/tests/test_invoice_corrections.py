@@ -226,6 +226,287 @@ class InvoiceCorrectionTests(unittest.TestCase):
             expected_invoice_version=version if version is not None else self.version(invoice_id),
             evidence=evidence, **kwargs))
 
+    def discounted_invoice(self):
+        key = self.outgoing(rechnungsdatum='2026-12-16', faelligkeitsdatum='2027-01-15', skonto_prozent='2', skonto_tage=14)
+        with database.SessionLocal() as db:
+            row = db.get(Invoice, key)
+            row.invoice_date = datetime(2026, 12, 16)
+            row.discount_percentage, row.discount_days = Decimal('2'), 14
+            row.payment_amount = row.amount
+            db.commit()
+        return key
+
+    def test_discount_on_deadline_reports_only_received_cash_and_limits_later_refund(self):
+        invoice_id = self.discounted_invoice()
+        url = self.base(invoice_id)
+        info = self.client.get(url, headers=self.headers('treasurer')).json()
+        self.assertEqual(info['receipt_discount']['deadline'], '2026-12-30')
+        self.assertEqual(info['receipt_discount']['amount'], '116.62')
+        self.assertIsNone(self.client.get(url, headers=self.headers()).json()['receipt_discount'])
+        payload = dict(kind='payment', amount='116.62', booking_date='2026-12-30',
+                       expected_invoice_version=self.version(invoice_id), close_with='discount')
+        response = self.client.post(url + '/settle', headers=self.headers('treasurer'), json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.post(url + '/settle', headers=self.headers('treasurer'), json=payload).status_code, 409)
+        result = response.json()['balance']
+        self.assertEqual(Decimal(result['discount']), Decimal('2.38'))
+        self.assertEqual(Decimal(result['outstanding']), 0)
+        self.assertEqual(Decimal(result['refundable']), 0)
+        with database.SessionLocal() as db:
+            from models.budget import Budget
+            row = db.get(Invoice, invoice_id)
+            self.assertTrue(row.is_paid and row.is_archived)
+            self.assertEqual(row.payment_date.isoformat(), '2026-12-30')
+            self.assertEqual(row.amount, Decimal('119.00'))
+            self.assertEqual(row.cash_paid_amount, Decimal('116.62'))
+            self.assertEqual(db.get(Budget, 1).outgoing_amount, Decimal('116.62'))
+        journal = self.budget_journal()
+        self.assertEqual(journal['paid_income_total'], 116.62)
+        self.assertEqual(journal['open_income_total'], 0)
+        entry = next(item for item in journal['items'] if item['id'] == invoice_id)
+        self.assertEqual((entry['income_received'], entry['income_reduction']), (116.62, 2.38))
+        credit = self.request_credit(invoice_id, kind='storno', username='treasurer')
+        self.assertEqual(credit.status_code, 200, credit.text)
+        self.assertEqual(Decimal(credit.json()['approval_amount']), Decimal('116.62'))
+
+    def test_late_discount_needs_explicit_goodwill_and_reason(self):
+        key = self.discounted_invoice()
+        with database.SessionLocal() as db:
+            db.add(MailOutbox(invoice_id=key, purpose='REMINDER_1_SENT', state='queued',
+                sender='billing@example.org', recipients=['recipient@example.org'], message=b'Synthetic reminder'))
+            db.commit()
+        for kwargs in [dict(close_with='discount'), dict(close_with='goodwill', evidence=''),
+                       dict(close_with='goodwill', confirm_overpayment=True)]:
+            self.assertEqual(self.settle(key, 'payment', '116.62', **kwargs).status_code, 422)
+        self.assertEqual(self.settle(key, 'payment', '68.99', close_with='goodwill').status_code, 422)
+        self.assertEqual(self.settle(key, 'payment', '116.62', close_with='goodwill', username='member').status_code, 403)
+        self.assertEqual(Decimal(self.get_balance(key)['paid']), 0)
+        response = self.settle(key, 'payment', '116.62', close_with='goodwill', evidence='Nur einen Tag verspätet.')
+        self.assertEqual(response.status_code, 200, response.text)
+        value = self.get_balance(key)
+        self.assertEqual((Decimal(value['goodwill']), Decimal(value['discount']), Decimal(value['outstanding'])),
+                         (Decimal('2.38'), 0, 0))
+        self.assertEqual(self.budget_journal()['paid_income_total'], 116.62)
+        with database.SessionLocal() as db:
+            self.assertTrue(db.get(Invoice, key).is_paid)
+            self.assertEqual(db.query(MailOutbox).filter_by(invoice_id=key, purpose='REMINDER_1_SENT').one().state, 'cancelled')
+            self.assertEqual(db.query(InvoiceSettlement).filter_by(invoice_id=key, kind='goodwill').one().evidence,
+                             'Nur einen Tag verspätet.')
+        self.assertFalse(self.actions(key, username='treasurer')['action'])
+
+    def test_remainder_can_stay_open_or_be_waived_without_second_payment(self):
+        key = self.discounted_invoice()
+        entry = self.settle(key, 'payment', '116.62')
+        self.assertEqual(entry.status_code, 200, entry.text)
+        self.assertEqual(Decimal(self.get_balance(key)['outstanding']), Decimal('2.38'))
+        self.assertEqual(self.budget_journal()['open_income_total'], 2.38)
+        self.assertEqual(self.settle(key, 'remainder', '2.38', close_with='discount').status_code, 422)
+        self.assertEqual(self.settle(key, 'remainder', '2.37', close_with='goodwill').status_code, 422)
+        closed = self.settle(key, 'remainder', '2.38', close_with='goodwill', evidence='Kulanz wegen Banklaufzeit.')
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(Decimal(closed.json()['balance']['paid']), Decimal('116.62'))
+        self.assertEqual(self.budget_journal()['open_income_total'], 0)
+        with database.SessionLocal() as db:
+            self.assertEqual(db.query(InvoiceSettlement).filter_by(invoice_id=key, kind='payment').count(), 1)
+        regular = self.outgoing()
+        self.assertEqual(self.settle(regular, 'payment', '116.62', close_with='discount').status_code, 422)
+
+    def decide(self, key, decision, actor='admin', version=None, **extra):
+        return self.client.post(self.base(key) + '/waiver', headers=self.headers(actor), json=dict(
+            decision=decision, expected_invoice_version=version or self.version(key), **extra))
+
+    def test_payment_and_direct_waiver_timeline_names_recording_times_and_partial_action(self):
+        key = self.outgoing()
+        def info(user='treasurer'):
+            response = self.client.get(self.base(key), headers=self.headers(user))
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        self.assertIsNone(info()['remainder_action'])
+        recorded = datetime(2026, 12, 31, 10, 15, 16)
+        with patch('core.invoice_balance.utcnow', return_value=recorded):
+            result = self.client.post(self.base(key) + '/settle', headers=self.headers('treasurer'), json=dict(
+                expected_invoice_version=self.version(key), kind='payment', amount='68.99', booking_date='2026-12-29',
+                evidence='Private Bankreferenz'))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(info()['remainder_action'], 'request_waiver')
+        visible = info('member')
+        self.assertIsNone(visible['remainder_action'])
+        self.assertEqual(visible['events'], [])
+        self.assertNotIn('Private Bankreferenz', str(visible))
+        payment = visible['timeline'][0]
+        self.assertEqual(payment['actor_name'], 'Test treasurer (treasurer)')
+        self.assertEqual(payment['date'], '2026-12-29')
+        self.assertEqual(payment['recorded_at'], recorded.isoformat())
+        self.assertEqual(self.settle(key, 'payment', '0.01').status_code, 200)
+        self.assertEqual(info()['remainder_action'], 'goodwill')
+        reason = 'Differenz nach Rücksprache erlassen.'
+        self.assertEqual(self.settle(key, 'remainder', '50', close_with='goodwill', evidence=reason).status_code, 200)
+        closed = info()
+        self.assertIsNone(closed['remainder_action'])
+        waiver = next(row for row in closed['timeline'] if row['kind'] == 'goodwill')
+        self.assertEqual(waiver['waiver_reason'], reason)
+        self.assertNotIn('Private Bankreferenz', str(closed['timeline']))
+        self.assertNotIn(reason, str(info('member')))
+        self.assertEqual(waiver['actor_name'], 'Test treasurer (treasurer)')
+        self.assertNotIn('decisions', waiver)
+        self.assertTrue(waiver['recorded_at'])
+
+    def test_remaining_timely_discount_uses_last_payment_date_for_menu(self):
+        key = self.discounted_invoice()
+        result = self.client.post(self.base(key) + '/settle', headers=self.headers('treasurer'), json=dict(
+            expected_invoice_version=self.version(key), kind='payment', amount='116.62', booking_date='2026-12-30'))
+        self.assertEqual(result.status_code, 200, result.text)
+        info = self.client.get(self.base(key), headers=self.headers('treasurer')).json()
+        self.assertEqual(info['remainder_action'], 'discount')
+
+    def test_general_waiver_exact_limit_after_partial_payment(self):
+        key = self.outgoing()
+        self.assertEqual(self.settle(key, 'remainder', '119', close_with='goodwill').status_code, 422)
+        self.assertEqual(self.settle(key, 'payment', '69', close_with='request_waiver').status_code, 422)
+        self.assertEqual(self.settle(key, 'payment', '69', close_with='goodwill', evidence='kurz').status_code, 422)
+        self.assertEqual(self.settle(key, 'payment', '69').status_code, 200)
+        response = self.settle(key, 'remainder', '50', close_with='goodwill')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(Decimal(response.json()['balance']['goodwill']), 50)
+        self.assertEqual(self.budget_journal()['paid_income_total'], 69)
+        self.assertEqual(self.budget_journal()['open_income_total'], 0)
+        with database.SessionLocal() as db:
+            self.assertEqual(db.query(InvoiceSettlement).filter_by(invoice_id=key, kind='payment').count(), 1)
+
+    def test_above_limit_requires_leadership_keeps_cash_and_suspends_reminders(self):
+        key = self.outgoing()
+        self.assertEqual(self.settle(key, 'payment', '68.99', close_with='goodwill').status_code, 422)
+        result = self.settle(key, 'payment', '68.99', close_with='request_waiver')
+        self.assertEqual(result.status_code, 200, result.text)
+        current = self.version(key)
+        self.assertEqual(Decimal(self.get_balance(key)['outstanding']), Decimal('50.01'))
+        self.assertEqual(self.budget_journal()['open_income_total'], 50.01)
+        self.assertEqual(self.budget_journal()['paid_income_total'], 68.99)
+        self.assertEqual(self.decide(key, 'approve', 'member').status_code, 403)
+        self.assertEqual(self.decide(key, 'approve', 'treasurer').status_code, 403)
+        self.assertFalse(self.actions(key, username='treasurer')['action'])
+        self.assertEqual(self.settle(key, 'remainder', '50.01', close_with='request_waiver').status_code, 409)
+        info = self.client.get(self.base(key), headers=self.headers('admin')).json()
+        self.assertTrue(info['waiver_request']['can_review'])
+        self.assertEqual(info['waiver_request']['decisions'][0]['actor_name'], 'Test treasurer (treasurer)')
+        self.assertIsNone(self.client.get(self.base(key), headers=self.headers('treasurer')).json()['remainder_action'])
+        tasks = self.client.get('/api/v1/workspace?task_filter=approval', headers=self.headers('admin')).json()
+        self.assertIn(key, [item['id'] for item in tasks['tasks']['items']])
+        with database.SessionLocal() as db:
+            from workflows.notification_dispatch import open_tasks
+            self.assertEqual(next(t.step.step_id for t in open_tasks(db) if t.invoice.id == key), 'WAIVER_APPROVAL')
+        approved = self.decide(key, 'approve')
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(self.decide(key, 'approve', version=current).status_code, 409)
+        public = self.client.get(self.base(key), headers=self.headers('member')).json()
+        waiver = next(row for row in public['timeline'] if row['kind'] == 'goodwill')
+        self.assertEqual(waiver['actor_name'], 'Test admin (admin)')
+        self.assertEqual([(row['action'], row['actor_name']) for row in waiver['decisions']],
+                         [('requested', 'Test treasurer (treasurer)'), ('approved', 'Test admin (admin)')])
+        self.assertTrue(all(row['recorded_at'] for row in waiver['decisions']))
+        self.assertNotIn('Kontoauszug', str(public))
+        internal = self.client.get(self.base(key), headers=self.headers('treasurer')).json()['timeline']
+        self.assertEqual([row.get('waiver_reason') for row in internal if row['kind'] == 'goodwill'],
+                         [info['waiver_request']['reason']])
+        self.assertNotIn('waiver_reason', next(row for row in internal if row['kind'] == 'payment'))
+        balance = approved.json()['balance']
+        self.assertEqual(Decimal(balance['paid']), Decimal('68.99'))
+        self.assertEqual(Decimal(balance['goodwill']), Decimal('50.01'))
+        self.assertEqual(Decimal(balance['outstanding']), 0)
+        self.assertEqual(self.budget_journal()['open_income_total'], 0)
+        self.assertEqual(self.budget_journal()['paid_income_total'], 68.99)
+
+    def test_waiver_requires_another_active_leader_and_fresh_responsibility(self):
+        from models.user_org_unit import UserOrgUnit
+        key = self.outgoing()
+        with database.SessionLocal() as db:
+            db.add(UserOrgUnit(user_id=2, org_unit_id=3, responsible=True))
+            db.commit()
+        self.assertEqual(self.settle(key, 'payment', '1', close_with='request_waiver').status_code, 200)
+        self.assertEqual(self.decide(key, 'approve', 'treasurer').status_code, 403)
+        with database.SessionLocal() as db:
+            db.query(UserOrgUnit).filter_by(user_id=3, org_unit_id=3).one().responsible = False
+            db.commit()
+        self.assertEqual(self.decide(key, 'approve', 'admin').status_code, 403)
+        self.assertEqual(self.decide(key, 'withdraw', 'treasurer').status_code, 200)
+        self.assertEqual(self.settle(key, 'remainder', '118', close_with='request_waiver').status_code, 422)
+        self.assertEqual(Decimal(self.get_balance(key)['outstanding']), 118)
+
+    def test_optional_rejection_comment_survives_new_request_and_payment_without_mixing_reasons(self):
+        key = self.outgoing()
+
+        def rejections(user='treasurer'):
+            response = self.client.get(self.base(key), headers=self.headers(user))
+            self.assertEqual(response.status_code, 200, response.text)
+            return [row for row in response.json()['timeline'] if row['kind'] == 'waiver_rejected']
+
+        reason = 'Bitte die vereinbarte Rate weiter einfordern.'
+        self.assertEqual(self.settle(key, 'payment', '60', close_with='request_waiver',
+                                     evidence='Erster Kulanzantrag').status_code, 200)
+        version = self.version(key)
+        self.assertEqual(self.decide(key, 'reject', 'member', reason=reason).status_code, 403)
+        self.assertEqual(self.decide(key, 'reject', reason='x' * 1001).status_code, 422)
+        self.assertEqual(self.decide(key, 'reject', version=version, reason='  ' + reason + '  ').status_code, 200)
+        self.assertEqual(self.decide(key, 'reject', version=version, reason='Ersetzen').status_code, 409)
+        self.assertEqual(Decimal(self.get_balance(key)['outstanding']), 59)
+        first, = rejections()
+        self.assertEqual(first['waiver_reason'], 'Erster Kulanzantrag')
+        self.assertEqual([row['action'] for row in first['decisions']], ['requested', 'rejected'])
+        self.assertNotIn('rejection_reason', first['decisions'][0])
+        self.assertEqual(first['decisions'][1]['rejection_reason'], reason)
+        self.assertEqual(first['decisions'][1]['actor_name'], 'Test admin (admin)')
+        self.assertEqual(rejections('admin'), [first])
+        self.assertEqual(rejections('member'), [])
+        for index, extra in enumerate([{}, {'reason': ''}, {'reason': '   '}, {'reason': None}], 1):
+            proposal = f'Neuer Kulanzantrag {index}'
+            self.assertEqual(self.settle(key, 'remainder', '59', close_with='request_waiver',
+                                         evidence=proposal).status_code, 200)
+            self.assertEqual(self.decide(key, 'reject', **extra).status_code, 200)
+            latest = rejections()[-1]
+            self.assertEqual(latest['waiver_reason'], proposal)
+            self.assertNotIn('rejection_reason', latest['decisions'][-1])
+        self.assertEqual(self.settle(key, 'payment', '59').status_code, 200)
+        self.assertEqual(rejections()[0], first)
+        self.assertEqual(len(rejections()), 5)
+        self.assertEqual(Decimal(self.get_balance(key)['goodwill']), 0)
+        self.assertEqual(Decimal(self.get_balance(key)['paid']), 119)
+
+    def test_rejection_withdrawal_and_new_payment_preserve_balance_and_invalidate_request(self):
+        key = self.outgoing()
+        self.assertEqual(self.settle(key, 'payment', '40').status_code, 200)
+        for decision, actor in [('reject', 'admin'), ('withdraw', 'treasurer'), (None, None)]:
+            result = self.settle(key, 'remainder', '79', close_with='request_waiver')
+            self.assertEqual(result.status_code, 200, result.text)
+            if decision:
+                self.assertEqual(self.decide(key, decision, actor).status_code, 200)
+                self.assertEqual(self.decide(key, 'approve').status_code, 409)
+                self.assertEqual(Decimal(self.get_balance(key)['outstanding']), 79)
+        self.assertEqual(self.settle(key, 'payment', '78').status_code, 200)
+        self.assertEqual(self.decide(key, 'approve').status_code, 409)
+        self.assertEqual(Decimal(self.get_balance(key)['outstanding']), 1)
+
+    def test_waiver_cap_pinned_to_signed_process_includes_late_but_not_timely_discount(self):
+        import time
+        from processes import store
+        from models.identity import UserIdentity
+        old = self.outgoing()
+        with database.SessionLocal() as db:
+            draft = store.create_draft(db, 3)
+            store.save_draft(db, draft, {**draft.document, 'waiver_limit_eur': '0.00'}, 3)
+            store.activate(db, draft, db.get(UserIdentity, 'test-process-signer'), int(time.time()))
+            db.commit()
+        self.assertEqual(self.settle(old, 'payment', '69', close_with='goodwill').status_code, 200)
+        key = self.discounted_invoice()
+        self.assertEqual(self.settle(key, 'payment', '116.62', close_with='goodwill').status_code, 422)
+        self.assertEqual(self.settle(key, 'payment', '116.62', close_with='request_waiver').status_code, 200)
+        self.assertEqual(self.decide(key, 'approve').status_code, 200)
+        key = self.discounted_invoice()
+        payload = dict(kind='payment', amount='116.62', booking_date='2026-12-30',
+                       expected_invoice_version=self.version(key), close_with='discount')
+        result = self.client.post(self.base(key) + '/settle', headers=self.headers('treasurer'), json=payload)
+        self.assertEqual(result.status_code, 200, result.text)
+
     def test_outgoing_payment_is_shown_as_paid_once_the_rest_is_received(self):
         invoice_id = self.outgoing()
         headers = self.headers('treasurer')
