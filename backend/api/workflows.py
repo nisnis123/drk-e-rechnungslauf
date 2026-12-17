@@ -297,6 +297,9 @@ def check_action_required(
         from core.self_billing import delivery
         if reference(invoice) and delivery(invoice):
             allowed_actions.decline = False
+        if is_treasurer and allowed_actions.action and next_step and next_step.step_id in {'MARK_AS_PAID', 'PAID'}:
+            from core.payment_discount import payment_options
+            allowed_actions.discount_options = payment_options(invoice, payable)
     return allowed_actions
 
 
@@ -389,6 +392,8 @@ def process_next_step(
     if command.payment_date is not None and (
             not is_treasurer or next_step.step_id not in {'MARK_AS_PAID', 'PAID', 'PROCESS_CLOSED'}):
         raise HTTPException(422, 'Das Bezahldatum kann nur die Kasse beim Zahlungsabschluss setzen.')
+    if command.discount_index is not None and (invoice.is_outgoing or next_step.step_id not in {'MARK_AS_PAID', 'PAID'}):
+        raise HTTPException(422, 'Skonto kann nur bei der Zahlung einer Eingangsrechnung erfasst werden.')
     if command.mail is not None and next_step.step_id not in MAIL_STEPS:
         raise HTTPException(422, 'Mailtext ist nur bei einem Versandschritt zulässig.')
     if command.manual_delivery is not None and next_step.step_id not in MAIL_STEPS:
@@ -406,7 +411,7 @@ def process_next_step(
             current_user_id=user_id,
             WorkflowModel=WorkflowModel,
             is_treasurer=is_treasurer, roles=roles_for(token_data), mail_content=command.mail,
-            manual_delivery=command.manual_delivery, payment_date=command.payment_date
+            manual_delivery=command.manual_delivery, payment_date=command.payment_date, discount_index=command.discount_index
         )
         executor.validate_action()
         require_cleared(db, token_data, invoice)
@@ -442,7 +447,7 @@ def process_next_step(
             executor.execute_step_action()
 
         record_invoice_change(db, invoice, user_id, "workflow." + next_step.step_id + ('.MANUAL' if command.manual_delivery else ''),
-                              comment=command.comment, workflow_step=next_step)
+                              comment=command.comment, workflow_step=next_step, correction=executor.payment_discount)
         on_commit(db, "workflow.step", step=step_id, state="completed" if next_step.completed else "partial",
                   duration_ms=elapsed(start))
         db.commit()
@@ -514,7 +519,8 @@ def mark_invoice_as_paid(
         )
         db.add(declined_step)
 
-        finalize_legacy_payment(db, invoice, user_id, command.payment_date if command else None)
+        discount = finalize_legacy_payment(db, invoice, user_id, command.payment_date if command else None,
+                                           command.discount_index if command else None)
         invoice.status = InvoiceStatus.PAID #
         invoice.is_archived = True #
      ##   if invoice.is_outgoing == True:
@@ -531,7 +537,8 @@ def mark_invoice_as_paid(
             escalation.notifyAllUsersPaid()
         except Exception as e:
             raise RuntimeError("Benachrichtigung konnte nicht vorgemerkt werden.") from e
-        record_invoice_change(db, invoice, user_id, "workflow.paid", comment=command.comment if command else None, workflow_step=declined_step)
+        record_invoice_change(db, invoice, user_id, "workflow.paid", comment=command.comment if command else None,
+                              workflow_step=declined_step, correction=discount)
         db.commit()
         return {"message": "Zahlung erfasst. Der bisherige Freigabeverlauf bleibt erhalten."}
     else:

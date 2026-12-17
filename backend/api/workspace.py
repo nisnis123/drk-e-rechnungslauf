@@ -16,7 +16,7 @@ router = APIRouter(prefix="/workspace", tags=["workspace"])
 
 
 def background_poll(request: Request):
-    # Automatic menu refreshes are not user activity, even in a visible tab.
+    # Automatic menu and dashboard refreshes are not user activity, even in a visible tab.
     request.state.background_poll = True
 
 
@@ -32,6 +32,7 @@ def navigation_counts(db: Session = Depends(get_db), token: dict = Depends(valid
     return {"tasks": tasks, "inbox": open_mail_count(db, token)}
 
 
+@router.get("/refresh", dependencies=[Depends(background_poll)])
 @router.get("")
 def overview(db: Session = Depends(get_db), token: dict = Depends(valid_access_token),
              task_page: int = Query(1, ge=1), task_filter: Literal['all', 'review', 'approval', 'send', 'payment'] = 'all',

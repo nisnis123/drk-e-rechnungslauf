@@ -1,6 +1,6 @@
 # Install the original Microsoft Core Fonts package for this deployment.
 # Its EULA and original distribution must accompany the fonts; see docs/PDF-BRIEFPAPIER.md.
-FROM python:3.11-slim-trixie AS arial-fonts
+FROM python:3.15-slim-trixie AS arial-fonts
 RUN apt-get update && apt-get install -y --no-install-recommends cabextract ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN mkdir /original /arial && \
     curl --fail --location --retry 3 --max-time 60 --max-filesize 1048576 --proto '=https' \
@@ -10,7 +10,7 @@ RUN mkdir /original /arial && \
     test -s /arial/Arial.TTF && test -s /arial/Arialbd.TTF && \
     test -s /arial/Ariali.TTF && test -s /arial/Arialbi.TTF
 
-FROM python:3.11-slim-trixie AS tesseract-build
+FROM python:3.15-slim-trixie AS tesseract-build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake ninja-build g++ git pkg-config libgtest-dev libleptonica-dev tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd
 ADD --checksum=sha256:9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884 \
@@ -40,15 +40,46 @@ RUN mkdir /src && tar -xzf /tmp/tesseract.tar.gz --strip-components=1 -C /src &&
     cmake --build /build --parallel 2 && ctest --test-dir /build --output-on-failure && \
     DESTDIR=/install cmake --install /build
 
-FROM python:3.11-slim-trixie
+# The worker only reads local PDFs. Keep Debian's patched Poppler source
+# and package metadata, but leave out URL loading and the other CLI tools.
+FROM python:3.15-slim-trixie AS poppler-build
+WORKDIR /src
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && apt-get install -y --no-install-recommends \
+        cmake ninja-build g++ dpkg-dev pkg-config libfontconfig1-dev libfreetype-dev \
+        libjpeg-dev libopenjp2-7-dev libpng-dev libtiff-dev liblcms2-dev zlib1g-dev && \
+    apt-get source poppler
+RUN cd poppler-*/ && \
+    cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_FLAGS="$(dpkg-buildflags --get CPPFLAGS) $(dpkg-buildflags --get CXXFLAGS)" \
+        -DCMAKE_EXE_LINKER_FLAGS="$(dpkg-buildflags --get LDFLAGS)" \
+        -DBUILD_SHARED_LIBS=OFF -DENABLE_LIBCURL=OFF -DENABLE_NSS3=OFF -DENABLE_GPGME=OFF \
+        -DENABLE_QT5=OFF -DENABLE_QT6=OFF -DENABLE_GLIB=OFF -DENABLE_CPP=OFF \
+        -DENABLE_BOOST=OFF -DENABLE_UNSTABLE_API_ABI_HEADERS=OFF && \
+    cmake --build /build --parallel 2 --target pdftotext pdftoppm
+# The layout tests use pdftohtml to inspect the embedded fonts and text boxes.
+RUN cmake --build /build --parallel 2 --target pdftohtml && cd poppler-*/ && \
+    mkdir -p /pkg/DEBIAN /pkg/usr/bin /pkg/usr/share/doc/poppler-utils-offline && \
+    install -s /build/utils/pdftotext /build/utils/pdftoppm /build/utils/pdftohtml /pkg/usr/bin/ && \
+    cp debian/copyright /pkg/usr/share/doc/poppler-utils-offline/ && \
+    version=$(dpkg-parsechangelog -S Version) && \
+    deps=$(dpkg-shlibdeps -O /pkg/usr/bin/*) && \
+    printf '%s\n' 'Package: poppler-utils-offline' "Source: poppler ($version)" "Version: $version+offline1" \
+        "Architecture: $(dpkg --print-architecture)" "Depends: ${deps#shlibs:Depends=}" \
+        'Maintainer: DRK Rechnungslauf' 'Description: Local PDF extraction and rendering without curl' \
+        > /pkg/DEBIAN/control && dpkg-deb --build /pkg /poppler.deb
 
-RUN apt-get update && apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends ghostscript poppler-utils libleptonica6 default-jre-headless fonts-dejavu-core && \
+FROM python:3.15-slim-trixie
+
+RUN --mount=type=bind,from=poppler-build,source=/poppler.deb,target=/tmp/poppler.deb \
+    apt-get update && apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends ghostscript /tmp/poppler.deb libleptonica6 default-jre-headless fonts-dejavu-core && \
+    pdftotext -v && pdftoppm -v && pdftohtml -v && ! ldconfig -p | grep -q libcurl && \
     rm -rf /var/lib/apt/lists/*
 
 # Only the OCR executable, config, reviewed language data and licenses enter
 # the runtime. No training tools, libarchive/libxml2 or compiler; Tesseract's
-# curl integration is disabled (other runtime libraries can still use libcurl).
+# curl integration is disabled as well.
 COPY --from=tesseract-build /install/usr/local/bin/tesseract /usr/local/bin/tesseract
 COPY --from=tesseract-build /install/usr/local/share/tessdata/ /usr/local/share/tessdata/
 COPY --from=tesseract-build /usr/share/tesseract-ocr/5/tessdata/deu.traineddata /usr/share/tesseract-ocr/5/tessdata/eng.traineddata /usr/share/tesseract-ocr/5/tessdata/osd.traineddata /usr/local/share/tessdata/
@@ -62,12 +93,13 @@ RUN timeout 10 tesseract --version && timeout 10 tesseract --list-langs && \
 WORKDIR /app
 
 COPY ocr-service/ocrmypdf/requirements.txt ocr-service/ocrmypdf/requirements.lock.txt ./
-RUN pip install --no-cache-dir -r requirements.lock.txt && pip uninstall -y setuptools wheel
+RUN pip install --no-cache-dir -r requirements.lock.txt && pip check && \
+    pip uninstall -y setuptools wheel pip
 COPY ocr-service/validation/install.py ocr-service/validation/patch_dependencies.py ocr-service/validation/manifest.json /tmp/validation-build/
 RUN python /tmp/validation-build/install.py /opt/validation && rm -rf /tmp/validation-build
 
 COPY ocr-service/ocrmypdf/__init__.py ocr-service/ocrmypdf/main.py ocr-service/ocrmypdf/document_worker.py ocr-service/ocrmypdf/llm.py ocr-service/ocrmypdf/ai_main.py ./ocrmypdf/
-COPY backend/core/document_jobs.py backend/core/einvoice_extract.py backend/core/document_validation.py backend/core/request_limits.py backend/core/invoice_ids.py backend/core/ai_contract.py backend/core/bank_validation.py ./core/
+COPY backend/core/document_jobs.py backend/core/einvoice_extract.py backend/core/invoice_discounts.py backend/core/document_validation.py backend/core/request_limits.py backend/core/invoice_ids.py backend/core/ai_contract.py backend/core/bank_validation.py ./core/
 COPY backend/core/invoice_document.py backend/core/invoice_xml.py backend/core/invoice_pdf.py backend/core/invoice_generation.py ./core/
 COPY backend/core/invoice_units.py backend/core/invoice_units_de.json ./core/
 COPY backend/core/pdf_hints.py ./core/

@@ -3,6 +3,8 @@ import type { OutgoingPositions } from '~/services/invoiceService';
 
 export interface InvoiceBalance {
   original: string;
+  discount?: string;
+  goodwill?: string;
   credit: string;
   corrected: string;
   paid: string;
@@ -42,16 +44,47 @@ export interface CreditDraft extends IssuedCredit {
   approval_amount?: string | null;
   mail: { subject: string; body: string };
 }
+export interface WaiverDecision {
+  action: 'requested' | 'partially_approved' | 'approved' | 'rejected' | 'withdrawn';
+  rejection_reason?: string;
+  actor_name: string;
+  recorded_at: string;
+}
 export interface CorrectionEvent {
   id: string;
-  kind: 'credit' | 'payment' | 'refund' | 'offset';
+  kind: 'credit' | 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill' | 'waiver_rejected';
   date: string;
   recorded_at?: string;
+  actor_name?: string;
+  waiver_reason?: string;
+  decisions?: WaiverDecision[];
   amount: string;
   number: string | null;
 }
+export interface ReceiptDiscount {
+  percent: string;
+  deadline: string;
+  deduction: string;
+  amount: string;
+  last_payment: string | null;
+}
+export interface ReceiptWaiver { limit: string; last_payment: string | null }
+export interface WaiverRequest {
+  decisions?: WaiverDecision[];
+  state: 'pending' | 'rejected' | 'withdrawn';
+  amount: string;
+  limit: string;
+  reason: string;
+  units: string[];
+  can_review: boolean;
+  can_withdraw: boolean;
+}
 export interface InvoiceCorrections {
+  remainder_action?: 'discount' | 'goodwill' | 'request_waiver' | null;
+  receipt_waiver?: ReceiptWaiver | null;
+  waiver_request?: WaiverRequest | null;
   balance: InvoiceBalance;
+  receipt_discount?: ReceiptDiscount | null;
   can_create_credit: boolean;
   can_create_full_refund?: boolean;
   needs_refund_approval?: boolean;
@@ -62,7 +95,7 @@ export interface InvoiceCorrections {
   intro: string | null;
   timeline: CorrectionEvent[];
   budget_adjustments: { budget_id: number; reduction: string; gross: string }[];
-  events: { id: string; kind: 'payment' | 'refund' | 'offset'; amount: string; date: string; evidence: string; other_number: string | null }[];
+  events: { id: string; kind: 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill'; amount: string; date: string; evidence: string; other_number: string | null }[];
 }
 export interface SettlementItem {
   id: string;

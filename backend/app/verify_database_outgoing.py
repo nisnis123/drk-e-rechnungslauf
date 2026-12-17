@@ -117,7 +117,18 @@ def verify():
         assert independent.status_code == 201, independent.text
         withdrawn = client.delete(f"/api/v1/invoices/{saved['id']}", headers={'If-Match': '1'})
         assert withdrawn.status_code == 204, withdrawn.text
-        retry = client.post('/api/v1/invoices/', json={**race_body, 'budget_id': saved['budget_id']})
+        # A withdrawn invoice releases its number, but still requires a reviewed retry.
+        replacement = {**race_body, 'budget_id': saved['budget_id']}
+        blocked = client.post('/api/v1/invoices/', json=replacement)
+        assert blocked.status_code == 409, blocked.text
+        probe = client.post('/api/v1/incoming-e-invoices/duplicate-check', json=replacement)
+        assert probe.status_code == 200, probe.text
+        report = probe.json()['report']
+        assert report['blocked'] and 'retry' in report['choices'], report
+        assert [m['id'] for m in report['matches']] == [saved['id']], report
+        retry = client.post('/api/v1/invoices/', json={**replacement, 'duplicate_decision': {
+            'kind': 'retry', 'reason': 'Abgebrochenen Vorgang geprüft und erneut erfasst',
+            'fingerprint': report['fingerprint']}})
         assert retry.status_code == 201, retry.text
         with database.SessionLocal() as db:
             assert db.get(Invoice, saved['id']).status == InvoiceStatus.REJECTED

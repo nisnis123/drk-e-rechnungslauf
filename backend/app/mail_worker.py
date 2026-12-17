@@ -17,7 +17,7 @@ from database import SessionLocal
 from models import registry  # noqa: F401
 from models.invoice import Invoice, InvoiceStatus
 from models.mail_outbox import MailOutbox
-from workflows.mail import deliver_smtp
+from workflows.mail import deliver_smtp, send_smtp_message
 
 def save_progress(mail_id, attempt_id, reference):
     with SessionLocal() as db:
@@ -165,9 +165,7 @@ def deliver_one(deliver=None) -> bool:
                 lambda value: save_progress(mail_id, attempt_id, value))
         elif active:
             with smtp_connection(active) as connection:
-                refused = connection.sendmail(sender, recipients, raw)
-                if refused:
-                    raise RuntimeError("Nicht alle Empfänger haben die Nachricht angenommen.")
+                send_smtp_message(connection, sender, recipients, raw)
         else:
             deliver_smtp(sender, recipients, raw)
     except Exception as exc:

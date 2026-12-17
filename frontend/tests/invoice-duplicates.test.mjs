@@ -1,14 +1,77 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { computed, effectScope, reactive, ref, watch } from 'vue';
+import { compileScript, parse } from '@vue/compiler-sfc';
+import { renderToString } from '@vue/server-renderer';
+import * as vue from 'vue';
+import { computed, createSSRApp, effectScope, h, reactive, ref, watch } from 'vue';
 import ts from 'typescript';
-import { duplicateBlocked, duplicateInput, lineComparison, suggestedDuplicateReason } from '../utils/invoiceDuplicates.ts';
+import * as display from '../utils/invoiceDisplay.ts';
+import * as duplicates from '../utils/invoiceDuplicates.ts';
+import { duplicateBlocked, duplicateInput, hitLabels, lineComparison, suggestedDuplicateReason } from '../utils/invoiceDuplicates.ts';
 
 const incoming = { id: 'current', created_at: '2026-12-16T12:00:00' };
 const current = { invoice_number: 'DUB-102', supplier_name: 'Nordlicht GmbH', amount: '119.00',
   currency: 'EUR', invoice_date: '2026-10-20', order: '123' };
 const original = { ...current, id: 'prior', evidence: 'supplier', status: 'open' };
+
+test('opening a comparison shows all accessible matches immediately and leaves list notices collapsed', async () => {
+  const file = readFileSync(new URL('../components/rechnungen/DuplicateNotice.vue', import.meta.url), 'utf8');
+  const script = compileScript(parse(file).descriptor, { id: 'duplicate-comparison', inlineTemplate: true });
+  const code = ts.transpileModule(script.content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  new Function('require', 'exports', 'computed', 'ref', 'watch', code)(
+    name => name === 'vue' ? vue : name === '~/utils/invoiceDisplay' ? display : duplicates,
+    exports, computed, ref, watch);
+  const render = props => {
+    const app = createSSRApp(exports.default, props);
+    app.component('AppIcon', { render: () => null });
+    app.component('NuxtLink', { render: () => null });
+    return renderToString(app);
+  };
+  const report = { current, choices: [], matches: [{ ...original, status: 'rejected' }], blocked: true };
+  assert.doesNotMatch(await render({ report }), /<table/);
+  const html = await render({ report, initiallyExpanded: true, documents: [{ ...original, id: 'second', filename: 'Eingang.xml' }] });
+  assert.equal(html.split('<table').length - 1, 2);
+  assert.match(html, /Abgelehnt.*Aktuell.*Vergleich.*Eingang.xml/s);
+  const restricted = await render({ initiallyExpanded: true, report: { ...report, matches: [], restricted: true } });
+  assert.match(restricted, /außerhalb Ihres Zugriffsbereichs/);
+  assert.doesNotMatch(restricted, /<table|DUB-102/);
+});
+
+test('intake keeps its legend while checking and only offers actions for a hit or failure', async () => {
+  const file = readFileSync(new URL('../components/rechnungen/IntakeDuplicateNotice.vue', import.meta.url), 'utf8');
+  const script = compileScript(parse(file).descriptor, { id: 'intake-check', inlineTemplate: true });
+  const code = ts.transpileModule(script.content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  new Function('require', 'exports', 'computed', 'ref', 'watch', 'nextTick', code)(
+    name => name === 'vue' ? vue : { hitLabels }, exports, computed, ref, watch, vue.nextTick);
+  const render = props => {
+    const app = createSSRApp({ render: () => h(exports.default, props, () => 'Pflichtfeld') });
+    app.component('AppIcon', { render: () => null });
+    app.component('RechnungenInvoiceWorkflowDialog', { render: () => null });
+    app.component('RechnungenDuplicateNotice', { render: () => null });
+    return renderToString(app);
+  };
+  const report = { matches: [{ ...original, status: 'paid' }], blocked: true };
+  const clear = await render({ report: null });
+  assert.match(clear, /Pflichtfeld/);
+  assert.doesNotMatch(clear, /<button/);
+  assert.equal(await render({ pending: true }), clear);
+  assert.equal(await render({ pending: true, report }), clear);
+  const hit = await render({ report });
+  assert.match(hit, /aria-haspopup="dialog"/);
+  assert.match(hit, /Mögliche Dublette.*Bereits bezahlt.*DUB-102.*Speichern gesperrt/s);
+  assert.match(await render({ documents: [{ ...original, status: 'assigned' }] }), /Im Posteingang/);
+  assert.match(await render({ failed: true }), /Dublettenprüfung fehlgeschlagen.*Erneut prüfen/s);
+  const resolved = await render({ report, modelValue: { kind: 'independent' } });
+  assert.match(resolved, /Treffer geprüft/);
+  assert.doesNotMatch(resolved, /Speichern gesperrt/);
+});
 
 test('duplicate reasons identify the original invoice, the evidence and its payment state', () => {
   const paid = { ...original, evidence: 'file', status: 'paid', payment_date: '2026-10-26' };
@@ -73,9 +136,11 @@ test('late answers cannot overwrite the latest result and an edit invalidates re
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const calls = [], timers = [], exports = {};
-  const globals = { computed, reactive, ref, watch, $fetch: (_, opts) => new Promise(resolve => calls.push({ resolve, opts })),
+  const checkDuplicates = (_, opts) => new Promise(resolve => calls.push({ resolve, opts }));
+  const globals = { computed, reactive, ref, watch,
     setTimeout: fn => timers.push(fn), clearTimeout() {} };
-  new Function('require','exports',...Object.keys(globals),code)(() => ({ duplicateBlocked }), exports, ...Object.values(globals));
+  new Function('require','exports',...Object.keys(globals),code)(
+    name => name === 'ofetch' ? { $fetch: checkDuplicates } : { duplicateBlocked }, exports, ...Object.values(globals));
   const scope = effectScope();
   t.after(() => scope.stop());
   const form = reactive({ invoice_number: 'first', notes: '' });

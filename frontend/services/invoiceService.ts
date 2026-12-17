@@ -83,13 +83,23 @@ export interface OutgoingPositions {
   tax_note: string | null;
 }
 
+export interface DiscountDeadline {
+  percent: string;
+  deadline: string;
+}
+
 export interface Invoice {
+  manual_discount?: import('~/utils/manualDiscount').ReviewedTerms | null;
+  discount_deadlines?: DiscountDeadline[];
   duplicate_check?: import('~/utils/invoiceDuplicates').DuplicateReport | null;
   duplicate_documents?: import('~/utils/invoiceDuplicates').DuplicateHit[];
   is_self_billed?: boolean;
   is_supplier_credit?: boolean;
   expense_reduction?: boolean;
   current_amounts?: { gross: number; outstanding: number; refundable: number } | null;
+  applied_discount?: number | null;
+  applied_goodwill?: number | null;
+  cash_paid_amount?: number | null;
   refund_reference?: { original_id: string; original_number: string; kind: 'partial' | 'storno' } | null;
   dispatch_data?: { payment_days: number; date_mode: string; manual_date?: string | null; finalized_on?: string; deliveries?: Record<string, { method: string; at: string; note?: string }> } | null;
   budget_distribution?: DistributionLine[] | null;

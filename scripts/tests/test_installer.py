@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from installer.configuration import app_origin, compose_config, dns_credentials, initialize, proxy_config, validate
-from installer.bundle import inspect_bundle
+from installer.bundle import extract_sources, inspect_bundle
 from scripts.package_rechnungen import files as release_files
 from installer.runtime import Runtime, OperationError, verify_backup
 from installer.main import restore, recover, report_https, parser, options, admin_networks
@@ -263,6 +264,31 @@ class InstallerTests(unittest.TestCase):
             with patch('scripts.publication.subprocess.check_output', return_value=('\0'.join(paths)+'\0').encode()):
                 with self.assertRaisesRegex(ValueError, 'Nicht zur Veröffentlichung zugelassener Pfad'):
                     release_files(root)
+
+    def test_private_umask_keeps_extracted_app_readable_inside_non_root_images(self):
+        prefix = b'#!/bin/sh\nexit 0\n'
+        content = {'__main__.py': b'pass', 'installer/main.py': b'pass', 'installer/bootstrap.sh': prefix,
+                   'app/backend/app/migrate.py': b'pass', 'app/.dockerignore': b'*',
+                   **{f'app/{service}/Dockerfile': b'FROM image' for service in ('backend','frontend','ocr-service')}}
+        manifest = {'format': 1, 'postgres_major': 18, 'release': 'test', 'commit': 'a'*40,
+                    'files': {k: hashlib.sha256(v).hexdigest() for k,v in content.items()}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'installer.zip'
+            path.write_bytes(prefix)
+            with zipfile.ZipFile(path, 'a') as archive:
+                for name, value in content.items():
+                    archive.writestr(name, value)
+                archive.writestr('manifest.json', json.dumps(manifest))
+            root = Path(folder)/'src'
+            previous = os.umask(0o077)
+            try:
+                extract_sources(path, root)
+            finally:
+                os.umask(previous)
+            self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+            for directory in ('backend', 'backend/app', 'frontend', 'ocr-service'):
+                self.assertEqual((root/directory).stat().st_mode & 0o777, 0o755)
+            self.assertEqual((root/'backend/app/migrate.py').stat().st_mode & 0o777, 0o644)
 
     def test_archive_checksum_detects_modified_source_and_prefix(self):
         prefix=b'#!/bin/sh\nexit 0\n'

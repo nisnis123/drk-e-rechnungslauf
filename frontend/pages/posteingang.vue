@@ -1,13 +1,13 @@
 <template>
-  <div class="workspace-page inbox-page">
-    <WorkspacePageHeader>
+  <div class="workspace-page inbox-page" :class="{ editing: selected }">
+    <WorkspacePageHeader v-if="!selected">
       <div><p class="page-eyebrow">Rechnungsbearbeitung</p><h1 class="page-title">Posteingang</h1>
       </div>
       <template #description><p class="page-description">{{ canManage ? 'Eine E-Mail, ein Arbeitsvorgang: Original prüfen, Budget wählen und Rechnung weitergeben.' : 'Rechnungsanhänge aus den Ihnen zugeordneten Budgets prüfen und erfassen.' }}</p></template>
       <template #actions><button class="secondary-button" :disabled="busy" @click="selected = null; perform(load)">Neu laden</button></template>
     </WorkspacePageHeader>
-    <p v-if="error" class="error-box" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <div v-if="canManage || !selected" class="inbox-bar">
+    <p v-if="error && !selected" class="error-box" role="alert">{{ error }}</p><p v-if="notice && !selected" class="notice" role="status">{{ notice }}</p>
+    <div v-if="!selected" class="inbox-bar">
       <div class="inbox-views">
         <nav v-if="canManage" class="inbox-tabs" aria-label="Posteingangsbereiche">
           <button
@@ -42,9 +42,9 @@
           <NuxtLink v-else class="text-link" :to="'/rechnungen/RechnungseingangEinzelansicht?id=' + item.id">Rechnung {{ item.invoice_number }} prüfen →</NuxtLink>
         </p>
       </section>
-      <p v-if="documentId" class="notice linked-entry">Verlinkter Rechnungseingang <NuxtLink class="secondary-button" to="/posteingang">Alle Vorgänge anzeigen</NuxtLink></p>
-      <section v-if="canManage && returnedTotal && !documentId" class="surface-card card"><h2 class="section-title">Zurück ans Sekretariat</h2><p>Diese bereits erfassten Rechnungen warten auf eine neue Budgetzuordnung. Ihre Freigabe ist pausiert.</p><p v-for="item in returned" :key="item.id"><NuxtLink class="secondary-button" :to="'/rechnungen/RechnungseingangEinzelansicht?id=' + item.id">{{ item.invoice_number }} · {{ item.supplier_name }}</NuxtLink></p><div v-if="returnedTotal > 25" class="actions"><button :disabled="busy || returnedSkip === 0" class="secondary-button" @click="returnedSkip -= 25; perform(loadReturned)">Zurück</button><span>{{ returnedSkip + 1 }}–{{ Math.min(returnedSkip + 25, returnedTotal) }} / {{ returnedTotal }}</span><button :disabled="busy || returnedSkip + 25 >= returnedTotal" class="secondary-button" @click="returnedSkip += 25; perform(loadReturned)">Weiter</button></div></section>
-      <p v-if="!busy && !docs.length" class="surface-card empty-state">{{ documentId ? 'Der verlinkte Vorgang ist nicht verfügbar oder liegt außerhalb Ihres aktuellen Zugriffsbereichs.' : 'Keine Dokumente in dieser Ansicht. Automatisch eingelesene Anhänge erscheinen hier, sobald ein Postfach verbunden ist und passende Nachrichten eingegangen sind.' }}</p>
+      <p v-if="documentId && !selected" class="notice linked-entry">Verlinkter Rechnungseingang <NuxtLink class="secondary-button" to="/posteingang">Alle Vorgänge anzeigen</NuxtLink></p>
+      <section v-if="canManage && returnedTotal && !documentId && !selected" class="surface-card card"><h2 class="section-title">Zurück ans Sekretariat</h2><p>Diese bereits erfassten Rechnungen warten auf eine neue Budgetzuordnung. Ihre Freigabe ist pausiert.</p><p v-for="item in returned" :key="item.id"><NuxtLink class="secondary-button" :to="'/rechnungen/RechnungseingangEinzelansicht?id=' + item.id">{{ item.invoice_number }} · {{ item.supplier_name }}</NuxtLink></p><div v-if="returnedTotal > 25" class="actions"><button :disabled="busy || returnedSkip === 0" class="secondary-button" @click="returnedSkip -= 25; perform(loadReturned)">Zurück</button><span>{{ returnedSkip + 1 }}–{{ Math.min(returnedSkip + 25, returnedTotal) }} / {{ returnedTotal }}</span><button :disabled="busy || returnedSkip + 25 >= returnedTotal" class="secondary-button" @click="returnedSkip += 25; perform(loadReturned)">Weiter</button></div></section>
+      <p v-if="!busy && !selected && !docs.length" class="surface-card empty-state">{{ documentId ? 'Der verlinkte Vorgang ist nicht verfügbar oder liegt außerhalb Ihres aktuellen Zugriffsbereichs.' : 'Keine Dokumente in dieser Ansicht. Automatisch eingelesene Anhänge erscheinen hier, sobald ein Postfach verbunden ist und passende Nachrichten eingegangen sind.' }}</p>
       <div v-if="!selected" class="mail-list">
         <section v-for="group in mailGroups" :key="group.id" class="surface-card mail-case">
           <header class="mail-case-heading"><span class="mail-icon"><AppIcon name="inbox" /></span><div><p class="page-eyebrow">E-Mail · {{ date(group.imported_at) }}</p><h2>{{ group.subject || 'Rechnungseingang' }}</h2><p class="subtle">{{ group.sender || 'Nachricht aus Ihrem Zugriffsbereich' }}</p></div><span v-if="group.items.length > 1" class="badge">{{ group.items.length }} Anhänge / Vorgänge</span></header>
@@ -62,32 +62,47 @@
           <button v-if="canManage" class="text-link mail-context-link" :disabled="busy" @click="showMessage(group.id)">E-Mail ansehen / abschließen</button>
         </section>
       </div>
-      <section v-if="selected" ref="editor" class="surface-card card editor" tabindex="-1">
-        <div class="item-heading"><div><p class="page-eyebrow">Rechnung erfassen</p><h2 class="section-title">{{ selected.filename }}</h2></div><button class="secondary-button" :disabled="busy" @click="selected = null; perform(load)">Zurück zum Posteingang</button></div>
-        <ol class="intake-steps" aria-label="Erfassung in drei Schritten"><li><a href="#mail-original"><span>1</span><strong>Original</strong><small>Ist das die richtige Rechnung?</small></a></li><li><a href="#mail-data"><span>2</span><strong>Angaben &amp; Budget</strong><small>Mit dem Original vergleichen.</small></a></li><li><a href="#mail-confirm"><span>3</span><strong>Freigabe</strong><small>Prüfung bestätigen und weitergeben.</small></a></li></ol>
-        <EInvoiceValidationReport v-if="preview" :report="preview.pruefbericht" compact class="intake-validation" />
-        <p v-if="preview?.pdf_hints && Object.keys(preview.pdf_hints).length" class="notice">Vorschläge aus dem PDF-Text. Bitte alle Werte am Original prüfen.</p>
-        <LoadingState v-if="busy" :label="progress" detail="Bereits geprüfte Originale werden wiederverwendet. Falls erforderlich, wird die technische Prüfung aktualisiert." />
-        <p v-if="error" ref="editorError" class="error-box" role="alert" tabindex="-1">{{ error }}</p>
+      <section v-if="selected" ref="editor" class="editor" tabindex="-1">
+        <RechnungenIntakeHeader
+          :key="selected.id" ref="intakeHeader" v-model="duplicates.decision" :state="headerState"
+          :current="invoice" :progress="busy ? progress : ''"
+          @back="selected = null; perform(load)" @focus="focusField" @retry="duplicates.refresh"
+          @rules="perform(loadRequirements, 'Erfassungsregeln werden geladen …')"
+          @ignore="openIgnore" @request="requestClarification">
+          <template #context="{ close }">
+            <InboxMailText :key="selected.version" toolbar :document-id="selected.id" @open="close()" @sender="mailSender = $event" />
+          </template>
+        </RechnungenIntakeHeader>
         <fieldset class="editor-fields" :disabled="busy" :aria-busy="busy">
-        <p v-if="selected.duplicate_request" class="notice">
-          Klärung angefordert von {{ selected.duplicate_request.actor }} · {{ selected.duplicate_request.reason || 'Das Sekretariat oder die Kasse prüft diesen Eingang.' }}
-        </p>
-        <RechnungenDuplicateNotice
-          v-if="!correction && !selected.incoming_cancellation_id" v-model="duplicates.decision"
-          :report="preview && !duplicates.pending ? duplicates.report : selected.duplicate_check"
-          :documents="preview && !duplicates.pending ? duplicates.documents : selected.duplicate_documents"
-          :current="invoice" :pending="duplicates.pending" :failed="duplicates.failed" :can-ignore="canManage"
-          :can-request="!!preview && !selected.duplicate_request" @refresh="duplicates.refresh" @ignore="openIgnore" @request="requestClarification" />
-        <InboxAttachmentBundle v-if="attachmentBundle && (attachmentBundle.originals.length > 1 || attachmentBundle.needs_review)" :bundle="attachmentBundle" :selected-id="selected.id" :disabled="busy" @select="selectSource" @resolve="resolveAttachments" />
-        <InboxMailText :key="selected.id + ':' + selected.version" :document-id="selected.id" @sender="mailSender = $event" />
-        <div v-if="!selected.error_code" class="mail-intake-layout">
-          <aside v-if="originalUrl" id="mail-original" class="mail-original"><h3>1. Original ansehen</h3><RechnungenOriginalPreview :url="originalUrl" :filename="selected.filename" :pdf="selected.media_type === 'application/pdf'" /></aside>
-          <div id="mail-data" class="mail-fields"><h3>2. Angaben &amp; Budget prüfen</h3>
-          <div v-if="Object.keys(fieldErrors).length" ref="errorSummary" tabindex="-1" class="error-box" role="alert"><strong>Bitte folgende Angaben korrigieren:</strong><ul><li v-for="(message, field) in fieldErrors" :key="field"><a :href="'#mail-' + field" @click.prevent="focusField(field)">{{ message }}</a></li></ul></div>
+        <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+        <div class="mail-intake-layout">
+          <aside id="mail-original" class="mail-original surface-card card" tabindex="-1">
+            <details
+              v-if="attachmentBundle && (attachmentBundle.originals.length > 1 || attachmentBundle.needs_review)"
+              :key="selected.id" ref="attachments" class="mail-attachments">
+              <summary id="mail-attachments">
+                <h2 class="section-title">1. Belegoriginal</h2>
+                <span :class="{ pending: attachmentBundle.needs_review }">
+                  {{ attachmentBundle.needs_review ? 'Anhänge zuordnen' : attachmentBundle.originals.length + ' Anhänge' }}
+                  <AppIcon name="chevron" />
+                </span>
+              </summary>
+              <InboxAttachmentBundle
+                :bundle="attachmentBundle" :selected-id="selected.id" :disabled="busy"
+                @select="selectSource" @resolve="resolveAttachments" />
+            </details>
+            <h2 v-else class="section-title">1. Belegoriginal</h2>
+            <RechnungenOriginalPreview
+              v-if="originalUrl" :url="originalUrl" :filename="selected.filename"
+              :pdf="selected.media_type === 'application/pdf'" :structured="preview?.structured" />
+            <strong v-else class="unavailable">{{ selected.filename }}</strong>
+            <RechnungenInvoicePositionTable v-if="xmlOnly" class="original-positions" :metadata="preview?.metadata || {}" show-totals />
+          </aside>
+          <div v-if="!selected.error_code" id="mail-data" class="mail-fields surface-card card" tabindex="-1">
+          <div class="fields-heading"><h2 class="section-title">2. Angaben &amp; Budget prüfen</h2><span v-if="requirements">* Pflichtfeld</span></div>
           <div class="budget-assignment">
             <p v-if="selected.rule_conflict" class="rule-conflict">Mehrere Regeln verweisen auf unterschiedliche Budgets. Bitte das richtige Budget auswählen und die Zuordnungsregeln prüfen.</p>
-            <BudgetChoice v-if="canManage || !selected.budget_id" id="mail-budget_id" v-model="budgetId" :income="kind === 'credit'" :label="multipleBudgets ? 'Standardbudget' : 'Budget'" required @update:model-value="reviewed = false" />
+            <BudgetChoice v-if="canManage || !selected.budget_id" id="mail-budget_id" v-model="budgetId" :income="kind === 'credit'" :label="multipleBudgets ? 'Standardbudget' : 'Budget'" required @update:model-value="delete fieldErrors.budget_id; reviewed = false" />
             <div v-else class="current-budget"><AppIcon name="wallet" /><div><span>{{ multipleBudgets ? 'Standardbudget' : 'Budget' }} · zuständiges Referat</span><strong>{{ selected.budget_name || '#' + selected.budget_id }}</strong></div></div>
             <BudgetReassignment v-if="selected.can_reassign" :key="selected.id + ':' + selected.version" :document-id="selected.id" :budget-id="selected.budget_id" :version="selected.version" :label="canManage ? 'An anderes Referat übergeben' : 'Budget ändern'" @done="assignmentDone" />
             <InboxRuleFromInvoice
@@ -98,11 +113,19 @@
             v-if="preview && !selected.incoming_cancellation_id" :model-value="kind" :allow-reference="kindRules.allowReference"
             :fixed="kindRules.fixed" :allow-standalone="kindRules.allowStandalone" @update:model-value="changeKind" />
           <RechnungenIncomingCancellationIntake v-if="correction || selected.incoming_cancellation_id" :key="selected.id" :document-id="selected.id" :version="selected.version" :budget-id="selected.budget_id" :existing-case-id="selected.incoming_cancellation_id" :disabled="attachmentBundle?.needs_review" @changed="menu.refresh" />
-          <p v-if="requirements" class="subtle">* Pflichtfeld<span v-if="preview?.structured"> · Kerndaten aus dem geprüften Original</span></p>
-          <RechnungenInvoiceDocumentPreview v-if="preview?.metadata?.posten?.length" :metadata="preview.metadata" :report="preview.pruefbericht" positions-only />
-          <p v-else-if="preview" class="subtle">Keine ausgelesenen Positionen. Bitte im Original prüfen.</p>
+          <RechnungenInvoiceDocumentPreview
+            v-if="(!xmlOnly && preview?.metadata?.posten?.length) || preview?.metadata?.skontostaffeln?.length"
+            :metadata="preview.metadata" :report="preview.pruefbericht" positions-only :hide-positions="xmlOnly" />
+          <p v-else-if="preview && !xmlOnly" class="subtle">Keine ausgelesenen Positionen. Bitte im Original prüfen.</p>
           <form v-if="preview && !correction && !selected.incoming_cancellation_id" class="invoice-form" novalidate @submit.prevent="convert">
-            <label v-for="field in inputFields" :key="field.key" class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>
+            <template v-for="field in inputFields" :key="field.key">
+              <RechnungenIncomingDiscount
+                v-if="field.key === 'due_date' && canEnterDiscount" v-model="discount" v-model:due="invoice.due_date"
+                prefix="mail-" :form="invoice" :errors="fieldErrors" :required="required(field.key)"
+                @update:model-value="reviewed = false; delete fieldErrors.manual_discount"
+                @update:due="reviewed = false; delete fieldErrors.due_date" />
+              <label v-else class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="payable.input(field.key); reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>
+            </template>
             <RechnungenIncomingCorrections class="wide" :corrections="sourceCorrections" />
             <div id="mail-budget_distribution" class="wide" tabindex="-1">
               <label class="check"><input v-model="multipleBudgets" type="checkbox" @change="distributionChanged"> Mehrere Budgets</label>
@@ -113,15 +136,17 @@
               />
             </div>
             <RechnungenIncomingPaymentChoice v-if="kind !== 'credit'" v-model="paymentMethod" class="wide" :hint="preview.direct_debit_hint" @update:model-value="reviewed = false" />
-            <label v-if="!preview.structured" class="form-field wide">Grundlage der manuellen Prüfung *<textarea id="mail-review_reason" v-model="reviewReason" :aria-invalid="!!fieldErrors.review_reason" required minlength="10" maxlength="2000" rows="3" /></label>
-            <h3 id="mail-confirm" class="wide">3. Zur Freigabe erfassen</h3>
-            <p v-if="duplicates.blocked && !duplicates.pending" class="wide error-box">Bitte zuerst den Dublettenhinweis oben prüfen.</p>
-            <label class="check wide"><input id="mail-reviewed" v-model="reviewed" :aria-invalid="!!fieldErrors.reviewed" type="checkbox" required> Ich habe die Angaben mit dem Original abgeglichen und auf eine doppelte Erfassung geprüft.</label>
-            <button class="primary-button wide" :disabled="busy || awaitingClarification || duplicates.blocked || !requirements || attachmentBundle?.needs_review">{{ busy ? 'Rechnung wird verarbeitet …' : kind === 'credit' ? 'Gutschrift zur Freigabe erfassen' : 'Rechnung erfassen & zur Freigabe geben' }}</button>
+            <label v-if="!preview.structured" class="form-field wide">Grundlage der manuellen Prüfung *<textarea id="mail-review_reason" v-model="reviewReason" :aria-invalid="!!fieldErrors.review_reason" required minlength="10" maxlength="2000" rows="3" @input="delete fieldErrors.review_reason" /></label>
+            <h3 id="mail-confirm" class="wide" tabindex="-1">3. Zur Freigabe erfassen</h3>
+            <label class="check wide"><input id="mail-reviewed" v-model="reviewed" :aria-invalid="!!fieldErrors.reviewed" type="checkbox" required @change="delete fieldErrors.reviewed"> Ich habe die Angaben mit dem Original abgeglichen und auf eine doppelte Erfassung geprüft.</label>
+            <div class="wide save-actions">
+              <RechnungenIntakeAlerts :state="headerState" before-save @activate="intakeHeader?.activate($event)" />
+              <button class="primary-button" :aria-busy="duplicates.pending" :disabled="busy || awaitingClarification || duplicates.blocked || !requirements || attachmentBundle?.needs_review">{{ busy ? 'Rechnung wird verarbeitet …' : kind === 'credit' ? 'Gutschrift zur Freigabe erfassen' : 'Rechnung erfassen & zur Freigabe geben' }}</button>
+            </div>
           </form>
           </div>
         </div>
-        <details v-if="canManage" :key="selected.id" ref="ignoreOptions" class="ignore-options" :open="!!duplicateReason || customReason !== null">
+        <details v-if="canManage" :key="selected.id" ref="ignoreOptions" class="ignore-options surface-card" :open="!!duplicateReason || customReason !== null">
           <summary>{{ duplicateReason ? 'Dublette zurückstellen' : 'Keine Rechnung / Dublette? Vorgang zurückstellen' }}</summary>
           <form class="ignore-form" @submit.prevent="ignore">
             <p class="subtle">Der Eingang bleibt mit Begründung unter „Alle Vorgänge“ erhalten.</p>
@@ -170,10 +195,12 @@ import { ibanError, intakeLabels } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
 import type { DocumentValidationReport } from '~/types/documentValidation';
 import { duplicateInput, suggestedDuplicateReason } from '~/utils/invoiceDuplicates';
+import { discountDrafts, discountSchedule } from '~/utils/manualDiscount';
+import type { IntakeHeaderHandle, IntakeStatus } from '~/utils/intakeMessages';
 import { originalLabel, type InboxDocument as Document, type InboxBundle } from '~/types/inboxBundle';
 definePageMeta({ middleware: ['auth'] });
 
-interface Preview { pdf_hints?: Record<string, string>; metadata?: import('~/utils/inboxPreview').InboxMetadata; direct_debit_hint?: string | null; suggested: Record<string, unknown>; structured: boolean; document_type?: string; pruefbericht: DocumentValidationReport }
+interface Preview { plain_pdf?: boolean; pdf_hints?: Record<string, string>; metadata?: import('~/utils/inboxPreview').InboxMetadata; direct_debit_hint?: string | null; suggested: Record<string, unknown>; structured: boolean; document_type?: string; pruefbericht: DocumentValidationReport }
 interface MailboxAction { target: string; state: string; error_code?: string; paused: boolean }
 interface Message { id: string; subject: string; sender: string | null; status: string; error_code: string | null; imported_at: string; preview_text?: string; version: number; can_dispose?: boolean; disposition_reason?: string; mailbox_action?: MailboxAction }
 const mailSender = ref<string | null>(null);
@@ -181,17 +208,24 @@ const { can } = useAccess(); const canManage = computed(() => can('inbox.manage'
 const menu = useNavigationUpdates();
 const route = useRoute();
 const documentId = computed(() => typeof route.query.document === 'string' ? route.query.document : undefined);
-const { requirements, fieldErrors, loadRequirements, required, validate, apiError } = useIncomingRequirements();
-const originalUrl = ref(''); const errorSummary = ref<HTMLElement>();
-const editorError = ref<HTMLElement>();
-function focusField(field: string) { window.document.getElementById('mail-' + field)?.focus(); }
-async function showErrors() { await nextTick(); errorSummary.value?.focus(); errorSummary.value?.scrollIntoView({ block: 'nearest' }); }
+const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements();
+const originalUrl = ref('');
+const intakeHeader = ref<IntakeHeaderHandle>();
+const attachments = ref<HTMLDetailsElement>();
+const sessionExpired = ref(false);
+function focusField(field: string) {
+  if (field === 'attachments' && attachments.value) attachments.value.open = true;
+  const section = window.document.getElementById('mail-' + field);
+  const target = section?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)') ?? section;
+  const jump = ['original', 'data', 'confirm', 'attachments'].includes(field);
+  const focus = jump ? section : target;
+  focus?.focus({ preventScroll: true });
+  focus?.scrollIntoView({ block: jump ? 'start' : 'center' });
+}
+async function showErrors() { await nextTick(); intakeHeader.value?.showErrors(); }
 function clearOriginal() { if (originalUrl.value) URL.revokeObjectURL(originalUrl.value); originalUrl.value = ''; }
 function checkField(field: string) {
-  if (field === 'amount' && kind.value === 'credit' && !invoice.payment_amount && !preview.value?.structured) {
-    invoice.payment_amount = invoice.amount;
-    delete fieldErrors.value.payment_amount;
-  }
+  if (field === 'payment_amount') payable.sync();
   if (field !== 'iban') return;
   const issue = ibanError(invoice.iban);
   if (issue) fieldErrors.value.iban = issue;
@@ -219,19 +253,49 @@ const activity = useActivity(); const progress = ref('');
 let operation: ReturnType<typeof activity.begin> | undefined;
 let previewRequest: AbortController | undefined;
 function setProgress(label: string) { progress.value = label; operation?.update(label); }
-const emptyInvoice = () => ({ invoice_number: '', supplier_name: '', description: '', amount: '', currency: 'EUR', iban: '', vat_id: '', invoice_date: '', due_date: '', payment_amount: '', notes: '' });
+const emptyInvoice = () => ({ invoice_number: '', supplier_name: '', description: '', amount: '', currency: 'EUR', iban: '', invoice_date: '', due_date: '', payment_amount: '', vat_id: '', notes: '' });
 const invoice = reactive(emptyInvoice());
+const payable = linkPayable(invoice);
 const inputFields = (Object.keys(emptyInvoice()) as (keyof typeof invoice)[]).map(key => ({ key, label: intakeLabels[key], type: ['invoice_date', 'due_date'].includes(key) ? 'date' : 'text', decimal: ['amount', 'payment_amount'].includes(key), max: key === 'vat_id' ? 50 : key === 'notes' ? 5000 : key === 'description' ? 500 : key === 'supplier_name' ? 255 : key === 'currency' ? 3 : 100 }));
 const preview = ref<Preview | null>(null); const reviewReason = ref('');
 const paymentMethod = ref<'transfer' | 'direct_debit'>('transfer');
 const sourceCorrections = computed(() => incomingCorrections(preview.value?.suggested || {}, invoice));
 const kind = ref<IncomingKind>('invoice');
+const canEnterDiscount = computed(() => kind.value === 'invoice' && !!preview.value?.plain_pdf);
+const discount = ref(discountDrafts());
 const kindRules = computed(() => incomingKind(preview.value));
 const correction = computed(() => kind.value === 'correction');
+const xmlOnly = computed(() => !!originalUrl.value && !!preview.value && !correction.value && !selected.value?.incoming_cancellation_id &&
+  selected.value?.source_kind === 'xml' && selected.value.media_type !== 'application/pdf' &&
+  attachmentBundle.value?.originals.length === 1 && !attachmentBundle.value.needs_review);
 const duplicateRequests = ref<{ id?: string; invoice_number?: string; document_id?: string; filename?: string }[]>([]);
 const awaitingClarification = computed(() => selected.value?.duplicate_request && !selected.value.duplicate_request.can_resolve);
 const duplicates = useDuplicateCheck(() => selected.value && preview.value && !correction.value && !selected.value.incoming_cancellation_id
   ? duplicateInput({ ...preview.value.suggested, ...invoice }, preview.value, { document_id: selected.value.id }) : null);
+const headerState = computed<IntakeStatus>(() => {
+  const doc = selected.value;
+  const regular = !correction.value && !doc?.incoming_cancellation_id;
+  const check = preview.value ? duplicates : {
+    pending: false, failed: false, blocked: !!doc?.duplicate_check?.blocked,
+    report: doc?.duplicate_check ?? null, documents: doc?.duplicate_documents ?? [],
+  };
+  return {
+    inbox: {
+      hasOriginal: !!originalUrl.value, hasForm: !!preview.value && regular, structured: preview.value?.structured,
+      canIgnore: canManage.value, canRequest: !!preview.value && !doc?.duplicate_request,
+      request: doc?.duplicate_request, needsReview: attachmentBundle.value?.needs_review,
+    },
+    validation: preview.value?.pruefbericht,
+    pdfSuggestions: !!Object.keys(preview.value?.pdf_hints || {}).length,
+    version: requirements.value?.version_number,
+    missingRules: regular && !!preview.value && !requirements.value && !busy.value,
+    duplicate: regular ? check : undefined,
+    fields: regular ? fieldErrors.value : {},
+    error: error.value || (doc?.error_code ? errorLabel(doc.error_code) : ''),
+    sessionExpired: sessionExpired.value || duplicates.sessionExpired,
+    budgetConflict: !!doc?.rule_conflict && !budgetId.value && !doc.error_code,
+  };
+});
 const duplicateReason = computed(() => {
   if (!canManage.value || !selected.value || !preview.value || correction.value || selected.value.incoming_cancellation_id ||
       attachmentBundle.value?.needs_review || duplicates.pending || duplicates.failed || duplicates.decision) return '';
@@ -250,6 +314,8 @@ function openIgnore() {
   ignoreOptions.value.scrollIntoView({ block: 'center' });
 }
 function changeKind(next: IncomingKind) {
+  discount.value = discountDrafts();
+  delete fieldErrors.value.manual_discount;
   const before = intakeDescription(invoice.supplier_name, kind.value === 'credit');
   kind.value = next;
   reviewed.value = false;
@@ -293,15 +359,15 @@ function moveLabel(action: MailboxAction) {
 }
 async function perform(work: () => Promise<void>, label = 'Posteingang wird aktualisiert …') {
   if (busy.value) return;
-  busy.value = true; error.value = ''; notice.value = '';
+  busy.value = true; error.value = ''; notice.value = ''; sessionExpired.value = false;
   progress.value = label; operation = activity.begin(label);
   try { await work(); } catch (e) {
     error.value = apiError(e);
+    sessionExpired.value = (e as { status?: number }).status === 401;
     if ((e as { status?: number }).status === 409 && selected.value) duplicates.refresh();
-    if (Object.keys(fieldErrors.value).length) await showErrors();
-    else if (selected.value) { await nextTick(); editorError.value?.focus(); editorError.value?.scrollIntoView({ block: 'nearest' }); }
   }
   finally { operation.finish(); operation = undefined; busy.value = false; }
+  if (selected.value && (error.value || selected.value.error_code)) await showErrors();
 }
 async function loadReturned() { const result = await $fetch<{ items: typeof returned.value; total: number }>(base + '/unassigned-invoices', { query: { skip: returnedSkip.value } }); returned.value = result.items; returnedTotal.value = result.total; }
 async function load() {
@@ -322,13 +388,14 @@ async function load() {
 }
 async function open(doc: Document, keepSource = false) {
   if (busy.value) return;
-  clearOriginal(); fieldErrors.value = {}; attachmentBundle.value = null;
+  clearOriginal(); fieldErrors.value = {}; requirements.value = null; attachmentBundle.value = null; mailSender.value = null;
   selected.value = doc; budgetId.value = doc.budget_id; reviewed.value = false; customReason.value = null; reviewReason.value = ''; preview.value = null; kind.value = 'invoice';
   multipleBudgets.value = false;
   budgetDistribution.value = [];
   Object.assign(invoice, emptyInvoice());
+  discount.value = discountDrafts();
   await perform(async () => {
-    await nextTick(); editor.value?.focus(); editor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    await nextTick(); editor.value?.focus({ preventScroll: true }); editor.value?.scrollIntoView({ block: 'start' });
     if (doc.error_code) return;
     const bundle = keepSource
       ? await $fetch<InboxBundle>(base + '/documents/' + doc.id + '/bundle')
@@ -347,12 +414,16 @@ async function open(doc: Document, keepSource = false) {
           for (const key of Object.keys(invoice) as (keyof typeof invoice)[]) {
             if (result.suggested[key] != null) invoice[key] = String(result.suggested[key]);
           }
+          payable.initialize();
           invoice.description = intakeDescription(invoice.supplier_name, kind.value === 'credit');
         }),
       $fetch<Blob>(base + '/documents/' + doc.id + '/file', { responseType: 'blob', signal })
         .then(blob => { if (!signal.aborted) originalUrl.value = URL.createObjectURL(new Blob([blob], { type: doc.media_type })); }),
     ]);
-    for (const result of results) if (result.status === 'rejected') { preview.value = null; throw result.reason; }
+    // Keep an otherwise valid preview available when only the rules need a retry.
+    const failure = results.slice(1).find(result => result.status === 'rejected');
+    if (failure) { preview.value = null; throw failure.reason; }
+    if (results[0]?.status === 'rejected') throw results[0].reason;
   }, 'Rechnungsdaten und Original werden geladen …');
 }
 async function selectSource(id: string) {
@@ -399,7 +470,11 @@ function requestClarification(reason: string) {
 async function convert() {
   if (busy.value || awaitingClarification.value || duplicates.blocked) return;
   if (attachmentBundle.value?.needs_review) { error.value = 'Bitte zuerst die weiteren Anhänge zuordnen.'; return; }
-  if (!preview.value || !validate({ ...invoice, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured)) { await showErrors(); return; }
+  if (!preview.value) return;
+  const terms = canEnterDiscount.value ? discountSchedule(discount.value, invoice) : null;
+  const valid = validate({ ...invoice, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured);
+  if (terms?.error) fieldErrors.value.manual_discount = terms.error;
+  if (!valid || terms?.error) { await showErrors(); return; }
   if (multipleBudgets.value) {
     const issue = distributionError(budgetDistribution.value, invoice.amount);
     if (issue) {
@@ -410,7 +485,7 @@ async function convert() {
   }
   return perform(async () => {
   const result = await $fetch<{ invoice_id: string }>(base + '/documents/' + selected.value!.id + '/invoice', { method: 'POST', timeout: 130000, retry: 0,
-    body: { version: selected.value!.version, duplicate_decision: duplicates.decision, is_supplier_credit: kind.value === 'credit', reviewed: reviewed.value, review_reason: reviewReason.value || null, invoice: { ...preview.value?.suggested, ...invoice,
+    body: { version: selected.value!.version, manual_discount: terms?.value ?? null, duplicate_decision: duplicates.decision, is_supplier_credit: kind.value === 'credit', reviewed: reviewed.value, review_reason: reviewReason.value || null, invoice: { ...preview.value?.suggested, ...invoice,
     amount: invoice.amount.replace(',', '.'), currency: invoice.currency.toUpperCase(), iban: invoice.iban || null, vat_id: invoice.vat_id.trim() || null, payment_amount: invoice.payment_amount ? invoice.payment_amount.replace(',', '.') : null, notes: invoice.notes || null,
     invoice_date: invoice.invoice_date ? invoice.invoice_date + 'T00:00:00' : null, due_date: invoice.due_date ? invoice.due_date + 'T00:00:00' : null,
     budget_id: budgetId.value, is_outgoing: false, payment_method: kind.value === 'credit' ? 'transfer' : paymentMethod.value, extraction_source: 'mailbox_reviewed',
@@ -438,15 +513,40 @@ onBeforeUnmount(() => { previewRequest?.abort(); clearOriginal(); });
 onMounted(() => perform(load));
 </script>
 <style scoped>
+.inbox-page.editing { padding-top:20px; }
+.editor { scroll-margin-top:20px; --jump-gap:90px; }
+.editor:focus { outline:none; }
+.editor-fields { border:0; padding:0; margin:14px 0 0; min-width:0; }
+.editor-fields :is(input,textarea,select,button,summary,[tabindex]) { scroll-margin-top:var(--jump-gap); }
+.mail-intake-layout { display:grid; gap:14px; align-items:start; }
+.original-positions { margin-top:18px; }
+.save-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.mail-intake-layout .card { padding:clamp(18px,3vw,30px); margin:0; }
+.fields-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; justify-content:space-between; }
+.fields-heading span { font-size:12px; color:var(--muted); }
+.fields-heading,.mail-original h2 { margin-bottom:16px; }
+.mail-attachments { container-type:inline-size; margin-bottom:16px; }
+.mail-attachments summary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:0; min-height:32px; }
+.mail-attachments summary::-webkit-details-marker { display:none; }
+.mail-attachments summary h2 { margin:0; }
+.mail-attachments summary span { display:inline-flex; align-items:center; gap:6px; color:var(--accent-text); font-size:13px; }
+.mail-attachments summary span.pending { color:var(--warning-text); }
+.mail-attachments svg { width:16px; height:16px; }
+.mail-attachments[open] svg { transform:rotate(180deg); }
+.unavailable { overflow-wrap:anywhere; }
+@media(min-width:1200px) {
+  .mail-intake-layout { grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }
+  .mail-original { position:sticky; top:82px; max-height:calc(100vh - 102px); overflow:auto; }
+}
+@media(max-width:1199px) { .editor { --jump-gap:142px; } }
+@media(max-width:767px) { .editor { scroll-margin-top:85px; --jump-gap:216px; } }
 .rule-conflict { color:var(--warning-text); background:var(--warning-bg); padding:12px; border-radius:8px; }
-.intake-validation{margin-bottom:20px}.editor-fields :deep(.mail-text){padding:0 14px;margin:12px 0 20px}.editor-fields :deep(.mail-text>summary){min-height:44px;padding:12px 0}.budget-assignment{padding:16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:12px;margin-bottom:20px}.current-budget{display:flex;align-items:center;gap:12px}.current-budget>svg{width:22px;height:22px;color:var(--muted);flex-shrink:0}.current-budget>div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.current-budget span{font-size:.75rem;color:var(--muted)}.current-budget strong{font-size:.9rem;line-height:1.5}.budget-assignment :deep(.routing){margin-bottom:0}
+.budget-assignment{padding:16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:12px;margin-bottom:20px}.current-budget{display:flex;align-items:center;gap:12px}.current-budget>svg{width:22px;height:22px;color:var(--muted);flex-shrink:0}.current-budget>div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.current-budget span{font-size:.75rem;color:var(--muted)}.current-budget strong{font-size:.9rem;line-height:1.5}.budget-assignment :deep(.routing){margin-bottom:0}
 
-.mail-list{display:grid;gap:20px}.mail-case{overflow:hidden}.mail-case-heading{display:flex;gap:16px;padding:24px;align-items:start;background:var(--surface-subtle);border-bottom:1px solid var(--line)}.mail-case-heading>div{min-width:0;flex:1}.mail-case-heading h2{font-size:1.15rem;font-weight:700;margin:6px 0;overflow-wrap:anywhere}.mail-icon{display:grid;place-items:center;width:42px;height:42px;background:var(--surface);border:1px solid var(--line);border-radius:12px;flex-shrink:0}.mail-icon svg{width:22px;height:22px}.mail-document{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 24px}.mail-entry+.mail-entry{border-top:1px solid var(--line)}.document-info{min-width:0;flex:1}.document-info strong{overflow-wrap:anywhere}.document-info p{margin-top:6px;line-height:1.5}.mail-hint{margin:16px 24px 0;padding:12px;border-left:3px solid var(--accent-line);font-size:.85rem;line-height:1.6;color:var(--muted)}.text-link{color:var(--accent-text);font-size:.85rem;padding:10px 0;text-decoration:underline;background:none;border:0;cursor:pointer}.mail-context-link{margin:0 24px 14px}.intake-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));list-style:none;padding:0;margin:0 0 24px;gap:12px}.intake-steps a{height:100%;display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 10px;padding:16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:10px;color:inherit;text-decoration:none}.intake-steps span{grid-row:span 2;width:30px;height:30px;border-radius:50%;background:var(--surface);color:var(--accent-text);display:grid;place-items:center;font-weight:700}.intake-steps strong{font-size:.85rem}.intake-steps small{font-size:.75rem;color:var(--muted);line-height:1.5}.mail-fields>h3,.mail-original>h3{margin:0 0 16px}.mail-fields>div.invoice-document-preview{margin:20px 0;padding:18px;background:var(--surface-subtle);border-radius:10px}.ignore-options{margin-top:24px;border-top:1px solid var(--line)}summary{cursor:pointer;padding:14px 0;min-height:44px;font-size:.85rem;font-weight:600}#mail-original,#mail-data,#mail-confirm{scroll-margin-top:90px}@media(max-width:800px){.intake-steps{gap:6px}.intake-steps a{display:flex;flex-direction:column;padding:10px;gap:8px}.intake-steps small{display:none}.intake-steps strong{font-size:.75rem}.intake-steps span{width:26px;height:26px}.mail-document{align-items:stretch;flex-direction:column;gap:12px}.mail-case-heading{padding:18px}.mail-case-heading .badge{display:none}.mail-document{padding:18px}.mail-icon{display:none}}
+.mail-list{display:grid;gap:20px}.mail-case{overflow:hidden}.mail-case-heading{display:flex;gap:16px;padding:24px;align-items:start;background:var(--surface-subtle);border-bottom:1px solid var(--line)}.mail-case-heading>div{min-width:0;flex:1}.mail-case-heading h2{font-size:1.15rem;font-weight:700;margin:6px 0;overflow-wrap:anywhere}.mail-icon{display:grid;place-items:center;width:42px;height:42px;background:var(--surface);border:1px solid var(--line);border-radius:12px;flex-shrink:0}.mail-icon svg{width:22px;height:22px}.mail-document{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 24px}.mail-entry+.mail-entry{border-top:1px solid var(--line)}.document-info{min-width:0;flex:1}.document-info strong{overflow-wrap:anywhere}.document-info p{margin-top:6px;line-height:1.5}.mail-hint{margin:16px 24px 0;padding:12px;border-left:3px solid var(--accent-line);font-size:.85rem;line-height:1.6;color:var(--muted)}.text-link{color:var(--accent-text);font-size:.85rem;padding:10px 0;text-decoration:underline;background:none;border:0;cursor:pointer}.mail-context-link{margin:0 24px 14px}.mail-fields>div.invoice-document-preview{margin:20px 0;padding:18px;background:var(--surface-subtle);border-radius:10px}.ignore-options{margin-top:14px;padding:4px clamp(18px,3vw,30px)}.ignore-options[open]{padding-bottom:22px}summary{cursor:pointer;padding:14px 0;min-height:44px;font-size:.85rem;font-weight:600}@media(max-width:800px){.mail-document{align-items:stretch;flex-direction:column;gap:12px}.mail-case-heading{padding:18px}.mail-case-heading .badge{display:none}.mail-document{padding:18px}.mail-icon{display:none}}
 
-.bundle-summary { display:flex; flex-wrap:wrap; gap:8px 18px; padding:14px 16px; border:1px solid var(--accent-line); border-radius:10px; background:var(--surface-subtle); font-size:.86rem; }.bundle-summary span { color:var(--muted); }.bundle-pending { font-size:.85rem; line-height:1.6; padding:12px 16px; border-left:3px solid var(--accent); background:var(--surface-subtle); }
-.editor-fields { border: 0; padding: 0; margin: 0; min-width: 0; }.editor > .loading-feedback { margin-bottom: 20px; }
 .mail-fields, .mail-original { min-width: 0; }.field-error { color: var(--danger-text); font-size: 13px; line-height: 1.5; }[aria-invalid=true] { border-color: var(--danger-line); }.error-box ul { padding-left: 22px; line-height: 1.8; }.error-box a { text-decoration: underline; }
-@media(min-width:1200px) { .mail-intake-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }.mail-original { position: sticky; top: 20px; } }.card, .item { padding: clamp(18px, 3vw, 28px); margin-bottom: 18px; }.item h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
+.card, .item { padding: clamp(18px, 3vw, 28px); margin-bottom: 18px; }.item h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
 .inbox-bar { container-type:inline-size; display:flex; flex-wrap:wrap; row-gap:12px; margin-block:14px 22px; }
 .inbox-views { flex:1; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); }
 .inbox-tabs { display:flex; gap:20px; align-self:stretch; }
@@ -472,8 +572,8 @@ onMounted(() => perform(load));
 .item-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; }.item-heading > div { min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }.item .actions { margin-top: 18px; }
 .invoice-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }.wide { grid-column: 1 / -1; }.check { display: flex; gap: 10px; align-items: start; line-height: 1.5; }.check input { margin-top: 5px; }
-.editor { border: 2px solid var(--accent-line); scroll-margin-top: 24px; }.editor .item-heading { margin-bottom: 20px; }.editor p { margin: 12px 0; line-height: 1.6; }.assign { margin-top: 12px; }.editor h3 { margin-top: 24px; font-weight: 700; }.ignore-form { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 12px; }.ignore-form button { margin-top: 12px; }
+.editor p { margin: 12px 0; line-height: 1.6; }.assign { margin-top: 12px; }.editor h3 { margin-top: 24px; font-weight: 700; }.ignore-form { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 12px; }.ignore-form button { margin-top: 12px; }
 .notice { padding: 16px; border-radius: 10px; background: var(--surface-subtle); color: var(--success-text); }.pagination { justify-content: center; margin: 24px 0; }
 .mail-dialog { width: min(760px, calc(100vw - 28px)); max-height: 85dvh; padding: 24px; border: 0; border-radius: 14px; }.mail-dialog::backdrop { background: #17202eb0; }.mail-dialog h2 { overflow-wrap: anywhere; }.mail-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: var(--surface-subtle); padding: 16px; border-radius: 8px; max-height: 45dvh; overflow: auto; }
-@media (max-width: 640px) { .invoice-form { grid-template-columns: minmax(0, 1fr); }.editor { scroll-margin-top: 85px; }.actions > * { flex: 1 1 auto; }.item-heading { flex-wrap: wrap; }.mail-dialog { padding: 18px; } }
+@media (max-width: 640px) { .invoice-form { grid-template-columns: minmax(0, 1fr); }.actions > * { flex: 1 1 auto; }.item-heading { flex-wrap: wrap; }.mail-dialog { padding: 18px; } }
 </style>

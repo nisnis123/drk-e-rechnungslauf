@@ -353,7 +353,8 @@ tbody .plan{padding-inline:3px;width:10%}
 tbody input,.org button{background:transparent;width:100%;min-width:92px;padding:8px 5px;text-overflow:ellipsis;border:1px solid transparent;border-radius:6px;color:inherit;text-align:right;font-size:13px;font-weight:600;box-shadow:none}
 tbody input.name{min-width:122px;text-align:left;color:var(--heading)}td small{display:block;color:var(--muted);padding:0 5px}
 tbody :is(input,button):enabled:hover{border-color:var(--field-border)}
-tbody input:focus{outline:2px solid #4388ff;background:var(--surface)}tbody input[aria-invalid=true]{outline:2px solid var(--danger-text)}
+tbody :is(input,button){outline-offset:-2px}
+tbody input:focus{outline:2px solid var(--accent-text);background:var(--surface)}tbody input[aria-invalid=true]{outline:2px solid var(--danger-text)}
 .org{width:16%}.org button{min-width:125px;display:flex;align-items:center;gap:4px;text-align:left;font-weight:500;color:var(--muted)}
 .org span{display:block;width:0;flex:1;overflow:hidden;text-overflow:ellipsis}.org svg{width:13px}
 .operation{width:38px;text-align:center;padding:3px}.operation button{padding:7px;color:var(--muted);border:1px solid transparent;border-radius:7px}

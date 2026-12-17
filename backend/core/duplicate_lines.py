@@ -21,7 +21,8 @@ def decimal_text(raw):
 def line_keys(metadata):
     keys = []
     for line in (metadata or {}).get('posten') or []:
-        label = ' '.join(re.findall(r'\w+', normalized(line.get('beschreibung'))))
+        # Keep IDs comparable to older imports which only stored BT-153.
+        label = ' '.join(re.findall(r'\w+', normalized(line.get('artikelname') or line.get('beschreibung'))))
         if not label:
             continue
         parts = [label, normalized(line.get('einheit')), normalized(line.get('steuerkategorie'))]

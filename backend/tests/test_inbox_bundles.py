@@ -154,6 +154,24 @@ class BundleTests(TestCase):
                              {'original': 'Example Supplier', 'value': 'Corrected Supplier'})
             self.assertEqual(invoice.document_data['mailbox_source_id'], doc['id'])
 
+    def test_manual_pdf_discount_on_separate_inbox_invoice(self):
+        self.seed(extras=1)
+        key = self.ids['extra0.pdf']
+        self.assertEqual(self.resolve({key: key}).status_code, 200)
+        doc = self.bundle('extra0.pdf')['document']
+        result = self.client.post(BASE + f'/documents/{key}/invoice', headers=self.origin, json={
+            'version': doc['version'], 'reviewed': True, 'review_reason': 'Original reviewed for the PDF test',
+            'manual_discount': {'percent': '2.5', 'deadline': '2026-10-30'},
+            'invoice': {'invoice_number': 'PDF-INBOX', 'invoice_date': '2026-10-20', 'supplier_name': 'Test GmbH',
+                        'description': 'PDF test', 'currency': 'EUR', 'amount': '120', 'budget_id': 1, 'is_outgoing': False}})
+        self.assertEqual(result.status_code, 201, result.text)
+        with self.sessions() as db:
+            invoice = db.get(Invoice, result.json()['invoice_id'])
+            self.assertEqual(invoice.document_data['mailbox_source_id'], key)
+            self.assertEqual(invoice.document_data['manual_discount']['percent'], '2.50')
+            self.assertEqual(invoice.discount_days, 10)
+            self.assertFalse(invoice.document_data['metadata'])
+
     def test_plain_pdfs_require_each_decision_and_preserve_separate_case(self):
         message = self.seed(extras=2)
         before = self.bundle()

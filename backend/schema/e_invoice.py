@@ -13,6 +13,8 @@ class RechnungsPostenMetadaten(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False, str_max_length=10000)
     positionsnummer: Optional[str] = Field(None, description="Positionsnummer.")
     beschreibung: Optional[str] = Field(None, description="Beschreibung des Artikels/Dienstleistung.")
+    artikelname: str | None = Field(None, description="Von der Beschreibung abweichender Artikelname (BT-153).")
+    artikelnummer: str | None = Field(None, description="Artikelnummer des Verkäufers (BT-155).")
     menge: Optional[float] = Field(None, description="Menge.")
     einheit: Optional[str] = Field(None, description="Einheit der Menge.")
     einzelpreis_netto: Optional[float] = Field(None, description="Nettopreis pro Einheit.")
@@ -25,6 +27,15 @@ class RechnungsPostenMetadaten(BaseModel):
 class RechnungsText(BaseModel):
     text: str = Field(max_length=10000)
     betreff_code: str | None = Field(None, max_length=10000)
+
+
+class Skontostaffel(BaseModel):
+    tage: int = Field(gt=0, le=9999)
+    prozent: str = Field(max_length=6)
+    basisbetrag: str | None = Field(None, max_length=19)
+    frist: date | None = None
+    abzug: str | None = Field(None, max_length=19)
+    zahlbetrag: str | None = Field(None, max_length=19)
 
 
 # Basisschema für die Rechnungsmetadaten
@@ -60,6 +71,7 @@ class RechnungsMetadaten(BaseModel):
     leistung_ende: Optional[date] = Field(None, description="Ende des Leistungszeitraums.")
     skonto_prozent: Optional[float] = Field(None, description="Skontoprozentsatz.")
     skonto_tage: Optional[int] = Field(None, description="Anzahl der Tage für Skonto.")
+    skontostaffeln: list[Skontostaffel] = Field(default_factory=list, max_length=400)
     zahlungsbedingung_text: Optional[str] = Field(None, description="Textuelle Beschreibung der Zahlungsbedingungen.")
     zahlbetrag: Optional[float] = Field(None, description="Zu zahlender Bruttobetrag (PayableAmount)")
     steuernummer: Optional[str] = Field(None, description="Steuernummer des Lieferanten.")

@@ -2,7 +2,7 @@ export const intakeLabels: Record<string, string> = {
   invoice_number: 'Rechnungsnummer', supplier_name: 'Lieferant', amount: 'Bruttobetrag',
   currency: 'Währung', invoice_date: 'Rechnungsdatum', due_date: 'Fällig am', iban: 'IBAN',
   vat_id: 'USt-IdNr. des Ausstellers', payment_amount: 'Zahlbetrag', description: 'Beschreibung', budget_id: 'Budget', notes: 'Interne Notiz',
-  reviewed: 'Prüfbestätigung', review_reason: 'Grundlage der manuellen Prüfung',
+  reviewed: 'Prüfbestätigung', review_reason: 'Grundlage der manuellen Prüfung', manual_discount: 'Skonto',
 };
 export function normalizeIban(value: string) { return value.replace(/[\s\u200b\u00ad]/gu, '').toUpperCase(); }
 export function ibanError(value: string): string {

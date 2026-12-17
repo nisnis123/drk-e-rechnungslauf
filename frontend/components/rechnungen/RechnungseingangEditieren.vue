@@ -46,9 +46,11 @@
   
         <!-- Form -->
         <form v-else class="p-5 space-y-6" @submit.prevent="handleSubmit">
-          <RechnungenDuplicateNotice
+          <RechnungenIntakeDuplicateNotice
             v-model="duplicates.decision" :report="duplicates.report" :documents="duplicates.documents"
-            :pending="duplicates.pending" :failed="duplicates.failed" @refresh="duplicates.refresh" />
+            :pending="duplicates.pending" :failed="duplicates.failed" @refresh="duplicates.refresh">
+            <span>* Pflichtfeld</span>
+          </RechnungenIntakeDuplicateNotice>
           <!-- E-Rechnung Info Banner wenn Daten extrahiert wurden -->
           <div
 v-if="invoiceData.extraction_source && invoiceData.extraction_source !== 'manual'"

@@ -11,6 +11,8 @@ button:not(:disabled),summary{cursor:pointer}
 button:disabled{cursor:not-allowed}
 a,button,input,select,textarea{outline-offset:4px}
 :focus-visible{outline:3px solid var(--accent-text)}
+/* Keep the focus indicator inside text fields, joined controls and dense table cells. */
+:where(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color]),select,textarea):focus-visible{outline-width:2px;outline-offset:-2px}
 img,video,canvas{max-width:100%}
 input,select,textarea{min-width:0}
 input:not([type=checkbox]):not([type=radio]),select,textarea{max-width:100%}

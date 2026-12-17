@@ -16,6 +16,18 @@ from models.mail_outbox import MailOutbox
 from core.mailbox_state import transport
 
 
+def smtp_address(value):
+    # Keep Unicode domains in the outbox and Graph. SMTP headers and envelope
+    # use IDNA, including when a message was queued before a runtime upgrade.
+    return validate_email(value, check_deliverability=False, allow_smtputf8=False).ascii_email
+
+
+def send_smtp_message(server, sender, recipients, message):
+    refused = server.sendmail(smtp_address(sender), [smtp_address(r) for r in recipients], message)
+    if refused:
+        raise RuntimeError("Nicht alle Empfänger haben die Nachricht angenommen.")
+
+
 def deliver_smtp(sender, recipients, message):
     if not settings.LOCAL_DEMO_MODE or not settings.MAIL_ENABLED:
         raise RuntimeError("Der Mailversand ist deaktiviert.")
@@ -24,9 +36,7 @@ def deliver_smtp(sender, recipients, message):
             server.starttls(context=ssl.create_default_context())
         if settings.SMTP_USER:
             server.login(settings.SMTP_USER, settings.SMTP_PASS)
-        refused = server.sendmail(sender, recipients, message)
-        if refused:
-            raise RuntimeError("Nicht alle Empfänger haben die Nachricht angenommen.")
+        send_smtp_message(server, sender, recipients, message)
 
 
 class Mail:
@@ -67,7 +77,7 @@ class Mail:
         self.attachments.append((filename, content))
 
     def build(self, sender=None, outbox_id=None):
-        sender = sender or settings.SENDER_EMAIL
+        sender = smtp_address(sender or settings.SENDER_EMAIL)
         recipients = {}
         for address in self.to_addrs + self.cc_addrs + self.bcc_addrs:
             recipients.setdefault(address.casefold(), address)
@@ -76,9 +86,9 @@ class Mail:
             raise RuntimeError("E-Mail wurde nicht versendet: Empfänger fehlt.")
         msg = EmailMessage(policy=SMTP)
         msg["From"] = sender
-        msg["To"] = ", ".join(self.to_addrs)
+        msg["To"] = ", ".join(map(smtp_address, self.to_addrs))
         if self.cc_addrs:
-            msg["Cc"] = ", ".join(self.cc_addrs)
+            msg["Cc"] = ", ".join(map(smtp_address, self.cc_addrs))
         msg["Subject"] = self.subject
         msg["Date"] = formatdate(localtime=False)
         domain = sender.split("@")[-1]

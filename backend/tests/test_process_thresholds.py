@@ -55,6 +55,18 @@ class ThresholdAdminTests(TestCase):
             self.assertEqual(result.status_code, 200, result.text)
             draft = result.json()
 
+    def test_admin_can_sign_a_nonnegative_waiver_cap(self):
+        version = self.create()
+        self.assertEqual(version['document']['waiver_limit_eur'], '50.00')
+        for bad in ['-1', '1e2', '1,00', '0.001', '', None, 50, True]:
+            response = self.save(version, {**version['document'], 'waiver_limit_eur': bad})
+            self.assertEqual(response.status_code, 422, response.text)
+        for limit in ['0', '20.01']:
+            version = self.save(version, {**version['document'], 'waiver_limit_eur': limit}).json()
+        self.callback(self.start(version))
+        signed = self.sign(version).json()
+        self.assertEqual(signed['attestation']['policy']['waiver_limit_eur'], '20.01')
+
     def test_thresholds_invalidate_reauth_are_signed_and_detect_tampering(self):
         version = self.create()
         self.callback(self.start(version))
@@ -86,7 +98,7 @@ class ThresholdAdminTests(TestCase):
 
     def test_historical_v3_signature_without_threshold_field_remains_valid(self):
         version = self.create()
-        old_document = {k: v for k, v in version['document'].items() if k != 'thresholds'}
+        old_document = {k: v for k, v in version['document'].items() if k not in {'thresholds', 'waiver_limit_eur'}}
         version = self.save(version, old_document).json()
         self.callback(self.start(version))
         original = self.sign(version).json()
@@ -99,6 +111,7 @@ class ThresholdAdminTests(TestCase):
         with self.sessions() as db:
             old = store.require_verified(db, db.get(ProcessVersion, original['id']))
             self.assertNotIn('thresholds', old.document)
+            self.assertNotIn('waiver_limit_eur', old.attestation['policy'])
             self.assertEqual(old.signature, signature)
             self.assertEqual(old.attestation, original['attestation'])
 
@@ -109,7 +122,7 @@ class ThresholdAdminTests(TestCase):
         self.assertFalse(state['can_edit_process'])
         self.assertTrue(state['can_edit_thresholds'])
         draft = self.create()
-        for field, value in [('title', 'Unzulässige Änderung'), ('note', 'Neue Notiz'), ('incoming_required_fields', [])]:
+        for field, value in [('waiver_limit_eur', '5000'), ('title', 'Unzulässige Änderung'), ('note', 'Neue Notiz'), ('incoming_required_fields', [])]:
             denied = self.save(draft, {**draft['document'], field: value})
             self.assertEqual(denied.status_code, 403, denied.text)
         steps = deepcopy(draft['document'])

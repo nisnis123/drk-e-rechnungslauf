@@ -22,18 +22,64 @@ function loadPreview(name) {
   const source = compileScript(descriptor, { id: name, inlineTemplate: true }).content;
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
-  new Function('require', 'exports', 'computed', compiled)(specifier => {
+  new Function('require', 'exports', 'computed', 'ref', compiled)(specifier => {
+    if (specifier === './InvoicePositionTable.vue') return { __esModule: true, default: positionTable };
     if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/invoiceDisplay') return display;
     if (specifier === '~/utils/invoiceIds') return invoiceIds;
     if (specifier === '~/utils/inboxPreview') return preview;
     return require(specifier);
-  }, exports, computed);
+  }, exports, computed, ref);
   return exports.default;
 }
+const positionTable = loadPreview('InvoicePositionTable.vue');
 const documentPreview = loadPreview('InvoiceDocumentPreview.vue');
 const outgoingPreview = loadPreview('OutgoingInvoicePositions.vue');
 const render = (metadata, report = { status: 'gueltig' }, positionsOnly = false) => renderToString(createSSRApp(documentPreview, { metadata, report, positionsOnly }));
+
+test('the original toolbar offers named actions and shows the PDF fallback only inside the PDF viewer', async () => {
+  const component = loadPreview('OriginalPreview.vue');
+  const toolbar = props => {
+    const app = createSSRApp(component, { url: 'blob:demo', filename: 'Dokument', ...props });
+    app.component('AppIcon', { render: () => null });
+    app.component('RechnungenInvoiceWorkflowDialog', { render: () => null });
+    return renderToString(app);
+  };
+  const xml = await toolbar({ pdf: false, structured: true, canReplace: true });
+  assert.match(xml, /aria-label="Datei wechseln"/);
+  assert.match(xml, /aria-label="Original herunterladen"/);
+  assert.match(xml, /aria-label="Hinweise zum Original"/);
+  assert.doesNotMatch(xml, /Vorschau|zum Download bereit|<object|Text erkennen/);
+  const pdf = await toolbar({ pdf: true });
+  assert.match(pdf, /<object.*PDF-Vorschau.*<\/object>/s);
+  assert.doesNotMatch(pdf, /Datei wechseln/);
+});
+
+test('XML intake groups totals with positions and keeps payment, tax IDs and discounts in the form', async () => {
+  const metadata = { rechnungsnummer: 'XML-17', waehrung: 'EUR', zahlbetrag: '112.00',
+    gesamtbetrag_netto: '100.00', gesamt_umsatzsteuerbetrag: '19.00', gesamtbetrag_brutto: '119.00',
+    posten: [{ beschreibung: 'Briefpapier', menge: '5', einheit: 'H87', einzelpreis_netto: '20.00' }],
+    skontostaffeln: [{ tage: 14, prozent: '2' }], iban: 'Testkonto', ust_idnr: 'Test-ID' };
+  const left = await renderToString(createSSRApp(positionTable, { metadata, showTotals: true }));
+  assert.match(left, /Rechnungspositionen.*Briefpapier.*5 Stück.*20,00 EUR/s);
+  assert.match(left, /<\/table>.*Gesamt netto.*100,00 EUR.*Umsatzsteuer.*19,00 EUR.*Gesamt brutto.*119,00 EUR.*Zahlbetrag.*112,00 EUR/s);
+  assert.doesNotMatch(left, /XML-17|Testkonto|Test-ID|Skonto/);
+  for (const positionsOnly of [false, true]) {
+    const right = await renderToString(createSSRApp(documentPreview, { metadata, positionsOnly, hidePositions: true }));
+    assert.doesNotMatch(right, /Rechnungspositionen|Briefpapier|keine ausgelesenen Positionen|Gesamt netto|Gesamt brutto|Zahlbetrag/);
+    assert.match(right, /2 % Skonto/);
+    if (!positionsOnly) assert.match(right, /XML-17.*Testkonto.*Test-ID/s);
+  }
+});
+
+test('empty XML shows a missing positions notice once, retains explicit zeroes and invents no totals', async () => {
+  const atOriginal = metadata => renderToString(createSSRApp(positionTable, { metadata, showTotals: true }));
+  const empty = await atOriginal({});
+  assert.match(empty, /keine ausgelesenen Positionen/);
+  assert.doesNotMatch(empty, /<table|Gesamt netto|Zahlbetrag/);
+  const partial = await atOriginal({ gesamtbetrag_brutto: '112.00', zahlbetrag: 0, waehrung: 'EUR' });
+  assert.match(partial, /Gesamt netto.*Nicht hinterlegt.*112,00 EUR.*Zahlbetrag.*0,00 EUR/s);
+});
 
 test('XML positions show readable quantities while retaining exact prices and invoice facts', async () => {
   const html = await render({ rechnungsnummer: 'XML-42', rechnungsdatum: '2026-10-23',
@@ -71,6 +117,40 @@ test('full and positions-only previews translate units and omit empty quantity d
     assert.doesNotMatch(html, /E48|1,0000|3,0000|0,0000/);
   }
   assert.deepEqual(metadata, original);
+});
+
+test('mail and full previews show item descriptions and discount alternatives outside closed details', async () => {
+  const metadata = { waehrung: 'EUR', zahlbetrag: '99.00', faelligkeitsdatum: '2027-01-19',
+    zahlungsbedingung_text: 'Belegnummer angeben\n#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=25.25#',
+    skontostaffeln: [
+      { tage: 14, prozent: '2.00', frist: '2027-01-03', basisbetrag: '25.25', abzug: '0.51', zahlbetrag: '98.49' },
+      { tage: 20, prozent: '1.50', frist: '2027-01-09', abzug: '1.49', zahlbetrag: '97.51' },
+    ],
+    posten: [
+      { artikelnummer: '00042', artikelname: '00042', beschreibung: 'Verpackung & Versand', menge: '1.000', einheit: 'XCT' },
+      { artikelnummer: 'A23', artikelname: 'Material <Test>', beschreibung: 'Mehrweg', menge: '2', einheit: 'XCT' },
+    ] };
+  for (const positionsOnly of [false, true]) {
+    const html = await render(metadata, { status: 'ungueltig' }, positionsOnly);
+    const visible = html.split('<details')[0].replace(/<!--.*?-->/g, '');
+    for (const expected of ['1 Karton', '2 Kartons', 'Verpackung &amp; Versand', 'Art.-Nr. 00042', 'Material &lt;Test&gt;',
+      'Mehrweg', '2 % Skonto bis 03.01.2027', '14 Tage ab Rechnungsdatum', 'Basis 25,25 EUR', '0,51 EUR Abzug',
+      '98,49 EUR', '1,5 % Skonto bis 09.01.2027', '97,51 EUR']) assert.ok(visible.includes(expected), expected);
+    assert.equal(visible.split('00042').length, 2);
+    if (!positionsOnly) {
+      assert.match(visible, /99,00 EUR/);
+      assert.match(visible, /19\.01\.2027/);
+      assert.match(visible, /noch nicht vollständig technisch bestätigt/);
+      assert.match(html, /Belegnummer angeben/);
+    }
+  }
+});
+
+test('discount conditions can stand alone without an invented deadline or payable amount', async () => {
+  const html = await render({ skontostaffeln: [{ tage: 1, prozent: '3.00' }] });
+  assert.match(html, /3 % Skonto/);
+  assert.match(html, /1 Tag/);
+  assert.doesNotMatch(html, /Skonto bis|ab Rechnungsdatum|Abzug/);
 });
 
 test('missing source data is explicit and imported markup stays inert', async () => {

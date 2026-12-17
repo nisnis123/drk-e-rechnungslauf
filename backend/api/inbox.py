@@ -24,6 +24,7 @@ from core.provisioning import security_event
 from core.security import valid_access_token, require_permission
 from core.financial_access import locked_financial_context
 from core.incoming_documents import check_incoming
+from core.invoice_discounts import ManualTerms
 from database import get_db
 from models.budget import Budget
 from models.mailbox import InboxBuyerReference, InboxDocument, InboxMessage, InboxRule, InboxMailboxAction
@@ -60,6 +61,7 @@ class Disposition(Ignore):
 
 
 class Conversion(Mutation):
+    manual_discount: ManualTerms | None = None
     duplicate_decision: invoice_duplicates.Decision | None = None
     is_supplier_credit: StrictBool = False
     invoice: InvoiceCreate
@@ -399,7 +401,7 @@ def prepare_conversion(document_id, value, request, db):
 
 
 def persist_conversion(document_id, value, request, db, content, digest, checked):
-    record = checked.record(value.invoice, value.review_reason, supplier_credit=value.is_supplier_credit)
+    record, files = checked.reviewed_submission(value)
     _, token, user_id = locked_financial_context(db, request, "invoice.write")
     row = document(db, token, document_id, value.version)
     rows = message_documents(db, row.message_id, locked=True)
@@ -419,8 +421,6 @@ def persist_conversion(document_id, value, request, db, content, digest, checked
            and not match(row, item) for item in group):
         raise HTTPException(409, 'Die erneute Prüfung bestätigt die Übereinstimmung der Originale nicht mehr. Bitte den Vorgang fachlich klären.')
     try:
-        files = checked.persistence(value.review_reason, record)
-        files['document_fields']['is_supplier_credit'] = value.is_supplier_credit
         files['document_fields']['document_data']['mailbox_source_id'] = row.id
         sender = db.query(InboxMessage.sender).filter_by(id=row.message_id).scalar()
         files['document_fields']['duplicate_review'] = invoice_duplicates.intake(

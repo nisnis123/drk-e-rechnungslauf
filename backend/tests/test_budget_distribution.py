@@ -191,6 +191,41 @@ class BudgetDistributionTests(unittest.TestCase):
             db.commit()
         self.assertEqual(self.execute(id, 'treasurer').status_code, 403)
 
+    def test_waiver_above_limit_needs_all_affected_leadership_units(self):
+        from datetime import datetime
+        from core.budget_year import today
+        from models.invoice import InvoiceStatus
+        from models.mail_outbox import MailOutbox
+
+        key = self.make(is_outgoing=True)
+        with fixture.database.SessionLocal() as db:
+            db.get(OrganizationalUnit, 2).voted = True
+            invoice = db.get(Invoice, key)
+            invoice.status = InvoiceStatus.OUT_SENT_AWAITING_PAYMENT
+            for share in invoice.budget_allocations:
+                share.approved_by, share.approved_at = 1, datetime(2026, 12, 16)
+            for step in sorted(invoice.workflows, key=lambda row: row.step_position):
+                step.completed, step.completed_by, step.completed_at = True, 1, datetime(2026, 12, 16)
+                if step.step_id == 'SENT2CUSTOMER':
+                    break
+            db.add(MailOutbox(invoice_id=key, purpose='SENT2CUSTOMER', state='sent',
+                sender='billing@example.org', recipients=['recipient@example.org'], message=b'Demo original'))
+            version = invoice.version
+            db.commit()
+        path = f'/api/v1/invoice-corrections/invoice/{key}'
+        result = self.client.post(path + '/settle', headers=self.headers('treasurer'), json=dict(
+            expected_invoice_version=version, kind='payment', amount='40', booking_date=today().isoformat(),
+            close_with='request_waiver', evidence='Synthetischer Testfall'))
+        self.assertEqual(result.status_code, 200, result.text)
+        for actor, remaining in [('admin', 60), ('outsider', 0)]:
+            result = self.client.post(path + '/waiver', headers=self.headers(actor), json=dict(
+                expected_invoice_version=result.json()['version'], decision='approve'))
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(Decimal(result.json()['balance']['outstanding']), remaining)
+        with fixture.database.SessionLocal() as db:
+            self.assertEqual(db.get(Budget, 1).outgoing_amount, Decimal('28'))
+            self.assertEqual(db.get(Budget, 2).outgoing_amount, Decimal('12'))
+
     def test_outgoing_income_and_secondary_owner_work_queue_use_allocations(self):
         id = self.make(is_outgoing=True)
         with fixture.database.SessionLocal() as db:

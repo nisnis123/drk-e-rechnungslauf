@@ -41,7 +41,17 @@ export interface DeliveryFailure {
   actor_name?: string | null;
 }
 
+export interface PaymentDiscount {
+  index: number;
+  percent: string;
+  deadline: string;
+  amount: string;
+  original: string;
+  deduction: string;
+}
+
 export interface ActionRequiredResponse {
+  discount_options?: PaymentDiscount[];
   delivery_failures?: DeliveryFailure[];
   informational?: boolean;
   current_step_action?: string | null;
@@ -128,13 +138,14 @@ export const useWorkflowService = () => {
   };
 
   // Execute next step in workflow
-  const executeNextStep = async (invoiceId: string, step: WorkflowStep | undefined, comment = '', paymentDate?: string): Promise<WorkflowStep> => {
+  const executeNextStep = async (invoiceId: string, step: WorkflowStep | undefined, comment = '', paymentDate?: string, discountIndex?: number): Promise<WorkflowStep> => {
     if (!step) throw new Error('Bitte die Rechnung neu laden. Es ist kein offener Schritt bekannt.');
     return await api.post<WorkflowStep>(`/api/v1/workflows/invoice/${invoiceId}/execute`, {
       expected_invoice_version: step.invoice_version,
       expected_step_id: step.step_id,
       expected_step_position: step.step_position,
       ...(paymentDate ? { payment_date: paymentDate } : {}),
+      ...(discountIndex != null ? { discount_index: discountIndex } : {}),
       ...(comment.trim() ? { comment: comment.trim() } : {}),
     });
   };

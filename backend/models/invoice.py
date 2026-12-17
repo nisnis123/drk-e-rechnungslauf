@@ -97,6 +97,7 @@ class Invoice(Base):
     match_file = Column(String(64), index=True)
     match_xml = Column(String(64), index=True)
     duplicate_review = Column(JSON, nullable=True)
+    waiver_request = Column(JSON, nullable=True)
     description = Column(String(500))
     amount = Column(Numeric(18, 2))  # Bruttobetrag
     iban = Column(String(34), nullable=True)

@@ -4,7 +4,7 @@ Diese Laufzeit basiert auf dem Quellcode von Ollama 0.40.6 mit der SHA-256-Prüf
 
 Welche Go-Version und Modulabhängigkeiten der Build verwendet, legen das Dockerfile sowie `go.mod` und `go.sum` fest.
 
-Beim Build laufen die ursprünglichen Tests für `api`, `envconfig`, `parser`, `template` und `server`. Die erstellte Serverdatei meldet die Version `0.40.6-drk.1`. Lizenz- und Hinweisdateien der heruntergeladenen Module, die MIT-Lizenz von Ollama, die Go-Lizenz und die aufgelösten Modulmanifeste bleiben unter `/usr/share/licenses/ollama` erhalten. Hinweise zu den Komponenten für die Modellausführung liegen weiterhin unter `/usr/lib/ollama`.
+Beim Build laufen die ursprünglichen Tests für `api`, `envconfig`, `parser`, `template` und `server`. Die erstellte Serverdatei meldet die Version `0.40.6-drk.2`. Lizenz- und Hinweisdateien der heruntergeladenen Module, die MIT-Lizenz von Ollama, die Go-Lizenz und die aufgelösten Modulmanifeste bleiben unter `/usr/share/licenses/ollama` erhalten. Hinweise zu den Komponenten für die Modellausführung liegen weiterhin unter `/usr/lib/ollama`.
 
 Wenn du die Laufzeit oder ihre Abhängigkeiten aktualisierst, baue das Image neu, prüfe es auf bekannte Schwachstellen und teste die Modellausführung mit synthetischen Belegen.
 

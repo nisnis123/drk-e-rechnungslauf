@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from core.document_client import process_document
+from core.invoice_discounts import resolve_manual_terms
 from schema.e_invoice import DokumentPruefbericht, ERechnungVerarbeitungAntwort
 from schema.invoice import InvoiceCreate
 from core.audit import serializable
@@ -81,9 +82,13 @@ class IncomingDocument:
     def suggested(self):
         return suggested_fields(self.metadata)
 
+    @property
+    def plain_pdf(self):
+        return self.suffix == '.pdf' and self.xml is None and not self.metadata and not self.structured
+
     def preview(self):
         from core.duplicate_lines import line_keys
-        return {"filename": self.filename, "pruefbericht": self.report,
+        return {"filename": self.filename, "pruefbericht": self.report, "plain_pdf": self.plain_pdf,
                 "line_keys": line_keys(self.metadata),
                 "original_hashes": sorted({hashlib.sha256(blob).hexdigest() for blob in (self.original, self.xml) if blob}),
                 "suggested": self.suggested() or self.pdf_hints or {}, "structured": self.structured,
@@ -119,6 +124,24 @@ class IncomingDocument:
                              PurePath(self.filename).stem + ".xml") if self.xml else None,
             },
         }
+
+    def reviewed_submission(self, value):
+        """Apply the same reviewed PDF terms on upload, edit and inbox conversion."""
+        record = self.record(value.invoice, value.review_reason, supplier_credit=value.is_supplier_credit)
+        files = self.persistence(value.review_reason, record)
+        fields = files['document_fields']
+        fields['is_supplier_credit'] = value.is_supplier_credit
+        if self.plain_pdf:
+            record.discount_percentage = record.discount_days = None
+        if value.manual_discount is not None:
+            if not self.plain_pdf or value.is_supplier_credit:
+                raise HTTPException(422, 'Manuelles Skonto ist nur für PDF-Rechnungen ohne Rechnungs-XML möglich.')
+            tiers = resolve_manual_terms(value.manual_discount, record)
+            if len(tiers) == 1:
+                record.discount_percentage = Decimal(tiers[0]['percent'])
+                record.discount_days = tiers[0]['days']
+            fields['document_data']['manual_discount'] = tiers[0] if len(tiers) == 1 else tiers
+        return record, files
 
     def record(self, submitted, review_reason, *, supplier_credit=False):
         if submitted.is_outgoing:

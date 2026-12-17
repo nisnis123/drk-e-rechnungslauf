@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DocumentValidationReport } from '~/types/documentValidation';
 import { explainInvoiceIssue, validationOverview, type InvoiceContext, type IssueLevel } from '~/utils/eInvoiceGuidance';
-const props = withDefaults(defineProps<{ report: DocumentValidationReport; context?: InvoiceContext; compact?: boolean }>(), { context: 'incoming', compact: false });
+const props = withDefaults(defineProps<{ report: DocumentValidationReport; context?: InvoiceContext; compact?: boolean; pdfSuggestions?: boolean }>(), { context: 'incoming', compact: false });
 const overview = computed(() => validationOverview(props.report, props.context));
 const groups = computed(() => {
   const items = (props.report.issues || []).map(issue => ({ ...explainInvoiceIssue(issue, props.report, props.context), original: issue }));
@@ -22,7 +22,10 @@ const checkedAt = computed(() => {
   <component :is="compact ? 'details' : 'section'" class="invoice-validation" :class="[`invoice-validation--${overview.tone}`, { 'invoice-validation--compact': compact }]" aria-label="Technische Rechnungsprüfung">
     <summary v-if="compact" class="validation-signal">
       <span class="signal-light" aria-hidden="true"><AppIcon :name="overview.tone === 'success' ? 'check' : overview.tone === 'error' ? 'close' : 'alert'" /></span>
-      <span class="signal-copy"><strong>{{ overview.shortTitle }}</strong><span>{{ overview.shortHint }}</span></span>
+      <span class="signal-copy">
+        <strong>{{ overview.shortTitle }}</strong>
+        <span>{{ overview.shortHint }}<template v-if="pdfSuggestions"> · Vorschläge aus dem PDF-Text am Original prüfen.</template></span>
+      </span>
       <span class="signal-action">Details <AppIcon name="chevron" /></span>
     </summary>
     <div class="validation-content">

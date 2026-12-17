@@ -136,6 +136,10 @@ def open_tasks(db):
                              action='Lastschrift blockieren', description='Lastschrift blockieren')
         elif collection_step(invoice, step):
             continue
+        from core.receipt_waiver import pending as pending_waiver
+        if pending_waiver(invoice):
+            step = Workflows(step_id='WAIVER_APPROVAL', step_position=0,
+                             action='Verzicht auf Restbetrag prüfen', description='Verzicht auf Restbetrag prüfen')
         if not step:
             continue
         completed = [s.completed_at for s in steps if s.completed and s.completed_at]
@@ -148,6 +152,10 @@ def open_tasks(db):
         identity = (invoice.process_version_id, invoice.process_branch, invoice.budget_id,
                     step.step_id, step.step_position, max(completed).isoformat() if completed else '',
                     tuple(sorted((a.budget_id, a.approved_by or 0, a.lead_approved_by or 0) for a in invoice.budget_allocations)))
+        if step.step_id == 'WAIVER_APPROVAL':
+            identity += (invoice.version,)
+            assigned_at = datetime.fromisoformat(invoice.waiver_request['requested_at'])
+            last_activity = max(last_activity, assigned_at)
         if issue:
             identity += (issue['message_id'],)
         from core.budget_monitoring import requirements, PAYMENT_STEPS
@@ -166,6 +174,10 @@ def open_tasks(db):
 
 
 def task_recipients(db, task, people):
+    if task.step.step_id == 'WAIVER_APPROVAL':
+        from core.receipt_waiver import reviewers
+        allowed = reviewers(db, task.invoice)
+        return [person for person in people if person.user_id in allowed and person.can_read(task.invoice)]
     result = []
     for person in people:
         if not person.can_read(task.invoice):

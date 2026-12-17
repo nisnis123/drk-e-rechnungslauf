@@ -1,43 +1,34 @@
 <template>
   <div class="workspace-page incoming-editor">
-    <WorkspacePageHeader>
-      <div><p class="page-eyebrow">Eingangsrechnungen</p>
-      <h1 class="page-title">{{ invoiceId ? 'Eingangsbeleg bearbeiten' : 'Eingang erfassen' }}</h1>
-      </div>
-      <template #description><p class="page-description">Original prüfen, einem Budget zuordnen und gemeinsam zur Freigabe speichern.</p></template>
-      <template #actions><NuxtLink class="secondary-button" to="/rechnungen/Rechnungseingang">Zur Übersicht</NuxtLink></template>
-    </WorkspacePageHeader>
-    <RechnungenInvoiceDraftNotice v-if="draft.ready.value" :restored="draft.restored.value" :dirty="draft.dirty.value" :saving-file="draft.savingFile.value" :error="draft.error.value" :disabled="busy" @discard="discardDraft" />
-    <p v-if="error" class="error-box" role="alert">{{ error }}</p>
-    <p v-if="sessionExpired" class="notice"><NuxtLink to="/login" target="_blank" rel="noopener">In einem neuen Tab erneut anmelden</NuxtLink>. Danach hier erneut prüfen oder speichern. Die ausgewählte Datei und Ihre Eingaben bleiben in diesem Tab erhalten.</p>
-    <p v-if="busy" class="notice" role="status">{{ progress }}</p>
-    <EInvoiceValidationReport v-if="preview" :report="preview.pruefbericht" compact class="intake-validation" />
-    <p v-if="preview?.pdf_hints && Object.keys(preview.pdf_hints).length" class="notice">Vorschläge aus dem PDF-Text. Bitte alle Werte am Original prüfen.</p>
-    <RechnungenDuplicateNotice
-      v-model="duplicates.decision" :report="duplicates.report"
-      :current="form" :documents="duplicates.documents" :pending="duplicates.pending" :failed="duplicates.failed" @refresh="duplicates.refresh" />
-    <p v-if="requirements" class="subtle">Pflichtfelder sind mit * markiert. Es gelten die Erfassungsregeln der signierten Prozessversion {{ requirements.version_number }}.</p>
-    <button v-if="!requirements" class="secondary-button" :disabled="busy" @click="perform('Erfassungsregeln werden geladen.', () => loadRequirements(invoiceId))">Erfassungsregeln erneut laden</button>
-    <div v-if="Object.keys(fieldErrors).length" ref="errorSummary" class="error-box" role="alert" tabindex="-1"><strong>Bitte folgende Angaben korrigieren:</strong><ul><li v-for="(message, field) in fieldErrors" :key="field"><a :href="'#incoming-' + field" @click.prevent="focusField(field)">{{ message }}</a></li></ul></div>
+    <RechnungenIntakeHeader
+      ref="intakeHeader" v-model="duplicates.decision" :state="headerState"
+      :current="form" :editing="!!invoiceId" :progress="busy ? progress : ''"
+      @focus="focusField" @discard="discardDraft" @retry="duplicates.refresh"
+      @rules="perform('Erfassungsregeln werden geladen.', () => loadRequirements(invoiceId))" />
     <div class="intake-layout">
     <section class="surface-card card document-column">
       <h2 class="section-title">1. Belegoriginal</h2>
-      <p class="subtle">PDF oder XML, höchstens 10 MiB. Das Original wird im lokalen Entwurf gesichert und erst zusammen mit der Rechnung auf dem Server gespeichert. Die Freigabe erfolgt immer durch zwei verschiedene Personen.</p>
-      <label v-if="!invoiceId" v-show="!file" class="form-field">Datei auswählen
-        <input ref="fileInput" type="file" accept=".pdf,.xml,application/pdf,application/xml,text/xml" :disabled="busy || !draft.ready.value" @change="selectFile">
+      <label
+        v-if="!invoiceId" v-show="!file" class="original-drop" :class="{ dragging }"
+        @dragover.prevent="dragOver" @dragleave="dragging = false" @drop.prevent="dropFile">
+        <input
+          ref="fileInput" type="file" accept=".pdf,.xml,application/pdf,application/xml,text/xml"
+          aria-label="Datei auswählen" aria-describedby="original-format" :disabled="busy || !draft.ready.value" @change="selectFile">
+        <span class="upload-icon"><AppIcon name="upload" /></span>
+        <strong>{{ dragging ? 'Datei hier ablegen' : 'Rechnung hierher ziehen' }}</strong>
+        <span id="original-format">PDF oder XML · bis 10 MiB</span>
+        <span class="secondary-button">Datei auswählen</span>
       </label>
-      <RechnungenOriginalPreview v-if="preview && originalUrl" :url="originalUrl" :filename="preview.filename" :pdf="hasPdf">
-        <template #actions>
-          <button v-if="!invoiceId" type="button" class="secondary-button" :disabled="busy" @click="fileInput?.click()">Datei wechseln</button>
-          <button v-if="canReadText" type="button" class="secondary-button" :disabled="busy" @click="readText">Text erkennen</button>
-        </template>
-      </RechnungenOriginalPreview>
+      <RechnungenOriginalPreview
+        v-if="preview && originalUrl" :url="originalUrl" :filename="preview.filename" :pdf="hasPdf"
+        :structured="preview.structured" :can-replace="!invoiceId" :can-read-text="canReadText" :busy="busy"
+        @replace="fileInput?.click()" @recognize="readText" />
       <div v-else-if="file" class="original">
         <strong>{{ file.name }}</strong>
         <button type="button" class="secondary-button" :disabled="busy" @click="fileInput?.click()">Datei wechseln</button>
         <button type="button" class="secondary-button" :disabled="busy" @click="checkFile()">Original erneut prüfen</button>
       </div>
-      <p v-if="preview?.structured" class="notice">Die Angaben wurden aus der XML übernommen und können korrigiert werden. Abweichungen werden gekennzeichnet und mit dem unveränderten Original gespeichert.</p>
+      <RechnungenInvoicePositionTable v-if="xmlOnly" class="spacing" :metadata="metadata || {}" show-totals />
     </section>
     <div v-if="preview">
       <fieldset class="surface-card card kind-card" :disabled="busy">
@@ -49,7 +40,7 @@
     <form v-else-if="kind !== 'correction'" novalidate @submit.prevent="save">
       <fieldset :disabled="busy">
         <section class="surface-card card">
-          <h2 class="section-title">2. Angaben mit dem Original abgleichen</h2>
+          <div class="fields-heading"><h2 class="section-title">2. Angaben mit dem Original abgleichen</h2><span>* Pflichtfeld</span></div>
           <template v-if="canReadText">
             <p v-if="aiNotice" class="notice" role="status">{{ aiNotice }}</p>
             <div v-if="ibanCheck?.status === 'invalid'" ref="bankAlert" tabindex="-1" class="error-box" role="alert"><strong>KI-IBAN nicht übernommen: {{ ibanCheck.candidate }}</strong><ul><li v-for="issue in ibanCheck.issues" :key="issue.code">{{ issue.message }}</li></ul></div>
@@ -58,19 +49,26 @@
             <details v-if="ocrText"><summary>Erkannten Text anzeigen</summary><pre class="ocr-text">{{ ocrText }}</pre></details>
           </template>
           <div class="field-grid">
-            <label v-for="field in inputFields" :key="field.key" class="form-field" :for="'incoming-' + field.key">{{ intakeLabel(field.key, field.label, supplierCredit) }}{{ required(field.key) || (supplierCredit && field.key === 'supplier_name') ? ' *' : ' (optional)' }}
-              <input :id="'incoming-' + field.key" v-model="form[field.key]" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :required="required(field.key)" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; reviewed = false" @blur="checkField(field.key)">
-              <span v-if="fieldErrors[field.key]" :id="'error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span>
-            </label>
+            <template v-for="field in inputFields" :key="field.key">
+              <RechnungenIncomingDiscount
+                v-if="field.key === 'due_date' && canEnterDiscount" v-model="discount" v-model:due="form.due_date"
+                prefix="incoming-" :form="form" :errors="fieldErrors" :required="required(field.key)"
+                @update:model-value="reviewed = false; delete fieldErrors.manual_discount"
+                @update:due="reviewed = false; delete fieldErrors.due_date" />
+              <label v-else class="form-field" :for="'incoming-' + field.key">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, supplierCredit) }}{{ required(field.key) || (supplierCredit && field.key === 'supplier_name') ? ' *' : ' (optional)' }}
+                <input :id="'incoming-' + field.key" v-model="form[field.key]" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :required="required(field.key)" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'error-' + field.key : undefined" autocomplete="off" @input="payable.input(field.key); reviewed = false" @blur="checkField(field.key)">
+                <span v-if="fieldErrors[field.key]" :id="'error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span>
+              </label>
+            </template>
           </div>
           <label class="form-field spacing">USt-IdNr. des Ausstellers (optional)
-            <input v-model="issuerVat" maxlength="50" @input="reviewed = false">
+            <input id="incoming-vat_id" v-model="issuerVat" maxlength="50" @input="reviewed = false; delete fieldErrors.vat_id">
             <small v-if="supplierCredit">Für Verrechnungen müssen USt-IdNr. oder vollständige Anschrift der Gegenpartei übereinstimmen.</small>
           </label>
           <RechnungenIncomingCorrections :corrections="corrections" />
           <RechnungenIncomingPaymentChoice v-if="!supplierCredit" v-model="paymentMethod" :hint="preview.direct_debit_hint" @update:model-value="reviewed = false" />
           <p class="subtle">Kontoverbindung mit bekannten Lieferantendaten abgleichen. Eine technische Konformitätsprüfung bestätigt weder den Absender noch die Berechtigung einer Forderung.</p>
-          <RechnungenInvoiceDocumentPreview v-if="metadata && Object.keys(metadata).length" :metadata="metadata" :report="preview.pruefbericht" />
+          <RechnungenInvoiceDocumentPreview v-if="metadata && Object.keys(metadata).length" :metadata="metadata" :report="preview.pruefbericht" :hide-positions="xmlOnly" />
           <details v-if="preview.structured && metadata">
             <summary>Weitere ausgelesene Angaben</summary>
             <dl class="metadata"><template v-for="(value, key) in metadata" :key="key"><template v-if="value !== null && metadataLabels[key]">
@@ -88,19 +86,26 @@
             <p v-else-if="!budgetId && preview.rule_conflict" class="subtle" role="status">Die Regeln verweisen auf unterschiedliche Budgets. Bitte wählen Sie das Budget manuell aus.</p>
           </div>
           <BudgetImpactPreview v-if="!multipleBudgets && !supplierCredit" :budget-id="budgetId" :amount="form.amount" :invoice-id="invoiceId" :currency="form.currency" />
-          <label class="check spacing"><input v-model="multipleBudgets" type="checkbox" @change="reviewed = false"> Mehrere Budgets</label>
-          <RechnungenIncomingBudgetDistribution v-if="multipleBudgets" v-model="budgetDistribution" :standard-budget="budgetId" :total="form.amount" :currency="form.currency" :metadata="metadata" :structured="!!preview?.structured" />
-          <label class="form-field spacing">Beschreibung *<input id="incoming-description" v-model="form.description" required maxlength="500" :aria-invalid="!!fieldErrors.description" aria-describedby="error-description"><span v-if="fieldErrors.description" id="error-description" class="field-error">{{ fieldErrors.description }}</span></label>
-          <label class="form-field spacing">Interne Notiz{{ required('notes') ? ' *' : ' (optional)' }}<textarea id="incoming-notes" v-model="notes" :required="required('notes')" maxlength="5000" rows="3" :aria-invalid="!!fieldErrors.notes" aria-describedby="error-notes" /><span v-if="fieldErrors.notes" id="error-notes" class="field-error">{{ fieldErrors.notes }}</span></label>
+          <label class="check spacing"><input v-model="multipleBudgets" type="checkbox" @change="reviewed = false; delete fieldErrors.budget_distribution"> Mehrere Budgets</label>
+          <div v-if="multipleBudgets" id="incoming-budget_distribution" tabindex="-1">
+            <RechnungenIncomingBudgetDistribution v-model="budgetDistribution" :standard-budget="budgetId" :total="form.amount" :currency="form.currency" :metadata="metadata" :structured="!!preview?.structured" @update:model-value="delete fieldErrors.budget_distribution" />
+            <p v-if="fieldErrors.budget_distribution" class="field-error">{{ fieldErrors.budget_distribution }}</p>
+          </div>
+          <label class="form-field spacing">Beschreibung *<input id="incoming-description" v-model="form.description" required maxlength="500" :aria-invalid="!!fieldErrors.description" aria-describedby="error-description" @input="delete fieldErrors.description"><span v-if="fieldErrors.description" id="error-description" class="field-error">{{ fieldErrors.description }}</span></label>
+          <label class="form-field spacing">Interne Notiz{{ required('notes') ? ' *' : ' (optional)' }}<textarea id="incoming-notes" v-model="notes" :required="required('notes')" maxlength="5000" rows="3" :aria-invalid="!!fieldErrors.notes" aria-describedby="error-notes" @input="delete fieldErrors.notes" /><span v-if="fieldErrors.notes" id="error-notes" class="field-error">{{ fieldErrors.notes }}</span></label>
           <label v-if="!preview.structured" class="form-field spacing">Grundlage der manuellen Prüfung *
-            <textarea id="incoming-review_reason" v-model="reviewReason" :aria-invalid="!!fieldErrors.review_reason" aria-describedby="error-review_reason" required minlength="10" maxlength="2000" rows="3" placeholder="Welche Angaben wurden am Original geprüft? Bei Prüfungsfehlern auch die Klärung beschreiben." />
+            <textarea id="incoming-review_reason" v-model="reviewReason" :aria-invalid="!!fieldErrors.review_reason" aria-describedby="error-review_reason" required minlength="10" maxlength="2000" rows="3" placeholder="Welche Angaben wurden am Original geprüft? Bei Prüfungsfehlern auch die Klärung beschreiben." @input="delete fieldErrors.review_reason" />
           </label>
           <p v-if="fieldErrors.review_reason" id="error-review_reason" class="field-error">{{ fieldErrors.review_reason }}</p>
-          <label class="check spacing"><input id="incoming-reviewed" v-model="reviewed" :aria-invalid="!!fieldErrors.reviewed" aria-describedby="error-reviewed" type="checkbox" required> Ich habe Angaben und Kontoverbindung mit dem Original abgeglichen und auf eine doppelte Erfassung geprüft.</label>
+          <label class="check spacing"><input id="incoming-reviewed" v-model="reviewed" :aria-invalid="!!fieldErrors.reviewed" aria-describedby="error-reviewed" type="checkbox" required @change="delete fieldErrors.reviewed"> Ich habe Angaben und Kontoverbindung mit dem Original abgeglichen und auf eine doppelte Erfassung geprüft.</label>
           <p v-if="fieldErrors.reviewed" id="error-reviewed" class="field-error">{{ fieldErrors.reviewed }}</p>
           <p class="subtle">Die technische Prüfung wird beim Speichern erneut ausgeführt. Original, Prüfbericht, Buchungsdaten und Budgetänderung werden gemeinsam gespeichert.</p>
-          <p v-if="duplicates.blocked && !duplicates.pending" class="error-box">Bitte zuerst den Dublettenhinweis oben prüfen.</p>
-          <button class="primary-button" :disabled="busy || duplicates.blocked || !requirements || (!invoiceId && !file)">{{ invoiceId ? 'Änderungen gemeinsam speichern' : supplierCredit ? 'Gutschrift und Original speichern' : 'Rechnung und Original speichern' }}</button>
+          <div class="save-actions">
+            <RechnungenIntakeAlerts :state="headerState" before-save @activate="intakeHeader?.activate($event)" />
+            <button class="primary-button" :aria-busy="duplicates.pending" :disabled="busy || duplicates.blocked || !requirements || (!invoiceId && !file)">
+              {{ invoiceId ? 'Änderungen gemeinsam speichern' : supplierCredit ? 'Gutschrift und Original speichern' : 'Rechnung und Original speichern' }}
+            </button>
+          </div>
         </section>
       </fieldset>
     </form>
@@ -116,20 +121,29 @@ import { uuidFromQuery } from '~/utils/invoiceIds';
 import { duplicateInput } from '~/utils/invoiceDuplicates';
 import { incomingKind, intakeLabel, intakeDescription, type IncomingKind } from '~/types/incomingCancellation';
 import type { DocumentValidationReport } from '~/types/documentValidation';
+import type { IntakeHeaderHandle, IntakeStatus } from '~/utils/intakeMessages';
 import { ibanError } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
+import { discountDrafts, discountSchedule } from '~/utils/manualDiscount';
 import type { Invoice } from '~/services/invoiceService';
 import { distributionDraft, distributionPayload, distributionError, type DistributionDraft } from '~/utils/budgetDistribution';
 interface Preview {
+  plain_pdf?: boolean;
   pdf_hints?: Record<string, string>;
   filename: string; structured: boolean; direct_debit_hint?: string | null; document_type?: string; format?: string;
   metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport;
   rule_budget_id?: number; rule_conflict?: boolean;
 }
-const { requirements, fieldErrors, loadRequirements, required, validate, apiError } = useIncomingRequirements();
-const errorSummary = ref<HTMLElement>(); const bankAlert = ref<HTMLElement>();
-function focusField(field: string) { window.document.getElementById('incoming-' + field)?.focus(); }
-async function showErrors() { await nextTick(); errorSummary.value?.focus(); errorSummary.value?.scrollIntoView({ block: 'nearest' }); }
+const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements();
+const dragging = ref(false);
+const intakeHeader = ref<IntakeHeaderHandle>();
+const bankAlert = ref<HTMLElement>();
+function focusField(field: string) {
+  const target = field === 'file' ? fileInput.value : window.document.getElementById('incoming-' + field);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'center' });
+}
+async function showErrors() { await nextTick(); intakeHeader.value?.showErrors(); }
 const route = useRoute();
 const invoiceId = computed(() => uuidFromQuery(route.query.id));
 const fileInput = ref<HTMLInputElement>();
@@ -155,6 +169,7 @@ const originalUrl = ref('');
 const metadata = ref<Record<string, unknown> | null>(null);
 const baseValues = ref<Record<string, unknown>>({});
 const form = reactive({ invoice_number: '', supplier_name: '', amount: '', currency: 'EUR', invoice_date: '', due_date: '', iban: '', payment_amount: '', description: '' });
+const payable = linkPayable(form);
 const paymentMethod = ref<'transfer' | 'direct_debit'>('transfer');
 const corrections = computed(() => incomingCorrections(preview.value?.suggested || {}, form));
 const inputFields: { key: Exclude<keyof typeof form, 'description'>; label: string; type?: string; decimal?: boolean; max?: number }[] = [
@@ -164,12 +179,11 @@ const inputFields: { key: Exclude<keyof typeof form, 'description'>; label: stri
   { key: 'payment_amount', label: 'Zahlbetrag', decimal: true }, { key: 'iban', label: 'IBAN', max: 100 },
 ];
 const hasPdf = ref(false);
+const xmlOnly = computed(() => !!originalUrl.value && !hasPdf.value && kind.value !== 'correction' &&
+  !!preview.value?.filename?.toLowerCase().endsWith('.xml') && preview.value.pruefbericht?.scope !== 'hybrid_pdf');
 const ibanCheck = ref<{ status: string; candidate: string | null; issues: { code: string; message: string }[] } | null>(null);
 function checkField(field: string) {
-  if (field === 'amount' && supplierCredit.value && !form.payment_amount && !preview.value?.structured) {
-    form.payment_amount = form.amount;
-    delete fieldErrors.value.payment_amount;
-  }
+  if (field === 'payment_amount') payable.sync();
   if (field !== 'iban') return;
   const issue = ibanError(form.iban);
   if (issue) fieldErrors.value.iban = issue;
@@ -186,9 +200,12 @@ const duplicates = useDuplicateCheck(() => preview.value && kind.value !== 'corr
   ? duplicateInput({ ...baseValues.value, ...form, vat_id: issuerVat.value }, preview.value, { invoice_id: invoiceId.value || undefined }) : null);
 const kindRules = computed(() => incomingKind(preview.value));
 const supplierCredit = computed(() => kind.value === 'credit');
+const canEnterDiscount = computed(() => kind.value === 'invoice' && !!preview.value?.plain_pdf);
+const discount = ref(discountDrafts());
 function changeKind(next: IncomingKind) {
   const auto = form.description === intakeDescription(form.supplier_name, supplierCredit.value) || form.description === intakeDescription('', supplierCredit.value);
   kind.value = next;
+  discount.value = discountDrafts();
   reviewed.value = false;
   fieldErrors.value = {};
   if (auto) form.description = intakeDescription(form.supplier_name, supplierCredit.value);
@@ -196,7 +213,7 @@ function changeKind(next: IncomingKind) {
 const draft = useInvoiceDraft({
   kind: 'incoming', invoiceId: invoiceId.value, file,
   snapshot: () => ({ kind: kind.value, issuerVat: issuerVat.value, form: { ...form }, paymentMethod: paymentMethod.value, budgetId: budgetId.value, notes: notes.value, reviewReason: reviewReason.value,
-    multipleBudgets: multipleBudgets.value, budgetDistribution: budgetDistribution.value,
+    discount: discount.value, manualPayable: payable.overridden.value, multipleBudgets: multipleBudgets.value, budgetDistribution: budgetDistribution.value,
     reviewed: reviewed.value, version: version.value, preview: preview.value, metadata: metadata.value, baseValues: baseValues.value,
     hasPdf: hasPdf.value, ocrText: ocrText.value, aiNotice: aiNotice.value, aiSuggestions: aiSuggestions.value, ibanCheck: ibanCheck.value }),
   restore: state => {
@@ -205,11 +222,30 @@ const draft = useInvoiceDraft({
     multipleBudgets.value = state.multipleBudgets ?? false; budgetDistribution.value = state.budgetDistribution || [];
     reviewed.value = state.reviewed; version.value = state.version; preview.value = state.preview; metadata.value = state.metadata;
     kind.value = state.kind || kindRules.value.initial;
+    discount.value = Array.isArray(state.discount) ? state.discount : state.discount ? [state.discount] : discountDrafts();
+    payable.initialize(state.manualPayable);
     issuerVat.value = state.issuerVat ?? state.baseValues?.vat_id ?? '';
     baseValues.value = state.baseValues; hasPdf.value = state.hasPdf; ocrText.value = state.ocrText;
     aiNotice.value = state.aiNotice; aiSuggestions.value = state.aiSuggestions; ibanCheck.value = state.ibanCheck;
   },
 });
+const headerState = computed<IntakeStatus>(() => ({
+  draft: {
+    dirty: draft.dirty.value, restored: draft.restored.value,
+    savingFile: draft.savingFile.value, error: draft.error.value,
+  },
+  version: requirements.value?.version_number,
+  missingRules: !requirements.value && !busy.value,
+  missingFile: !invoiceId.value && !!preview.value && !file.value,
+  validation: preview.value?.pruefbericht,
+  pdfSuggestions: !!Object.keys(preview.value?.pdf_hints || {}).length,
+  duplicate: preview.value && kind.value !== 'correction' ? duplicates : undefined,
+  sessionExpired: sessionExpired.value || duplicates.sessionExpired,
+  error: error.value,
+  fields: fieldErrors.value,
+  bankWarning: ibanCheck.value?.status === 'invalid' ? ibanCheck.value.issues[0]?.message || 'Bitte mit dem Original abgleichen.' : undefined,
+  budgetConflict: !budgetId.value && !!preview.value?.rule_conflict && kind.value !== 'correction',
+}));
 async function discardDraft() {
   if (await draft.discard()) await navigateTo('/rechnungen/Rechnungseingang');
 }
@@ -231,6 +267,7 @@ function clearUrl() { if (originalUrl.value.startsWith('blob:')) URL.revokeObjec
 function populate(values: Record<string, unknown>) {
   baseValues.value = { ...values };
   for (const key of Object.keys(form) as (keyof typeof form)[]) form[key] = values[key] == null ? (key === 'currency' ? 'EUR' : '') : String(values[key]);
+  payable.initialize();
   form.invoice_date = form.invoice_date.slice(0, 10); form.due_date = form.due_date.slice(0, 10);
   if (!form.description) form.description = intakeDescription(form.supplier_name, supplierCredit.value);
 }
@@ -240,17 +277,42 @@ async function perform(message: string, work: () => Promise<void>) {
     sessionExpired.value = (e as { status?: number }).status === 401;
     if ((e as { status?: number }).status === 409) duplicates.refresh();
     error.value = apiError(e);
-    if (Object.keys(fieldErrors.value).length) await showErrors();
   } finally { busy.value = false; }
+  if (error.value) await showErrors();
+}
+function dragOver(event: DragEvent) {
+  const transfer = event.dataTransfer;
+  if (!transfer) return;
+  dragging.value = !busy.value && draft.ready.value && transfer.types.includes('Files');
+  transfer.dropEffect = dragging.value ? 'copy' : 'none';
+}
+async function dropFile(event: DragEvent) {
+  dragging.value = false;
+  if (file.value || !event.dataTransfer?.files.length) return;
+  await acceptFiles(event.dataTransfer.files);
 }
 async function selectFile(event: Event) {
-  const selected = (event.target as HTMLInputElement).files?.[0];
-  if (!selected) return;
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (files.length) await acceptFiles(files);
+}
+async function acceptFiles(files: FileList | File[]) {
+  if (busy.value || !draft.ready.value || invoiceId.value) return;
+  const selected = files[0];
+  if (files.length !== 1 || !selected) {
+    error.value = 'Bitte genau eine Rechnung als PDF- oder XML-Datei auswählen.';
+    await showErrors();
+    return;
+  }
   if (!/\.(pdf|xml)$/i.test(selected.name) || selected.size > 10 * 1024 * 1024 || selected.size === 0) {
-    error.value = 'Bitte eine PDF- oder XML-Datei zwischen 1 Byte und 10 MiB auswählen.'; return;
+    error.value = 'Bitte eine PDF- oder XML-Datei zwischen 1 Byte und 10 MiB auswählen.';
+    await showErrors();
+    return;
   }
   const reattach = draft.restored.value && !file.value && !!preview.value;
   if (!reattach) {
+    discount.value = discountDrafts();
     kind.value = 'invoice'; budgetId.value = null;
     multipleBudgets.value = false; budgetDistribution.value = [];
     aiNotice.value = ''; aiSuggestions.value = null; ibanCheck.value = null; preview.value = null; ocrText.value = ''; reviewReason.value = '';
@@ -265,6 +327,7 @@ async function checkFile(preserveInputs = false) {
   if (!selected) return;
   await perform('Original wird ausgelesen und geprüft. Das kann bis zu zwei Minuten dauern.', async () => {
     const previous = preserveInputs ? { ...form } : null;
+    const manualPayable = payable.overridden.value;
     const firstPreview = !preview.value && !invoiceId.value && !preserveInputs;
     const body = new FormData(); body.append('datei', selected);
     preview.value = await $fetch<Preview>('/api/v1/incoming-e-invoices/preview', { method: 'POST', body, timeout: 130000, retry: 0 });
@@ -284,6 +347,7 @@ async function checkFile(preserveInputs = false) {
     if (previous) for (const key of Object.keys(form) as (keyof typeof form)[]) {
       form[key] = previous[key];
     }
+    if (previous) payable.initialize(manualPayable);
   });
 }
 async function readText() {
@@ -317,8 +381,14 @@ async function save() {
     return;
   }
   if (supplierCredit.value && !form.supplier_name.trim()) { fieldErrors.value = { supplier_name: 'Bitte den Aussteller angeben.' }; await showErrors(); return; }
-  if (multipleBudgets.value) { const issue = distributionError(budgetDistribution.value, form.amount); if (issue) { error.value = issue; return; } }
-  if (!validate({ ...form, notes: notes.value, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured)) { await showErrors(); return; }
+  if (multipleBudgets.value) {
+    const issue = distributionError(budgetDistribution.value, form.amount);
+    if (issue) { fieldErrors.value = { budget_distribution: issue }; await showErrors(); return; }
+  }
+  const terms = canEnterDiscount.value ? discountSchedule(discount.value, form) : null;
+  const valid = validate({ ...form, notes: notes.value, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured);
+  if (terms?.error) fieldErrors.value.manual_discount = terms.error;
+  if (!valid || terms?.error) { await showErrors(); return; }
   await perform('Original wird erneut geprüft und gemeinsam mit der Rechnung gespeichert.', async () => {
     const values = { ...baseValues.value, ...form, amount: form.amount.replace(',', '.'),
       payment_amount: form.payment_amount ? form.payment_amount.replace(',', '.') : null,
@@ -327,7 +397,7 @@ async function save() {
       budget_id: budgetId.value, is_outgoing: false, notes: notes.value || null, payment_method: supplierCredit.value ? 'transfer' : paymentMethod.value,
       vat_id: issuerVat.value.trim() || null,
       budget_distribution: multipleBudgets.value ? distributionPayload(budgetDistribution.value) : null };
-    const data = { invoice: values, duplicate_decision: duplicates.decision, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };
+    const data = { invoice: values, manual_discount: terms?.value ?? null, duplicate_decision: duplicates.decision, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };
     let saved: Invoice;
     if (invoiceId.value) {
       saved = await $fetch<Invoice>('/api/v1/incoming-e-invoices/invoice/' + invoiceId.value,
@@ -360,6 +430,7 @@ onMounted(async () => {
       issuerVat.value = invoice.vat_id || '';
       const report = invoice.validation_report as DocumentValidationReport | undefined;
       preview.value = { filename: invoice.file_name || invoice.xml_name || (source.has_pdf ? 'Rechnungsoriginal.pdf' : 'Rechnungsoriginal.xml'),
+        plain_pdf: source.has_pdf && !source.has_xml,
         structured: report?.status === 'gueltig' && !report.partial_profile,
         document_type: String(source.metadata?.dokumenttyp || ''), suggested: source.suggested || {},
         direct_debit_hint: source.direct_debit_hint,
@@ -368,6 +439,7 @@ onMounted(async () => {
       version.value = invoice.version; budgetId.value = invoice.budget_id || null; notes.value = invoice.notes || '';
       multipleBudgets.value = !!invoice.budget_distribution?.length; budgetDistribution.value = distributionDraft(invoice.budget_distribution || []);
       populate(invoice as unknown as Record<string, unknown>);
+      discount.value = discountDrafts(invoice.manual_discount);
       paymentMethod.value = invoice.payment_method || 'transfer';
     }
     hasPdf.value = source.has_pdf;
@@ -382,17 +454,40 @@ onBeforeUnmount(() => {
 });
 </script>
 <style scoped>
-.kind-card { min-width:0; margin-bottom:18px; }
-.intake-validation{margin-bottom:20px}
-.error-box + .primary-button { margin-top:14px; }
+.card.kind-card { min-width:0; margin-bottom:0; padding-block:16px; }
+.incoming-editor { padding-top:20px; }
+.save-actions { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.fields-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; justify-content:space-between; margin-bottom:16px; }
+.card .fields-heading h2 { margin:0; }
+.fields-heading span { font-size:12px; color:var(--muted); }
+.intake-layout .document-column, .intake-layout .kind-card { margin-top:14px; }
+.intake-layout :is(input,textarea,select,button,[tabindex]) { scroll-margin-top:90px; }
+@media(max-width:1199px) { .intake-layout :is(input,textarea,select,button,[tabindex]) { scroll-margin-top:142px; } }
+@media(max-width:767px) { .intake-layout :is(input,textarea,select,button,[tabindex]) { scroll-margin-top:216px; } }
 
 .intake-layout > * { min-width: 0; }.field-error { color: var(--danger-text); font-size: 13px; line-height: 1.5; }[aria-invalid=true] { border-color: var(--danger-line); box-shadow: 0 0 0 1px #b32134; }.error-box ul { padding-left: 22px; line-height: 1.8; }.error-box a { text-decoration: underline; }
-@media(min-width:1200px) { .intake-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }.document-column { position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow: auto; }.field-grid { grid-template-columns: minmax(0, 1fr); } }.card { padding: clamp(18px, 3vw, 30px); margin: 24px 0; }
+@media(min-width:1200px) { .intake-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }.document-column { position: sticky; top: 82px; max-height: calc(100vh - 102px); overflow: auto; }.field-grid { grid-template-columns: minmax(0, 1fr); } }.card { padding: clamp(18px, 3vw, 30px); margin: 24px 0; }
 .card h2 { margin-bottom: 16px; }.subtle { line-height: 1.65; margin: 14px 0; }.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .spacing { margin-top: 18px; }.original { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 20px 0; }.original strong { overflow-wrap: anywhere; width: 100%; }
 .check { display: flex; align-items: start; gap: 12px; line-height: 1.6; }.check input { width: 20px; height: 20px; flex-shrink: 0; margin-top: 3px; }
 .notice { padding: 16px; background: var(--surface-subtle); border-radius: 10px; line-height: 1.65; }.notice a { text-decoration: underline; }
-input[readonly] { background: var(--surface-subtle); color: var(--muted); }input[type=file] { max-width: 100%; padding: 12px; white-space: normal; }
+input[readonly] { background: var(--surface-subtle); color: var(--muted); }
+.original-drop {
+  position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:8px; padding:24px 12px; min-height:max(350px,65vh); border:2px dashed var(--field-border);
+  border-radius:12px; background:var(--surface-subtle); color:var(--muted); text-align:center; font-size:13px;
+}
+@media(min-width:1200px) { .original-drop { min-height:max(480px,calc(100vh - 290px)); } }
+.original-drop input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.original-drop > :not(input) { pointer-events:none; }
+.original-drop:has(:disabled) { opacity:.65; }
+.original-drop:focus-within { outline:3px solid var(--accent-text); outline-offset:3px; }
+.original-drop:has(input:enabled):is(:hover,:focus-within,.dragging) { background:var(--accent-soft); border-color:var(--accent-text); }
+.original-drop.dragging { border-style:solid; }
+.original-drop strong { color:var(--heading); font-size:16px; }
+.original-drop .secondary-button { margin-top:12px; color:var(--accent-text); border-color:var(--accent-line); }
+.upload-icon { display:grid; place-items:center; width:56px; height:56px; margin-bottom:8px; color:var(--accent-text); background:var(--surface); border-radius:50%; }
+.upload-icon svg { width:27px; height:27px; }
 details { margin-top: 18px; }summary { min-height: 44px; cursor: pointer; padding: 12px 0; }.ocr-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; font: inherit; padding: 16px; background: var(--surface-subtle); }
 .metadata { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px 18px; }.metadata dt, .metadata dd { overflow-wrap: anywhere; }.metadata dt { color: var(--muted); }
 fieldset { min-width: 0; }

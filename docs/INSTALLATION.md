@@ -2,7 +2,7 @@
 
 Der [Schnellstart](SCHNELLSTART.md) beschreibt die Installation auf einem eigenen Server mit öffentlicher IPv4-Adresse. Hier findest du die Einstellungen für einen Anschluss mit wechselnder IP-Adresse, abweichende Ports und die Zertifikatsprüfung per DNS.
 
-Der Installer kann Docker auf Debian 12 und 13 sowie Ubuntu 24.04 und 26.04 für amd64 und arm64 einrichten. Falls bereits Container-Pakete installiert sind, bleiben sie erhalten. Für den Betrieb brauchst du Python ab 3.11, einen lokalen Docker-Dienst mit Unix-Socket und Docker Compose ab Version 2.30.
+Der Installer kann Docker auf Debian 12 und 13 sowie Ubuntu 24.04 und 26.04 für amd64 und arm64 einrichten. Falls bereits Container-Pakete installiert sind, bleiben sie erhalten. Auf dem Server benötigen die Installationsskripte Python ab 3.11, einen lokalen Docker-Dienst mit Unix-Socket und Docker Compose ab Version 2.30. Backend, Worker und Dokumentdienst bringen Python 3.15 in ihren Images mit.
 
 Für [automatische Updates](BETRIEB.md#automatische-updates) benötigt der Server systemd. Bei einer Neuinstallation aus einem stabilen GitHub-Release gilt auch mit `--non-interactive` die Voreinstellung „täglich um 04:00 Uhr nach Serverzeit“. Mit `--timezone Europe/Berlin` legst du die deutsche Ortszeit für den Update-Lauf fest, ohne die Systemuhr zu ändern. Wenn du selbst über den Zeitpunkt entscheiden möchtest oder kein systemd einsetzt, ergänze beim Installieren `--no-auto-update`.
 

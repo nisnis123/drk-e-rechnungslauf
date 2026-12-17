@@ -1,10 +1,38 @@
 import type { DisplayWorkflowStep } from './budgetWorkflow';
 import type { InvoiceBudgetControl } from '../types/budgetMonitoring';
+import type { CorrectionEvent, InvoiceCorrections, WaiverDecision } from '../types/invoiceCorrection';
 
 export interface WorkflowEvidence {
   key: string; actor: string; at: string; label: string;
   text?: string; textLabel?: string; context?: string;
 }
+export function remainderActionLabel(entry?: InvoiceCorrections) {
+  if (!entry?.can_record_payment || !entry.remainder_action || entry.waiver_request?.state === 'pending'
+      || !(Number(entry.balance.paid) > 0 && Number(entry.balance.outstanding) > 0)) return '';
+  return { discount: 'Skonto gewähren', goodwill: 'Restbetrag erlassen', request_waiver: 'Verzicht beantragen' }[entry.remainder_action];
+}
+
+export function waiverEvidence(decisions: WaiverDecision[] = [], reason?: string): WorkflowEvidence[] {
+  const labels = { requested: 'Verzicht beantragt', partially_approved: 'Teilfreigabe erteilt',
+    approved: 'Verzicht freigegeben', rejected: 'Verzicht abgelehnt', withdrawn: 'Antrag zurückgezogen' };
+  return decisions.map((decision, index) => ({
+    key: decision.action + index, label: labels[decision.action], actor: decision.actor_name, at: decision.recorded_at,
+    ...(decision.action === 'requested' && reason ? { text: reason, textLabel: 'Begründung' } : {}),
+    ...(decision.action === 'rejected' && decision.rejection_reason
+      ? { text: decision.rejection_reason, textLabel: 'Begründung der Ablehnung' } : {}),
+  }));
+}
+
+export function correctionEvidence(event: CorrectionEvent): WorkflowEvidence[] {
+  const reason = event.kind === 'goodwill' || event.kind === 'waiver_rejected' ? event.waiver_reason : undefined;
+  if (event.decisions?.length) return waiverEvidence(event.decisions, reason);
+  if (!event.actor_name || !event.recorded_at) return [];
+  const labels = { payment: 'Zahlung erfasst', discount: 'Skonto bestätigt', goodwill: 'Verzicht bestätigt', waiver_rejected: 'Verzicht abgelehnt',
+    credit: 'Beleg erstellt', refund: 'Rückzahlung erfasst', offset: 'Verrechnung erfasst' };
+  return [{ key: event.id, actor: event.actor_name, at: event.recorded_at, label: labels[event.kind],
+    ...(reason ? { text: reason, textLabel: 'Begründung' } : {}) }];
+}
+
 const titles: Record<string,string> = {
   BUDGET_APPROVAL:'Rechnung freigeben', LEAD_APPROVAL:'Leitungsfreigabe erteilen',
   SENT2CUSTOMER:'Rechnung versenden', REMINDER_1_SENT:'Erste Erinnerung versenden',

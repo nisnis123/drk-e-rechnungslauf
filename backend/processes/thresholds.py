@@ -2,6 +2,7 @@
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+DEFAULT_WAIVER_LIMIT = '50.00'
 DEFAULT_THRESHOLDS = {
     'leadership_information_eur_from': '500.00',
     'leadership_approval_eur_above': '1000.00',

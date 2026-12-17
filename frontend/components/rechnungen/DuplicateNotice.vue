@@ -3,7 +3,6 @@
     Dublettenprüfung nicht verfügbar.
     <button type="button" class="secondary-button" @click="emit('refresh')">Erneut prüfen</button>
   </div>
-  <p v-else-if="pending && !first" class="duplicate-status subtle" role="status">Dubletten werden geprüft …</p>
   <section v-else-if="report || first" class="duplicate-notice" :class="{ compact }" :data-tone="tone" aria-label="Dublettenprüfung">
     <div class="summary">
       <svg v-if="tone !== 'info'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3zM12 9v4M12 17h.01" /></svg>
@@ -17,7 +16,7 @@
         <div v-if="first && !compact && first.line_match">Positionen · {{ lineComparison(first) }}</div>
       </div>
       <div v-if="first" class="tools">
-        <NuxtLink v-if="!compact" :to="link(first)" target="_blank" rel="noopener">{{ first.filename ? 'Eingang' : 'Vorgang' }} öffnen ↗</NuxtLink>
+        <NuxtLink v-if="!compact && first.id" :to="link(first)" target="_blank" rel="noopener">{{ first.filename ? 'Eingang' : 'Vorgang' }} öffnen ↗</NuxtLink>
         <button type="button" class="compare" :aria-expanded="expanded" @click="expanded = !expanded">
           {{ expanded ? 'Vergleich schließen' : 'Vergleichen' }} <AppIcon :name="expanded ? 'close' : 'arrow'" />
         </button>
@@ -27,7 +26,7 @@
       <article v-for="match in hits" :key="match.id">
         <div class="row">
           <strong>{{ hitLabels[match.status] }} · {{ match.filename || match.invoice_number }} · {{ date(match.created_at) }}</strong>
-          <NuxtLink :to="link(match)" target="_blank" rel="noopener">{{ match.filename ? 'Eingang' : 'Vorgang' }} öffnen ↗</NuxtLink>
+          <NuxtLink v-if="match.id" :to="link(match)" target="_blank" rel="noopener">{{ match.filename ? 'Eingang' : 'Vorgang' }} öffnen ↗</NuxtLink>
         </div>
         <p>{{ evidenceLabels[match.evidence] }}<template v-if="match.same_domain && match.evidence !== 'domain'"> · Gleiche Absenderdomain</template><template v-if="match.same_seller"> · Gleiche Lieferantenkennung</template></p>
         <p v-if="match.status === 'paid'">{{ money(match.paid_amount, match.currency || 'EUR') }} bezahlt {{ match.payment_date ? 'am ' + date(match.payment_date) : '' }}</p>
@@ -83,12 +82,13 @@ import { decisionLabels, hitLabels, evidenceLabels, lineComparison, type Decisio
   type DuplicateReport, type DuplicateDecision, type DuplicateHit } from '~/utils/invoiceDuplicates';
 
 const props = defineProps<{
-  report?: DuplicateReport | null; documents?: DuplicateHit[]; current?: Comparison; compact?: boolean;
+  report?: DuplicateReport | null; documents?: DuplicateHit[]; current?: Comparison; compact?: boolean; initiallyExpanded?: boolean;
   canIgnore?: boolean; canRequest?: boolean; closed?: boolean; invoiceId?: string; version?: number; pending?: boolean; failed?: boolean; stage?: string;
 }>();
 const emit = defineEmits<{ ignore: []; refresh: []; request: [reason: string] }>();
 const decision = defineModel<DuplicateDecision | null>({ default: null });
-const expanded = ref(false), editing = ref(false), saving = ref(false), saveError = ref('');
+const expanded = ref(!!props.initiallyExpanded && !!(props.report?.matches.length || props.documents?.length));
+const editing = ref(false), saving = ref(false), saveError = ref('');
 const choice = ref<DecisionKind | ''>(''), reason = ref('');
 const hits = computed(() => [...props.report?.matches || [], ...props.documents || []]);
 const first = computed(() => hits.value[0]);

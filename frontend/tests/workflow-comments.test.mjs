@@ -73,7 +73,7 @@ const step = { invoice_id:7, invoice_version:1, step_id:'BUDGET_APPROVAL', step_
   description:'Budget prüfen', responsible:'Budgetverantwortung', action:'Freigeben', completed:false, completed_by:null, completed_at:null };
 const stepEvidence = component('../components/rechnungen/WorkflowStepEvidence.vue', name =>
   name === '~/utils/invoiceDisplay' ? invoiceDisplay : require(name));
-async function renderProcess(actions, props = {}, steps = [step]) {
+async function renderProcess(actions, props = {}, steps = [step], corrections) {
   const componentFile = '../components/rechnungen/WorkflowStatus.vue';
   const view = component(componentFile, name => {
     if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => { callback(); await new Promise(setImmediate); }) };
@@ -88,11 +88,11 @@ async function renderProcess(actions, props = {}, steps = [step]) {
     if (name.endsWith('WorkflowStepEvidence.vue')) return { __esModule:true, default:stepEvidence };
     if (name.endsWith('.vue')) return { __esModule:true, default:{ render:() => vue.h('div') } };
     return require(name);
-  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:() => 0 });
+  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:() => 0, $fetch:async () => corrections });
   const app = vue.createSSRApp(view, { invoiceId:'7', invoiceNumber:'TEST', version:1, currency:'EUR', outgoing:false, ...props });
   app.component('AppIcon', { render:() => vue.h('svg') });
   for (const name of ['BudgetInvoiceControl', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoicePreviewDialog',
-    'RechnungenInvoiceCreditDialog', 'RechnungenInvoiceWorkflowDialog', 'RechnungenInvoiceSettlementForm', 'RechnungenInvoiceCorrections', 'NuxtLink']) {
+    'RechnungenInvoiceCreditDialog', 'RechnungenInvoiceWorkflowDialog', 'RechnungenInvoiceSettlementForm', 'RechnungenInvoiceWaiverDecision', 'RechnungenInvoiceCorrections', 'NuxtLink']) {
     app.component(name, { render:() => vue.h('div') });
   }
   return renderToString(app);
@@ -120,6 +120,29 @@ test('payment confirmation starts with an actual Berlin calendar date, without p
   assert.doesNotMatch(await renderProcess({ action:true, decline:true, paid:false }), /type="date"/);
 });
 
+test('treasury explicitly chooses a valid discount and sends only the selected index with the payment date', async () => {
+  const payment = { ...step, step_id:'MARK_AS_PAID' };
+  const today = paymentDates.berlinDay();
+  const tier = { index:0, original:'71.96', amount:'70.52', percent:'2.00', deduction:'1.44', deadline:today };
+  const actions = { action:true, discount_options:[tier, { ...tier, index:1, deadline:'2001-01-01' }] };
+  const html = await renderProcess(actions, {}, [payment]);
+  assert.match(html, /71,96.*ohne Skonto/);
+  assert.match(html, /70,52.*mit 2 % Skonto/);
+  const radios = html.match(/<input[^>]*type="radio"[^>]*>/g);
+  assert.match(radios[0], /checked/);
+  assert.doesNotMatch(radios[1], /disabled|checked/);
+  assert.match(radios[2], /disabled/);
+  assert.match(html, /Frist abgelaufen/);
+  assert.doesNotMatch(await renderProcess({ ...actions, action:false }, {}, [payment]), /Tatsächlich gezahlt/);
+  calls.length = 0;
+  const service = serviceModule.useWorkflowService();
+  await service.executeNextStep('7', payment, '', today, 0);
+  await service.executeNextStep('7', payment, '', today);
+  assert.equal(calls[0][1].discount_index, 0);
+  assert.equal(calls[0][1].payment_date, today);
+  assert.equal(Object.hasOwn(calls[1][1], 'discount_index'), false);
+});
+
 test('the payment form also defaults to today for direct recording, outgoing invoices and credits', async () => {
   const view = component('../components/rechnungen/InvoiceSettlementForm.vue', name => {
     if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
@@ -132,6 +155,86 @@ test('the payment form also defaults to today for direct recording, outgoing inv
     assert.ok(input.includes(`value="${paymentDates.berlinDay()}"`), input);
     assert.doesNotMatch(html, /Das Vorjahr ist|field-error/);
   }
+});
+
+test('outgoing discount is opt-in and goodwill requires an explanation and final confirmation', async () => {
+  const file = '../components/rechnungen/InvoiceSettlementForm.vue';
+  const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+  const module = {}, requests = [];
+  const resolve = name => name.endsWith('paymentDates') ? { ...paymentDates, berlinDay:() => '2026-12-31' }
+    : name.endsWith('invoiceDisplay') ? invoiceDisplay : require(name);
+  new Function('require', 'exports', 'ref', 'computed', 'watch', 'useId', '$fetch',
+    transpile(compileScript(descriptor, { id:file }).content))(resolve, module, vue.ref, vue.computed, vue.watch,
+    () => 'date', async (_, request) => requests.push(request.body));
+  const scope = vue.effectScope();
+  const form = (already = false, discount = true, limit = '50.00') => scope.run(() => module.default.setup({
+    invoiceId:'7', version:2, currency:'EUR', maximum:already ? '2.38' : '119.00', payment:true, reviewPayment:true,
+    remainderOnly:already, alreadyPaid:already ? '116.62' : '0.00',
+    remainderLabel:already ? 'Restbetrag erlassen' : '',
+    receiptWaiver:{ limit, last_payment:already ? '2026-12-31' : null },
+    receiptDiscount:discount && { percent:'2.00', deadline:'2026-12-30', amount:already ? '0.00' : '116.62',
+      deduction:'2.38', last_payment:already ? '2026-12-31' : null },
+  }, { expose() {}, emit() {} }));
+  try {
+    const regular = form();
+    assert.equal(regular.useReduction.value, false);
+    regular.amount.value = '116,62';
+    await regular.submit(); await regular.submit();
+    assert.equal(requests[0].close_with, undefined);
+    const onTime = form();
+    onTime.date.value = '2026-12-30';
+    onTime.fillAmount('116.62');
+    onTime.useReduction.value = true;
+    await onTime.submit(); await onTime.submit();
+    assert.equal(requests[1].amount, '116.62');
+    assert.equal(requests[1].close_with, 'discount');
+    for (const prior of [false, true]) {
+      const late = form(prior);
+      if (!prior) { late.fillAmount('116.62'); late.useReduction.value = true; }
+      await late.submit();
+      assert.equal(late.reviewing.value, false);
+      late.reason.value = 'Nur einen Banktag verspätet.';
+      await late.submit();
+      assert.equal(late.missingConfirmation.value, true);
+      late.goodwillConfirmed.value = true;
+      await late.submit();
+      assert.equal(requests.at(-1).kind, prior ? 'remainder' : 'payment');
+      assert.equal(requests.at(-1).amount, prior ? '2.38' : '116.62');
+      assert.equal(requests.at(-1).close_with, 'goodwill');
+      assert.equal(requests.at(-1).booking_date, '2026-12-31');
+    }
+    assert.equal(requests.length, 4);
+    for (const [amount, expected] of [['69.00', 'goodwill'], ['68.99', 'request_waiver']]) {
+      const arbitrary = form(false, false);
+      arbitrary.fillAmount(amount);
+      assert.equal(arbitrary.useReduction.value, false);
+      arbitrary.useReduction.value = true;
+      arbitrary.reason.value = 'Vereinbarter Restverzicht';
+      await arbitrary.submit();
+      assert.equal(arbitrary.remaining.value, expected === 'goodwill' ? 0 : 50.01);
+      await arbitrary.submit();
+      assert.equal(arbitrary.missingConfirmation.value, true);
+      arbitrary.goodwillConfirmed.value = true;
+      await arbitrary.submit();
+      assert.equal(requests.at(-1).amount, amount);
+      assert.equal(requests.at(-1).close_with, expected);
+    }
+    const limited = form(false, true, '0.00');
+    limited.fillAmount('116.62');
+    limited.useReduction.value = true;
+    assert.equal(limited.requesting.value, true);
+    limited.date.value = '2026-12-30';
+    assert.equal(limited.requesting.value, false);
+    assert.equal(limited.timely.value, true);
+    const later = form(true, false);
+    assert.equal(later.useReduction.value, true);
+    assert.equal(later.difference.value, 238);
+    assert.equal(later.submitLabel.value, 'Erlass prüfen');
+    later.reason.value = 'Rundungsdifferenz erlassen';
+    await later.submit();
+    assert.equal(later.submitLabel.value, 'Restbetrag erlassen');
+    assert.equal(requests.length, 6);
+  } finally { scope.stop(); }
 });
 
 test('an incoming edit link alone enables the workflow menu even when a budget is still pending', async () => {
@@ -153,6 +256,103 @@ test('the current process step offers a comment only when the user has an availa
   assert.doesNotMatch(readOnly, /Kommentar \(optional\)/);
   const closed = await renderProcess({ action:false, decline:false, paid:false }, { closed:true });
   assert.doesNotMatch(closed, /Kommentar \(optional\)/);
+});
+
+test('remainder shortcut requires an authorized partial payment with an open, decidable balance', () => {
+  const entry = { can_record_payment:true, balance:{paid:'69.00', outstanding:'50.00'}, remainder_action:'goodwill' };
+  const label = presentation.remainderActionLabel;
+  assert.equal(label(entry), 'Restbetrag erlassen');
+  assert.equal(label({...entry,remainder_action:'request_waiver'}), 'Verzicht beantragen');
+  assert.equal(label({...entry,remainder_action:'discount'}), 'Skonto gewähren');
+  for (const changes of [{can_record_payment:false}, {remainder_action:null}, {waiver_request:{state:'pending'}},
+      {balance:{paid:'0.00',outstanding:'50.00'}}, {balance:{paid:'69.00',outstanding:'0.00'}}]) {
+    assert.equal(label({...entry,...changes}), '');
+  }
+});
+
+test('recorded payment, request and approval share shipment evidence formatting and keep the booking date', async () => {
+  const sent = {...step,step_id:'SENT2CUSTOMER',completed:true,completed_at:'2026-12-16T08:30:00',completed_by_name:'Test Secretary'};
+  const payment = {id:'p',kind:'payment',date:'2026-12-15',amount:'68.99',recorded_at:'2026-12-17T09:32:10',actor_name:'Kasse <Test>'};
+  const decisions = [{action:'requested',actor_name:'Test Kasse',recorded_at:'2026-12-17T09:32:11'},
+    {action:'approved',actor_name:'Test Leitung',recorded_at:'2026-12-18T10:00:00'}];
+  const waiver = {id:'w',kind:'goodwill',date:payment.date,amount:'50.01',actor_name:'Test Leitung',recorded_at:'2026-12-18T10:00:01',decisions};
+  const html = await renderProcess({}, {outgoing:true,closed:true}, [sent],
+    {credits:[],timeline:[waiver,payment],balance:{goodwill:'50.01',outstanding:'0.00',tracked:true}});
+  assert.ok(html.indexOf('Versand bestätigt') < html.indexOf('Zahlung eingegangen'));
+  assert.ok(html.indexOf('Zahlung eingegangen') < html.indexOf('Restbetrag erlassen'));
+  assert.match(html, /Buchungsdatum 15[.]12[.]2026/);
+  assert.match(html, /Zahlung erfasst · Kasse &lt;Test&gt;/);
+  assert.match(html, /Verzicht beantragt · Test Kasse/);
+  assert.match(html, /Verzicht freigegeben · Test Leitung/);
+  assert.equal((html.match(/Test Leitung/g)||[]).length,1);
+  assert.equal((html.match(/class="workflow-proof-person"/g)||[]).length,4);
+  for (const evidence of [payment,...decisions]) assert.ok(html.includes(invoiceDisplay.invoiceTimestamp(evidence.recorded_at)));
+  assert.equal(presentation.correctionEvidence({...waiver,decisions:[]})[0].label,'Verzicht bestätigt');
+  assert.equal(presentation.correctionEvidence({...payment,kind:'discount'})[0].label,'Skonto bestätigt');
+});
+
+test('a waiver reason appears once under the original decision or request, never under the payment or approval', async () => {
+  const sent = {...step,step_id:'SENT2CUSTOMER',completed:true,completed_at:'2026-12-16T08:30:00',completed_by_name:'Test Secretary'};
+  const payment = {id:'p',kind:'payment',date:'2026-12-17',amount:'68.99',recorded_at:'2026-12-17T09:32:10',actor_name:'Kasse'};
+  const waiver = {...payment,id:'w',kind:'goodwill',amount:'50.01',recorded_at:'2026-12-18T10:00:00',
+    waiver_reason:'Nach Rücksprache\n<Begründung & Test>'};
+  const approval = [{action:'requested',actor_name:'Kasse',recorded_at:'2026-12-17T09:32:11'},
+    {action:'approved',actor_name:'Leitung',recorded_at:'2026-12-18T10:00:00'}];
+  for (const decisions of [[], approval]) {
+    const html = await renderProcess({}, {outgoing:true,closed:true}, [sent],
+      {credits:[],timeline:[payment,{...waiver,decisions}],balance:{goodwill:'50.01',outstanding:'0.00',tracked:true}});
+    assert.match(html, /<span>Begründung<\/span><p>Nach Rücksprache\n&lt;Begründung &amp; Test&gt;<\/p>/);
+    assert.equal(html.split('Nach Rücksprache').length, 2);
+    assert.ok(html.indexOf('Nach Rücksprache') > html.indexOf(decisions.length ? 'Verzicht beantragt · Kasse' : 'Verzicht bestätigt · Kasse'));
+    if (decisions.length) assert.ok(html.indexOf('Nach Rücksprache') < html.indexOf('Verzicht freigegeben · Leitung'));
+  }
+  assert.equal(presentation.correctionEvidence({...waiver,kind:'payment'})[0].text, undefined);
+  assert.equal(presentation.correctionEvidence({...waiver,waiver_reason:undefined})[0].text, undefined);
+});
+
+test('waiver rejection can be sent empty and its optional text never follows another decision', async () => {
+  const file = '../components/rechnungen/InvoiceWaiverDecision.vue';
+  const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+  const module = {}, requests = [];
+  const resolve = name => name.endsWith('invoiceDisplay') ? invoiceDisplay : name.endsWith('workflowPresentation') ? presentation
+    : name.endsWith('WorkflowStepEvidence.vue') ? { __esModule:true,default:stepEvidence } : require(name);
+  new Function('require', 'exports', 'ref', 'computed', '$fetch', transpile(compileScript(descriptor, {id:file}).content))(
+    resolve, module, vue.ref, vue.computed, async (_, request) => requests.push(request.body));
+  const form = module.default.setup({ invoiceId:'7', version:4, request:{state:'pending',can_review:true} },
+    {expose() {},emit() {}});
+  form.selection.value = 'reject';
+  await form.decide();
+  form.rejectionReason.value = '   ';
+  await form.decide();
+  form.rejectionReason.value = '  Bitte Restbetrag einfordern.  ';
+  await form.decide();
+  form.back();
+  assert.equal(form.rejectionReason.value, '');
+  form.selection.value = 'approve';
+  await form.decide();
+  assert.deepEqual(requests.map(({decision,reason}) => [decision,reason]), [
+    ['reject',undefined],['reject',undefined],['reject','Bitte Restbetrag einfordern.'],['approve',undefined],
+  ]);
+});
+
+test('the rejection comment belongs to the leader, with no placeholder or payment for a blank refusal', async () => {
+  const sent = {...step,step_id:'SENT2CUSTOMER',completed:true,completed_at:'2026-12-16T08:30:00',completed_by_name:'Test Secretary'};
+  const requested = {action:'requested',actor_name:'Kasse',recorded_at:'2026-12-17T09:32:11'};
+  const rejected = {action:'rejected',actor_name:'Leitung',recorded_at:'2026-12-18T10:00:00'};
+  for (const reason of [undefined, 'Bitte Rate einfordern.\n<Intern>']) {
+    const event = {id:'w',kind:'waiver_rejected',date:rejected.recorded_at,recorded_at:rejected.recorded_at,amount:'59.00',
+      waiver_reason:'Antrag der Kasse',decisions:[requested,{...rejected,rejection_reason:reason}]};
+    const html = await renderProcess({}, {outgoing:true}, [sent],
+      {credits:[],timeline:[event],balance:{goodwill:'0.00',outstanding:'59.00',tracked:true}});
+    assert.match(html,/data-state="rejected"/);
+    assert.match(html,/Verzicht abgelehnt · Leitung/);
+    assert.ok(html.indexOf('Antrag der Kasse') < html.indexOf('Verzicht abgelehnt · Leitung'));
+    assert.doesNotMatch(html,/Buchungsdatum|Restbetrag erlassen/);
+    if (reason) {
+      assert.match(html,/Begründung der Ablehnung<\/span><p>Bitte Rate einfordern\.\n&lt;Intern&gt;/);
+      assert.ok(html.indexOf('Begründung der Ablehnung') > html.indexOf('Verzicht abgelehnt · Leitung'));
+    } else assert.doesNotMatch(html,/Begründung der Ablehnung/);
+  }
 });
 
 test('the timeline shows every saved comment directly at the completed step, as escaped text', async () => {

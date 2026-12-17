@@ -9,7 +9,7 @@ from .escalation import Escalation
 from .mail import Mail
 from .action_validaton_utils import ActionValidationUtils
 class WorkflowExecutor:
-    def __init__(self, db: Session,  workflow_step: WorkflowModel, invoice: InvoiceModel, current_user_id: int, is_treasurer: bool , WorkflowModel=WorkflowModel, roles=None, mail_content=None, manual_delivery=None, payment_date=None):
+    def __init__(self, db: Session,  workflow_step: WorkflowModel, invoice: InvoiceModel, current_user_id: int, is_treasurer: bool , WorkflowModel=WorkflowModel, roles=None, mail_content=None, manual_delivery=None, payment_date=None, discount_index=None):
         self.db = db
         self.workflow_step = workflow_step  # Der gerade abgeschlossene Schritt
         self.invoice = invoice            # Die zugehörige Rechnung
@@ -21,6 +21,8 @@ class WorkflowExecutor:
         self.mail_content = mail_content
         self.manual_delivery = manual_delivery
         self.payment_date = payment_date
+        self.discount_index = discount_index
+        self.payment_discount = None
     def validate_action(self):
         """
         Validiert, ob der aktuelle Benutzer berechtigt ist, diesen Workflow-Schritt auszuführen.
@@ -145,7 +147,8 @@ class WorkflowExecutor:
 
     def _action_paid(self):
         from core.invoice_balance import finalize_legacy_payment
-        finalize_legacy_payment(self.db, self.invoice, self.current_user_id, self.payment_date)
+        self.payment_discount = finalize_legacy_payment(
+            self.db, self.invoice, self.current_user_id, self.payment_date, self.discount_index)
         self._log_action("Vom Kassier bezahlt. Rechnung wird als BEZAHLT markiert.")
         self.invoice.status = InvoiceStatus.PAID
         self.invoice.is_archived = True
@@ -182,13 +185,8 @@ class WorkflowExecutor:
 
         
     def _action_mark_as_paid(self):
-        from core.invoice_balance import finalize_legacy_payment
-        finalize_legacy_payment(self.db, self.invoice, self.current_user_id, self.payment_date)
+        self._action_paid()
         self._log_action(f"Rechnung wird von Kassier bezahlt '{self.workflow_step.action}'.")
-        # Rechnung als bezahlt markieren
-        self.invoice.status = InvoiceStatus.PAID
-        self.invoice.is_archived = True
-        self.db.add(self.invoice)
     
         # Benachrichtige alle involvierten Benutzer
         Escalation(

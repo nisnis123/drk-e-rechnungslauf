@@ -8,6 +8,7 @@
         <div v-if="menuOpen" class="workflow-menu-items">
           <NuxtLink v-if="incomingEditLink" :to="incomingEditLink" @click="closeWorkflowMenu()">{{ supplierCredit ? 'Gutschrift überarbeiten' : 'Rechnung überarbeiten' }}</NuxtLink>
           <button v-if="!outgoing && canCreateRule" type="button" @click="closeWorkflowMenu(true); emit('create-rule')">Regel aus Rechnung erstellen</button>
+          <button v-if="remainderLabel" type="button" @click="openAction('remainder')">{{ remainderLabel }}</button>
           <button v-if="corrections?.can_create_credit" type="button" @click="openAction('credit')">Teilgutschrift erstellen</button>
           <button v-if="corrections?.can_create_full_refund" type="button" @click="openAction('full-refund')">Stornorechnung erstellen</button>
           <button v-if="corrections?.balance.tracked || corrections?.balance.correction_pending" type="button" @click="openAction('history')">Korrekturen und Zahlungen</button>
@@ -19,6 +20,9 @@
       <span>{{ Number(corrections.balance.refundable) ? 'Guthaben' : 'Offener Betrag' }}</span>
       <strong>{{ invoiceMoney(Number(corrections.balance.refundable) ? corrections.balance.refundable : corrections.balance.outstanding, currency) }}</strong>
     </div>
+    <RechnungenInvoiceWaiverDecision
+      v-if="corrections?.waiver_request && corrections.waiver_request.state !== 'rejected'" :request="corrections.waiver_request"
+      :invoice-id="invoiceId" :version="version" :currency="currency" @saved="correctionChanged" />
     <p v-if="awaitingBudget" class="workflow-empty awaiting-budget">{{ supplierCredit ? 'Die Gutschrift' : 'Die Rechnung' }} wartet im Sekretariat auf eine Budgetzuordnung. Freigabe und Zahlung sind pausiert.</p>
     <div v-else class="workflow-content">
       <div class="workflow-section-heading">
@@ -88,9 +92,16 @@
           <li v-else-if="row.event" class="workflow-step" :data-state="correctionStep(row.event)">
             <span class="workflow-step-icon" aria-hidden="true"><AppIcon :name="correctionStep(row.event) === 'rejected' ? 'close' : correctionStep(row.event) === 'pending' ? 'clock' : 'check'" /></span>
             <div class="workflow-step-main">
-              <div class="workflow-step-heading"><h4>{{ eventTitle(row.event) }}</h4><span class="workflow-step-status">{{ creditDocuments[row.event.id]?.refund_invoice_id ? creditStatus(creditDocuments[row.event.id]!) : 'Erfolgt' }}</span></div>
-              <p class="workflow-responsibility">{{ eventDate(row.event) }}</p>
-              <p class="workflow-step-detail">{{ invoiceMoney(row.event.amount, currency) }}<template v-if="row.event.number"> · {{ row.event.number }}</template></p>
+              <div class="workflow-step-heading"><h4>{{ eventTitle(row.event) }}</h4><span class="workflow-step-status">{{ eventStatus(row.event) }}</span></div>
+              <p v-if="row.event.kind === 'waiver_rejected'" class="workflow-responsibility">
+                Beantragter Verzicht · {{ invoiceMoney(row.event.amount, currency) }}
+              </p>
+              <p v-else class="workflow-responsibility">
+                {{ invoiceMoney(row.event.amount, currency) }}<template v-if="row.event.number"> · {{ row.event.number }}</template>
+                <template v-if="row.event.kind !== 'credit'"> · Buchungsdatum {{ invoiceDate(row.event.date) }}</template>
+                <template v-else-if="creditDocuments[row.event.id]?.issued_at"> · Ausgestellt {{ invoiceTimestamp(row.event.date, 'Europe/Berlin') }}</template>
+              </p>
+              <WorkflowStepEvidence :entries="correctionEvidence(row.event)" />
               <NuxtLink
                 v-if="creditDocuments[row.event.id]?.refund_invoice_id" class="secondary-button"
                 :to="`/rechnungen/RechnungseingangEinzelansicht?id=${creditDocuments[row.event.id]?.refund_invoice_id}`">Freigabevorgang öffnen</NuxtLink>
@@ -122,7 +133,25 @@
                     :aria-invalid="!!dateError" :aria-describedby="dateError ? dateErrorId : undefined" :disabled="isExecuting || isCompleting">
                   <small v-if="dateError" :id="dateErrorId" class="field-error" role="alert">{{ dateError }}</small>
                 </label>
-                <ActionCommentField v-if="shouldShowActionButtons" v-model="actionComment" :disabled="isExecuting || isCompleting || isDeclining" />
+                <fieldset
+                  v-if="shouldShowActionButtons && showPaymentDate && discountOptions.length" class="discount-choice"
+                  :disabled="isExecuting || isDeclining || isCompleting">
+                  <legend>Tatsächlich gezahlt</legend>
+                  <label>
+                    <input v-model="discountIndex" type="radio" :name="'discount-' + invoiceId" :value="null">
+                    <span><strong>{{ invoiceMoney(discountOptions[0]?.original, currency) }}</strong> ohne Skonto</span>
+                  </label>
+                  <label v-for="option in discountOptions" :key="option.index" :class="{ expired: paymentDate > option.deadline }">
+                    <input
+                      v-model="discountIndex" type="radio" :name="'discount-' + invoiceId" :value="option.index"
+                      :disabled="!paymentDate || paymentDate > option.deadline">
+                    <span><strong>{{ invoiceMoney(option.amount, currency) }}</strong> mit {{ invoiceQuantity(option.percent) }} % Skonto
+                      <small>Bis {{ invoiceDate(option.deadline) }}<template v-if="paymentDate > option.deadline"> · Frist abgelaufen</template></small>
+                    </span>
+                  </label>
+                  <p v-if="selectedDiscount && !dateError" role="status">{{ invoiceMoney(selectedDiscount.deduction, currency) }} werden im Budget wieder frei.</p>
+                </fieldset>
+                <ActionCommentField v-if="shouldShowActionButtons && !waiverPending" v-model="actionComment" :disabled="isExecuting || isCompleting || isDeclining" />
                 <WorkflowActions v-if="shouldShowActionButtons" v-model:open="showSecondaryActions" :primary="primaryButtonAction" :secondary="secondaryButtonActions" :busy="isExecuting || isCompleting || isDeclining" />
               </template>
               <p v-if="awaitingDelivery && row.step.step_id === 'SENT2CUSTOMER'" class="workflow-action-notice"><AppIcon name="clock" />Bestätigung durch den Mailserver ausstehend.</p>
@@ -166,11 +195,16 @@
     v-if="(activeAction === 'credit' || activeAction === 'full-refund') && corrections" :invoice-id="invoiceId" :invoice-number="invoiceNumber"
     :full="activeAction === 'full-refund'" :requires-approval="corrections.needs_refund_approval"
     :version="version" :currency="currency" :positions="corrections.positions" :balance="corrections.balance" :default-intro="corrections.intro || ''" @close="closeAction" @saved="correctionChanged" />
-  <RechnungenInvoiceWorkflowDialog v-if="activeAction === 'payment' && corrections" title="Zahlung erfassen" :invoice-number="invoiceNumber" :busy="paymentBusy" @close="closeAction">
+  <RechnungenInvoiceWorkflowDialog
+    v-if="corrections && (activeAction === 'payment' || (activeAction === 'remainder' && remainderLabel))"
+    :title="activeAction === 'remainder' ? remainderLabel : 'Zahlung erfassen'" :invoice-number="invoiceNumber" :busy="paymentBusy" @close="closeAction">
     <RechnungenInvoiceSettlementForm
       :invoice-id="invoiceId" :version="version" :currency="currency" :maximum="corrections.balance.outstanding"
       :document-date="documentDate" :budget-start-date="budgetStartDate"
-      payment review-payment @busy="paymentBusy = $event" @saved="correctionChanged" />
+      :receipt-discount="corrections.receipt_discount" :receipt-waiver="corrections.receipt_waiver"
+      :remainder-label="remainderLabel" :remainder-only="activeAction === 'remainder'" :already-paid="corrections.balance.paid"
+      :waiver-pending="waiverPending" payment review-payment
+      @remainder="openAction('remainder')" @close="closeAction" @busy="paymentBusy = $event" @saved="correctionChanged" />
   </RechnungenInvoiceWorkflowDialog>
   <RechnungenInvoiceWorkflowDialog v-if="activeAction === 'history'" title="Korrekturen und Zahlungen" :invoice-number="invoiceNumber" @close="closeAction">
     <RechnungenInvoiceCorrections :invoice-id="invoiceId" :version="version" :currency="currency" outgoing @changed="correctionChanged" />
@@ -185,21 +219,21 @@ import ActionCommentField from './ActionCommentField.vue';
 import WorkflowStepEvidence from './WorkflowStepEvidence.vue';
 import WorkflowActions from './WorkflowActions.vue';
 import HelpHint from '../HelpHint.vue';
-import { workflowTitle, workflowRole, workflowDetail, workflowStepState, workflowStateLabel, workflowActionCopy, workflowEvidence, workflowHelp } from '~/utils/workflowPresentation';
+import { workflowTitle, workflowRole, workflowDetail, workflowStepState, workflowStateLabel, workflowActionCopy, workflowEvidence, workflowHelp, correctionEvidence, remainderActionLabel } from '~/utils/workflowPresentation';
 
 import { ref, onMounted, onBeforeUnmount, computed, watch, useId } from "vue";
 import { berlinDay, paymentDateError } from '~/utils/paymentDates';
 import { projectBudgetWorkflow, type DisplayWorkflowStep } from '~/utils/budgetWorkflow';
 import type { InvoiceBudgetControl } from '~/types/budgetMonitoring';
 import type { CorrectionEvent, InvoiceCorrections } from '~/types/invoiceCorrection';
-import { creditStatus, invoiceDate, invoiceMoney, invoiceTimestamp } from '~/utils/invoiceDisplay';
+import { creditStatus, invoiceDate, invoiceMoney, invoiceQuantity, invoiceTimestamp } from '~/utils/invoiceDisplay';
 import {
   useWorkflowService,
-  type WorkflowStep, type DeliveryFailure,
+  type WorkflowStep, type DeliveryFailure, type PaymentDiscount,
 } from "~/services/workflowService";
 const mailOpen = ref(false);
 const manualMail = ref(false);
-type WorkflowAction = 'credit' | 'full-refund' | 'payment' | 'history' | 'cancel';
+type WorkflowAction = 'credit' | 'full-refund' | 'payment' | 'remainder' | 'history' | 'cancel';
 const activeAction = ref<WorkflowAction>();
 const paymentBusy = ref(false);
 const workflowMenu = ref<HTMLElement>();
@@ -235,6 +269,9 @@ const actionComment = ref('');
 const dateErrorId = useId();
 const todayBerlin = ref(berlinDay());
 const paymentDate = ref(todayBerlin.value);
+const discountOptions = ref<PaymentDiscount[]>([]);
+const discountIndex = ref<number | null>(null);
+const selectedDiscount = computed(() => discountOptions.value.find(option => option.index === discountIndex.value));
 const emit = defineEmits<{ 'status-changed': []; 'corrections-loaded': [InvoiceCorrections]; 'create-rule': [] }>();
 function mailSent() {
   // InvoiceDetail remounts this panel with the new invoice version and its
@@ -319,11 +356,14 @@ const error = ref<string | null>(null);
 const showSecondaryActions = ref(false);
 const corrections = ref<InvoiceCorrections>();
 const creditDocuments = computed(() => Object.fromEntries((corrections.value?.credits || []).map(credit => [credit.id, credit])));
+const waiverPending = computed(() => corrections.value?.waiver_request?.state === 'pending');
 const canRecordPayment = computed(() => props.outgoing && corrections.value?.can_record_payment === true);
+const remainderLabel = computed(() => props.outgoing && !props.closed && !props.duplicateBlocked
+  ? remainderActionLabel(corrections.value) : '');
 const correctionError = ref(false);
 const correctionBase = computed(() => `/api/v1/invoice-corrections/invoice/${props.invoiceId}`);
 const menuAvailable = computed(() => !isLoading.value && !error.value && (
-  (!props.outgoing && props.canCreateRule) ||
+  (!props.outgoing && props.canCreateRule) || remainderLabel.value ||
   props.incomingEditLink || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
   corrections.value?.balance.tracked || corrections.value?.balance.correction_pending));
 let correctionPoll: ReturnType<typeof setTimeout> | undefined;
@@ -424,7 +464,13 @@ const paymentStep = computed(() => ['MARK_AS_PAID', 'PAID', 'PROCESS_CLOSED'].in
 const creditPayment = computed(() => props.supplierCredit && paymentStep.value && !boardStepActive.value);
 const showPaymentDate = computed(() => !creditPayment.value && !canRecordPayment.value && (paymentStep.value && nextStepInfo.value.canExecute ||
   !props.outgoing && nextStepInfo.value.canComplete && !isGenericExecuteStep.value));
-const dateError = computed(() => showPaymentDate.value ? paymentDateError(paymentDate.value, todayBerlin.value, props) : '');
+const dateError = computed(() => {
+  if (!showPaymentDate.value) return '';
+  const error = paymentDateError(paymentDate.value, todayBerlin.value, props);
+  if (error) return error;
+  return selectedDiscount.value && paymentDate.value > selectedDiscount.value.deadline
+    ? 'Die Skontofrist war am Bezahldatum abgelaufen. Bitte prüfen Sie Datum und Zahlbetrag.' : '';
+});
 const blockedActionReason = computed(() => !boardStepActive.value && !isLoading.value && !error.value && !props.closed && currentStep.value &&
   !nextStepInfo.value.cancelled && !nextStepInfo.value.canExecute && !nextStepInfo.value.canComplete && !canRecordPayment.value
   ? nextStepInfo.value.permissionReason : '');
@@ -570,8 +616,7 @@ function instantKey(value: string) {
 }
 function eventKey(event: CorrectionEvent) {
   if (event.kind === 'credit') return instantKey(event.date);
-  const recorded = event.recorded_at ? instantKey(event.recorded_at) : '';
-  return recorded.startsWith(event.date + '|') ? recorded : event.date + '|~' + recorded;
+  return event.recorded_at ? instantKey(event.recorded_at) : event.date + '|~';
 }
 const timeline = computed(() => {
   const steps: TimelineRow[] = visibleWorkflowSteps.value.map(step => ({
@@ -586,19 +631,28 @@ const timeline = computed(() => {
   return [...done, ...steps.filter(row => !row.step?.completed)];
 });
 function eventTitle(event: CorrectionEvent) {
+  if (event.kind === 'waiver_rejected') return 'Restverzicht';
   const credit = creditDocuments.value[event.id];
   if (credit?.refund_invoice_id) return credit.kind === 'storno' ? 'Vollstorno zur Rückzahlung' : 'Teilgutschrift zur Rückzahlung';
+  if (event.kind === 'discount') return 'Skonto gewährt';
+  if (event.kind === 'goodwill') return 'Restbetrag erlassen';
   if (event.kind === 'payment') {
+    if (Number(corrections.value?.balance.discount) || Number(corrections.value?.balance.goodwill)) return 'Zahlung eingegangen';
     return Number(event.amount) < Number(corrections.value?.balance.original) ? 'Teilzahlung erfasst' : 'Zahlung erfasst';
   }
   return { credit: 'Teilstorno ausgelöst', refund: 'Rückzahlung erfasst', offset: 'Verrechnung erfasst' }[event.kind];
 }
+function eventStatus(event: CorrectionEvent) {
+  if (event.kind === 'waiver_rejected') return 'Abgelehnt';
+  const credit = creditDocuments.value[event.id];
+  return credit?.refund_invoice_id ? creditStatus(credit) : 'Erfolgt';
+}
 function correctionStep(event: CorrectionEvent) {
+  if (event.kind === 'waiver_rejected') return 'rejected';
   const credit = creditDocuments.value[event.id];
   if (credit?.refund_status === 'rejected') return 'rejected';
   return credit?.refund_invoice_id && credit.refund_status !== 'PAID' ? 'pending' : 'done';
 }
-const eventDate = (event: CorrectionEvent) => event.kind === 'credit' ? invoiceTimestamp(event.date, 'Europe/Berlin') : invoiceDate(event.date);
 
 const isCurrentStep = (step: WorkflowStep): boolean => {
   return !openFailure.value && !props.closed && !props.draft && !props.awaitingDelivery && step === workflowSteps.value.find(candidate => !candidate.completed);
@@ -611,11 +665,13 @@ const hasRejection = computed(() => workflowSteps.value.some(step => step.reject
 const progressLabel = computed(() => nextStepInfo.value.cancelled ? 'Beendet' : hasRejection.value ? 'Abgelehnt' :
   props.closed && !isWorkflowCompleted.value ? 'Abgeschlossen' : `${workflowSteps.value.filter(step => step.completed).length} / ${workflowSteps.value.length}`);
 const stepState = (step:DisplayWorkflowStep) => workflowStepState(step,isCurrentStep(step));
-const stateLabel = (step:DisplayWorkflowStep) => props.awaitingDelivery && step.step_id === 'SENT2CUSTOMER' ? 'Vorgemerkt' : workflowStateLabel(step,isCurrentStep(step));
+const stateLabel = (step:DisplayWorkflowStep) => waiverPending.value && isCurrentStep(step) ? 'Pausiert' :
+  props.awaitingDelivery && step.step_id === 'SENT2CUSTOMER' ? 'Vorgemerkt' : workflowStateLabel(step,isCurrentStep(step));
 const stepTitle = (step:DisplayWorkflowStep) =>
   props.supplierCredit && step.step_id === 'BUDGET_APPROVAL' ? 'Gutschrift freigeben' :
   props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? 'Ausgleich durch die Kasse' : workflowTitle(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
-const actionCopy = (step:DisplayWorkflowStep) => props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? '' : workflowDetail(step) && props.paymentMethod !== 'direct_debit' ? '' : workflowActionCopy(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
+const actionCopy = (step:DisplayWorkflowStep) => waiverPending.value ? '' :
+  props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? '' : workflowDetail(step) && props.paymentMethod !== 'direct_debit' ? '' : workflowActionCopy(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
 const evidence = (step:DisplayWorkflowStep) => {
   const entries = workflowEvidence(step,props.budgetControl);
   return (props.awaitingDelivery || deliveryFailures.value.length > 0) && step.step_id === 'SENT2CUSTOMER'
@@ -674,6 +730,8 @@ const loadWorkflowData = async () => {
     );
 
     deliveryFailures.value = actionRequiredResponse.delivery_failures || [];
+    discountOptions.value = actionRequiredResponse.discount_options || [];
+    discountIndex.value = null;
     if (openFailure.value?.retry_id) {
       clearTimeout(deliveryPoll);
       deliveryPoll = setTimeout(checkDelivery, 2500);
@@ -698,7 +756,8 @@ const handleExecuteNextStep = async () => {
     const actionLabel = isAwaitingPaymentStep.value
       ? "1. Erinnerung senden"
       : nextStepInfo.value.nextStepLabel;
-    await workflowService.executeNextStep(props.invoiceId, nativeSteps.value.find(step => !step.completed), actionComment.value, showPaymentDate.value && paymentStep.value ? paymentDate.value : undefined);
+    await workflowService.executeNextStep(props.invoiceId, nativeSteps.value.find(step => !step.completed), actionComment.value,
+      showPaymentDate.value && paymentStep.value ? paymentDate.value : undefined, selectedDiscount.value?.index);
     actionComment.value = '';
     showNotification(`${actionLabel} wurde erfolgreich ausgeführt`, "success");
     await loadWorkflowData();
@@ -769,6 +828,14 @@ onBeforeUnmount(() => {
 });
 </script>
 <style scoped>
+.discount-choice { display:grid; gap:6px; border:0; padding:0; margin:14px 0; min-width:0; font-size:13px; }
+.discount-choice legend { margin-bottom:6px; font-weight:600; }
+.discount-choice label { display:flex; align-items:baseline; gap:9px; cursor:pointer; padding:9px 10px; background:var(--surface); border:1px solid var(--line); border-radius:8px; }
+.discount-choice label:has(input:checked) { border-color:var(--accent); }
+.discount-choice input { width:1em; height:1em; margin:0; flex:none; accent-color:var(--accent); }
+.discount-choice small { display:block; font-size:12px; color:var(--muted); }
+.discount-choice label.expired { color:var(--muted); cursor:default; }
+.discount-choice p { margin:2px 0; color:var(--success-text); }
 .delivery-issue {font-size:13px;line-height:1.55}
 .delivery-reason {margin:10px 0 6px;white-space:pre-wrap}
 .delivery-result {margin:12px 0 0;color:var(--success-text);font-weight:600}

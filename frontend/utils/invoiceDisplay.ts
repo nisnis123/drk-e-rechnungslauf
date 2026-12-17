@@ -26,7 +26,7 @@ const invoiceUnits: Record<string, string | readonly [string, string]> = {
   LTR: 'Liter', MLT: 'ml', HLT: 'hl',
   KWH: 'kWh', MWH: 'MWh', KWT: 'kW', WTT: 'W',
   XPK: ['Packung', 'Packungen'], XPA: ['Päckchen', 'Päckchen'],
-  XBX: ['Kiste', 'Kisten'], XBG: ['Beutel', 'Beutel'],
+  XCT: ['Karton', 'Kartons'], XBX: ['Kiste', 'Kisten'], XBG: ['Beutel', 'Beutel'],
   XBO: ['Flasche', 'Flaschen'], XRO: ['Rolle', 'Rollen'], XPX: ['Palette', 'Paletten'],
 };
 

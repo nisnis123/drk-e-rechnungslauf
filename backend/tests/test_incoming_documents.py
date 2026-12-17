@@ -244,6 +244,36 @@ class IncomingPersistenceTests(unittest.TestCase):
             self.assertTrue(db.query(AuditEvent).filter_by(entity_id=str(invoice_id)).first())
         self.assertEqual(self.client.get(f"/api/v1/invoices/{invoice_id}/xml", headers=self.headers()).content, self.data)
 
+    def test_discount_is_a_condition_and_never_reduces_the_amount_or_reservation(self):
+        data = self.data.replace(b'</Invoice>', b'<cac:PaymentTerms><cbc:Note>'
+            b'#SKONTO#TAGE=10#PROZENT=2.00#\n</cbc:Note></cac:PaymentTerms></Invoice>')
+        preview = self.upload_preview(data)
+        self.assertEqual(preview['suggested']['discount_percentage'], '2.00')
+        self.assertEqual(preview['suggested']['discount_days'], 10)
+        self.assertEqual(preview['suggested']['payment_amount'], '69.00')
+        self.assertEqual(preview['metadata']['skontostaffeln'][0]['zahlbetrag'], '67.62')
+        created = self.create(data=data)
+        self.assertEqual(created.status_code, 201, created.text)
+        invoice_id = created.json()['id']
+        with database.SessionLocal() as db:
+            row = db.get(Invoice, invoice_id)
+            self.assertEqual(row.discount_percentage, Decimal('2.00'))
+            self.assertEqual(row.discount_days, 10)
+            self.assertEqual(row.payment_amount, Decimal('69.00'))
+            self.assertEqual(db.get(Budget, 1).remaining_amount, Decimal('9781.00'))
+            self.assertEqual(row.xml_blob, data)
+            # Simulate the original metadata shape before BT-20 was parsed.
+            legacy = {k: v for k, v in row.document_data['metadata'].items() if not k.startswith('skonto')}
+            row.document_data = {**row.document_data, 'metadata': legacy}
+            row.discount_days = row.discount_percentage = None
+            db.commit()
+        detail = self.client.get(f'/api/v1/invoices/{invoice_id}', headers=self.headers()).json()
+        source = self.client.get(f'{self.path}/invoice/{invoice_id}/source', headers=self.headers()).json()
+        for metadata in (detail['source_metadata'], source['metadata']):
+            self.assertEqual(metadata['skontostaffeln'], preview['metadata']['skontostaffeln'])
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(Invoice, invoice_id).document_data['metadata'], legacy)
+
     def test_all_invoice_notes_survive_preview_persistence_detail_and_recheck(self):
         data = self.data.replace(b'</Invoice>', '<cbc:Note>Sehr geehrte Damen und Herren,\n\nvielen Dank.</cbc:Note><cbc:Note>Zuordnung: Projekt A &amp; B</cbc:Note></Invoice>'.encode())
         expected = [{'text': 'Sehr geehrte Damen und Herren,\n\nvielen Dank.', 'betreff_code': None},
@@ -323,6 +353,25 @@ class IncomingPersistenceTests(unittest.TestCase):
                                value={**self.value, "review_reason": "All values checked against original."})
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["validation_report"]["status"], "nicht_unterstuetzt")
+
+    def test_manual_discount_rejects_invalid_terms_and_never_overrides_xml(self):
+        self.value.update(review_reason='Alle Angaben abgeglichen.')
+        self.value['invoice'].update(invoice_date='2026-10-20')
+        pdf = pdf_with_xml()
+        for terms in [dict(percent='2'), dict(days=10), dict(percent='2', days=-1),
+                      dict(percent='100', days=10), dict(percent='0', days=10),
+                      dict(percent='2.555', days=10), dict(percent='2', days=1, deadline='2026-10-30'),
+                      dict(percent='2', deadline='2026-10-19'), dict(percent='2', days=1, deduction='20')]:
+            with self.subTest(terms=terms):
+                result = self.create(data=pdf, filename='paper.pdf', value={**self.value, 'manual_discount': terms})
+                self.assertEqual(result.status_code, 422, result.text)
+        self.value['manual_discount'] = dict(percent='2', days=10)
+        self.assertEqual(self.create().status_code, 422)
+        self.assertEqual(self.create(data=pdf_with_xml(self.data), filename='hybrid.pdf').status_code, 422)
+        self.assertEqual(self.create(data=pdf, filename='paper.pdf',
+            value={**self.value, 'is_supplier_credit': True}).status_code, 422)
+        self.value['invoice'].pop('invoice_date')
+        self.assertEqual(self.create(data=pdf, filename='paper.pdf').status_code, 422)
 
     def packaging_worker(self, *, technical_failure=False, wrong_xml_digest=False):
         async def response(data, **options):

@@ -16,6 +16,28 @@
 
 Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
 
+### Skonto und Artikelbeschreibungen
+
+Beim Upload und im Posteingang übernimmt das Feld **Zahlbetrag** den Bruttobetrag und folgt seinen Änderungen. Ein abweichender Zahlbetrag aus der Rechnung oder eine manuelle Eingabe bleibt erhalten. Um die Automatik wieder einzuschalten, leere den Zahlbetrag und verlasse das Feld.
+
+Bei PDF-Rechnungen ohne Rechnungs-XML öffnest du neben **Fällig am** über **+ Skonto** die Eingabe. Gib den Prozentsatz und entweder die Anzahl der Kalendertage ab Rechnungsdatum oder das feste Datum aus dem Original ein. Bei einer Änderung des Rechnungsdatums verschiebt sich nur die Frist in Tagen. Im Feld **Zahlbetrag vor Skonto** steht der noch zu zahlende Betrag vor Abzug.
+
+Sobald die erste Stufe vollständig ist, kannst du über **Weitere Stufe** zusätzliche Konditionen mit jeweils eigener Frist eintragen. Prüfe für jede Stufe den Abzug und den reduzierten Zahlbetrag am PDF. Die Kasse kann genau eine der gültigen Stufen oder den vollen Betrag wählen. Eingeklappt siehst du bei einer Stufe den Satz und den letzten Skontotag, bei mehreren die Anzahl der Stufen. **Entfernen** löscht die jeweilige Stufe. Die App speichert die manuellen Angaben getrennt vom Original.
+
+Bei E-Rechnungen zeigt die Vorschau strukturierte Skontoangaben aus den Zahlungsbedingungen (BT-20) direkt unter den Beträgen. Im Posteingang stehen sie unter den Positionen. Jede Skontostaffel ist eine eigene Zahlungsoption. Vergleiche die Frist ab Rechnungsdatum mit dem Original und den vereinbarten Bedingungen.
+
+Im Rechnungseingang stehen die noch gültigen Skontostaffeln unter der regulären Fälligkeit. Ab drei Tagen vor Fristende hebt die Übersicht die verbleibende Zeit hervor. Am letzten Tag steht dort „Nur noch heute“. Maßgeblich ist der Kalendertag in Berlin. Nach Ablauf aller Staffeln bleibt die letzte Frist mit dem Hinweis „Abgelaufen“ sichtbar, solange die Rechnung offen ist.
+
+Die App berechnet den Abzug auf den fälligen Betrag (BT-115) oder auf den ausdrücklich genannten Basisbetrag. Bis zur Zahlungsbestätigung bleiben der reguläre Zahlbetrag, die Fälligkeit und die Budgetreservierung unverändert. Bei reinem Freitext prüfe die Zahlungsbedingungen im Original.
+
+Die Kasse prüft die Zahlung im Konto und trägt unter „Zahlung bestätigen“ das tatsächliche Bezahldatum ein. Unter „Tatsächlich gezahlt“ ist „ohne Skonto“ vorausgewählt. Wähle bei einem Abzug den passenden Zahlbetrag mit Skonto. Die Frist gilt einschließlich des letzten Tages. Maßgeblich ist das Bezahldatum, auch bei späterer Erfassung. Die Bestätigung dokumentiert die Zahlung in der App und löst keine Überweisung aus.
+
+Bei 71,96 EUR und 2 % Skonto erfasst die App 70,52 EUR als Zahlung und gibt 1,44 EUR im Budget frei. Bei mehreren Budgets verteilt die App die Freigabe anteilig auf den Cent genau. Das Original bleibt erhalten. Unter „Korrekturen und Zahlungen“ lassen sich Abzug, Zahlung und offener Betrag prüfen. Die Buchungsübersicht berücksichtigt den Abzug bei den Ausgaben.
+
+Die Auswahl setzt eine geprüfte PDF-Kondition oder eine strukturierte Skontozeile mit berechenbarem Betrag voraus. Bei abweichendem Rechnungsdatum, geänderter Währung, abweichendem Brutto- oder Zahlbetrag sowie bereits erfassten Teilzahlungen, Verrechnungen oder Gutschriften entfällt sie. Eine reduzierte Zahlung über „Teilzahlung erfassen“ lässt die Differenz offen.
+
+Die Vorschau zeigt auch bei älteren Importen Skonto an, wenn die strukturierte Zeile im gespeicherten Zahlungstext enthalten ist. Artikelbeschreibungen und Artikelnummern werden beim Auslesen des Originals übernommen. Bereits gespeicherte Positionen bleiben unverändert.
+
 ## Ausgang erstellen
 
 Trage unter **Administration → Rechnungsausstellung → Rechnungssteller** die Vereins-, Kontakt-, Steuer- und Bankdaten ein. Prüfe vor der ersten Rechnung auch das [Briefpapier](PDF-BRIEFPAPIER.md), das Nummernformat, die Steuervorgaben und das [Adressbuch](ADRESSBUCH.md).
@@ -36,6 +58,8 @@ Hinterlege Anrede und Einleitung im Rechnungstext. Die Übertragung in der XML e
 Eine hochgeladene Datei darf höchstens 10 MiB groß sein. Für PDFs gilt eine Grenze von 50 Seiten, für XML-Dateien von 5 MiB mit höchstens 50.000 Knoten und 1.000 Positionen. Verschlüsselte oder beschädigte PDFs werden abgewiesen. DTD und externe XML-Auflösung sind gesperrt.
 
 Der Dokumentdienst läuft im internen Docker-Netz ohne Datenbank- und Anbieterzugänge. Er begrenzt Laufzeit, Speicher und Ausgabe. Die [Werkzeugversionen und Prüfsummen](../ocr-service/validation/manifest.json) gelten für die beim Image-Build installierten Validatoren. Originalhash, Bericht, Regelstand und Zeitpunkt gehören zusammen. Bei einer geänderten Prüfung bleiben frühere Nachweise erhalten.
+
+Für lokale PDFs baut der Dokumentdienst die Poppler-Werkzeuge `pdftotext` und `pdftoppm` aus dem Debian-Quellpaket. Die Layouttests verwenden zusätzlich `pdftohtml`. Das Laufzeitimage enthält das Paket `poppler-utils-offline` mit der Debian-Quellversion und ohne libcurl. Bei Sicherheitsupdates für Poppler den Build mit aktualisierten Paketlisten wiederholen und die folgenden Tests ausführen.
 
 ## Reproduzierbare Prüfung
 

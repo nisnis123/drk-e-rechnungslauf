@@ -156,6 +156,8 @@ def reset_standard(version_id: str, value: Signature, context=Depends(admin)):
     document['incoming_required_fields'] = version.document.get('incoming_required_fields', [])
     if version.document.get('policy_version') == 3 and 'thresholds' in version.document:
         document['thresholds'] = version.document['thresholds']
+    if 'waiver_limit_eur' in version.document:
+        document['waiver_limit_eur'] = version.document['waiver_limit_eur']
     store.save_draft(db, version, document, claims['_user_id'])
     security_event(db, 'process.standard_prepared', actor_id=claims['_user_id'], target_id=version.id,
                    details={'policy_version':POLICY['version']})

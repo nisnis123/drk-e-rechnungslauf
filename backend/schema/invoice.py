@@ -4,6 +4,7 @@ Pydantic-Schemas für Rechnungen definieren die Validierung und Serialisierung v
 from datetime import datetime, date
 from decimal import Decimal
 from core.invoice_ids import InvoiceId
+from core.invoice_discounts import with_discounts
 from schema.money import Money, Percentage
 from typing import Optional, List, Literal
 from pydantic import AliasPath, BaseModel, Field, field_validator
@@ -225,6 +226,10 @@ class OutgoingPositions(BaseModel):
 
 class InvoiceDetail(Invoice):
     """Include exact source data only when opening an authorized invoice."""
+    manual_discount: dict | list[dict] | None = Field(None, validation_alias=AliasPath('document_data', 'manual_discount'))
+    applied_discount: Money | None = None
+    applied_goodwill: Money | None = None
+    cash_paid_amount: Money | None = None
     duplicate_check: dict | None = None
     duplicate_documents: list[dict] = Field(default_factory=list)
     dispatch_data: Optional[dict] = None
@@ -247,12 +252,25 @@ class InvoiceDetail(Invoice):
         description="Gespeicherte Originalangaben mit vollständigen E-Rechnungspositionen",
     )
 
+    @field_validator("source_metadata")
+    @classmethod
+    def show_stored_payment_terms(cls, metadata):
+        return with_discounts(metadata)
 
-# Schema für die Liste von Rechnungen mit Paginierung
+
+class DiscountDeadline(BaseModel):
+    deadline: date
+    percent: str
+
+
+class InvoiceListItem(Invoice):
+    discount_deadlines: list[DiscountDeadline] = Field(default_factory=list)
+
+
 class InvoiceList(BaseModel):
     """Schema für eine Liste von Rechnungen mit Paginierung."""
     total: int = Field(..., description="Gesamtanzahl der Rechnungen")
-    items: List[Invoice] = Field(..., description="Liste der Rechnungen")
+    items: List[InvoiceListItem] = Field(..., description="Liste der Rechnungen")
     page: int = Field(..., description="Aktuelle Seite")
     page_size: int = Field(..., description="Anzahl der Elemente pro Seite")
     pages: int = Field(..., description="Gesamtanzahl der Seiten")

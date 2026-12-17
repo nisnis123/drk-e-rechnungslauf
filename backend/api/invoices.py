@@ -26,7 +26,7 @@ from schema.invoice import (
     InvoiceFilter, InvoiceList, InvoiceItem, InvoiceItemCreate, InvoiceItemUpdate, InvoiceStatus
 )
 from core.security import valid_access_token, has_role, has_global_finance_access, require_permission
-from core.access import assigned_org_ids, all_org_ids
+from core.access import assigned_org_ids, all_org_ids, roles_for
 from core.invoice_integrity import lock_invoice, require_editable, check_revision
 from core.invoice_identity import incoming_conflict
 from core import invoice_duplicates as duplicates
@@ -372,10 +372,13 @@ def get_invoices(
         has_balance_changes(),
     ).order_by(InvoiceModel.created_at.desc(), InvoiceModel.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
     from core.invoice_responsibility import context, describe
+    from core.payment_discount import list_discount_deadlines
     scope = context(db, user_id)
+    deadlines = list_discount_deadlines(db, (row for row, _, _, _, adjusted in rows if not adjusted))
     flags = {"has_file", "has_pdf", "has_xml", "responsibility", "current_amounts"}
     invoices = [{**{name: getattr(row, name) for name in Invoice.model_fields if name not in flags},
                  'responsibility': describe(row, scope),
+                 'discount_deadlines': deadlines.get(row.id, []),
                  'current_amounts': balance(db, row).current_amounts(row) if has_adjustments else None,
                  "has_file": bool(has_file), "has_pdf": bool(has_pdf), "has_xml": bool(has_xml)}
                 for row, has_file, has_pdf, has_xml, has_adjustments in rows]
@@ -410,7 +413,10 @@ def get_invoice(
     if invoice.duplicate_check:
         invoice.duplicate_check['can_review'] = duplicates.can_review(db, token_data, invoice, user_id)
     if invoice.is_outgoing or invoice.is_supplier_credit or invoice.cash_paid_amount is not None:
-        invoice.current_amounts = balance(db, invoice).current_amounts(invoice)
+        value = balance(db, invoice)
+        invoice.current_amounts = value.current_amounts(invoice)
+        invoice.applied_discount = value.discount or None
+        invoice.applied_goodwill = value.goodwill or None
     if invoice.is_outgoing:
         invoice.outgoing_positions = outgoing_position_view(invoice.document_data)
     else:
@@ -438,7 +444,8 @@ def invoice_history(
     events = query.order_by(AuditEvent.id.desc()).limit(limit).all()
     from core.audit_display import history_entry
     visible_duplicates = duplicates.readable_reviews(db, token_data, events)
-    return {"items": [history_entry(db, item, visible_duplicates=visible_duplicates) for item in events],
+    treasury = 'treasurer' in roles_for(token_data)
+    return {"items": [history_entry(db, item, visible_duplicates=visible_duplicates, treasury=treasury) for item in events],
             "next_before": events[-1].id if len(events) == limit else None}
 
 

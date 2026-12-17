@@ -40,6 +40,7 @@ export interface EingangsRechnung {
     status: RechnungStatus;
     datum: string;               // Format DD.MM.YYYY (created_at im Backend)
     faelligkeit: string;         // Format DD.MM.YYYY (due_date im Backend)
+    skontofristen?: import('~/services/invoiceService').DiscountDeadline[];
     posten: string;              // description im Backend
     rechnungsnummer: string;     // invoice_number im Backend
     openAmount?: string;

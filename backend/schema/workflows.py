@@ -48,6 +48,13 @@ class ActionCommentRequest(BaseModel):
 
 class PaymentRequest(ActionCommentRequest):
     payment_date: date | None = None
+    discount_index: int | None = Field(None, strict=True, ge=0, lt=400)
+
+    @model_validator(mode='after')
+    def discount_requires_date(self):
+        if self.discount_index is not None and not self.payment_date:
+            raise ValueError('Für Skonto ist das tatsächliche Bezahldatum erforderlich.')
+        return self
 
 
 class ExecuteStepRequest(PaymentRequest):
@@ -175,6 +182,7 @@ class DeliveryFailure(BaseModel):
 
 
 class AllowedActions(BaseModel):
+    discount_options: list[dict] = Field(default_factory=list)
     delivery_failures: list[DeliveryFailure] = Field(default_factory=list)
     return_to_draft: bool = False
     informational: bool = False

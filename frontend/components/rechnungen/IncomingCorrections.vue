@@ -9,7 +9,7 @@
 import type { SourceCorrections } from '~/utils/incomingCorrections';
 import { intakeLabels } from '~/utils/incomingValidation';
 defineProps<{ corrections?: SourceCorrections | null }>();
-const labels: Record<string, string> = { ...intakeLabels, total_net_amount: 'Nettobetrag', total_tax_amount: 'Umsatzsteuer', payment_terms: 'Zahlungsbedingungen', bic: 'BIC', account_name: 'Kontoinhaber', bank_name: 'Bank' };
+const labels: Record<string, string> = { ...intakeLabels, total_net_amount: 'Nettobetrag', total_tax_amount: 'Umsatzsteuer', payment_terms: 'Zahlungsbedingungen', discount_percentage: 'Skonto in Prozent', discount_days: 'Skontofrist in Tagen', bic: 'BIC', account_name: 'Kontoinhaber', bank_name: 'Bank' };
 const display = (value: unknown) => value == null || value === '' ? 'Nicht hinterlegt' : String(value);
 </script>
 <style scoped>

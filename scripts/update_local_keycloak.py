@@ -5,18 +5,28 @@ import argparse
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from keycloak_policy import APP_ROLES, app_client, realm_policy
+from keycloak_policy import APP_ROLES, SYNC_READ_ROLES, app_client, realm_policy
 
 
 def sync_read_permissions(call):
     clients = call('/clients?clientId=drk-user-sync')
     if len(clients) != 1:
         raise RuntimeError('Expected exactly one local synchronization client.')
-    service_user = call('/clients/' + clients[0]['id'] + '/service-account-user')
+    client_path = '/clients/' + clients[0]['id']
+    # Keycloak checks the Admin API audience as well as the user's read roles.
+    # Only the local synchronization client needs this built-in scope.
+    scope = next((s for s in call('/client-scopes') if s['name'] == 'kc-admin-api'), None)
+    if scope is None:
+        raise RuntimeError('Der Client-Scope kc-admin-api fehlt. Bitte zuerst das lokale Keycloak-Image aktualisieren.')
+    call(client_path + '/default-client-scopes/' + scope['id'], 'PUT')
+    service_user = call(client_path + '/service-account-user')
     management = call('/clients?clientId=realm-management')[0]
     roles = [call('/clients/' + management['id'] + '/roles/' + name)
-             for name in ['view-users', 'query-users', 'view-clients']]
+             for name in SYNC_READ_ROLES]
+    call(client_path + '/scope-mappings/clients/' + management['id'], 'POST', roles)
     call('/users/' + service_user['id'] + '/role-mappings/clients/' + management['id'], 'POST', roles)
+    if clients[0].get('fullScopeAllowed'):
+        call(client_path, 'PUT', {'fullScopeAllowed': False})
 
 
 def main():
@@ -24,7 +34,7 @@ def main():
     parser.add_argument('--test-password-grant', action='store_true',
                         help='Enable only temporarily for synthetic smoke tests; rerun without this flag afterwards.')
     parser.add_argument('--sync-permissions-only', action='store_true',
-                        help='Only grant the local synchronization account the three required read roles.')
+                        help='Set the Admin API audience and three read roles for the local synchronization client.')
     args = parser.parse_args()
     access = json.loads((Path(__file__).resolve().parents[1] / ".local/access.json").read_text())
     origin = "http://localhost:8080"

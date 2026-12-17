@@ -109,10 +109,10 @@ class MailboxTransportTests(unittest.TestCase):
         server.select.assert_called_once_with('"INBOX"', readonly=True)
         server.shutdown.assert_called_once()
         imap = object.__new__(PinnedIMAP)
-        imap.file = Mock()
-        with self.assertRaises(MailboxError):
-            imap.read(settings.MAX_MAIL_MESSAGE_SIZE + 1)
-        imap.file.read.assert_not_called()
+        with patch("imaplib.IMAP4_SSL.read") as read:
+            with self.assertRaises(MailboxError):
+                imap.read(settings.MAX_MAIL_MESSAGE_SIZE + 1)
+            read.assert_not_called()
 
     def test_graph_uses_fixed_tenant_app_only_token_and_memory_cache(self):
         config = from_input(self.microsoft)

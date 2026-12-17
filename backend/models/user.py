@@ -54,12 +54,19 @@ class User(Base):
             raise ValueError(f"Kein Benutzer mit ID {user_id} gefunden")
         return user.username
 
+    @property
+    def pretty_name(self) -> str:
+        name = ' '.join(part for part in (self.first_name, self.last_name) if part)
+        if name and self.username:
+            return f"{name} ({self.username})"
+        return name or self.username or f"Historisches Benutzerkonto #{self.id}"
+
     @staticmethod
     def get_user_pretty_format(db: Session, user_id: int) -> str:
         user = db.query(User).filter_by(id=user_id).first()
         if not user:
             raise ValueError(f"Kein Benutzer mit ID {user_id} gefunden")
-        return f"{user.first_name} {user.last_name} ({user.username})"
+        return user.pretty_name
 
     @staticmethod
     def get_mail_by_id(db: Session, user_id: int) -> str:

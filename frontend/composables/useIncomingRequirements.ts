@@ -3,6 +3,26 @@ import { intakeLabels, validateIncoming } from '~/utils/incomingValidation';
 export function useIncomingRequirements() {
   const requirements = ref<{ required_fields: string[]; version_number: number; version_id: string } | null>(null);
   const fieldErrors = ref<Record<string, string>>({});
+  function linkPayable(form: { amount: string; payment_amount: string }) {
+    const overridden = ref(false);
+    function sync() {
+      if (overridden.value) return;
+      form.payment_amount = form.amount;
+      delete fieldErrors.value.payment_amount;
+    }
+    watch(() => form.amount, sync, { flush: 'sync' });
+    function initialize(manual?: boolean) {
+      const different = Number(form.payment_amount.replace(',', '.')) !== Number(form.amount.replace(',', '.'));
+      overridden.value = !!form.payment_amount && (different || !!manual);
+      sync();
+    }
+    function input(field: string) {
+      if (field === 'payment_amount') overridden.value = !!form.payment_amount;
+      Reflect.deleteProperty(fieldErrors.value, field);
+      delete fieldErrors.value.manual_discount;
+    }
+    return { overridden, initialize, input, sync };
+  }
   async function loadRequirements(invoiceId?: string | null) {
     requirements.value = await $fetch<NonNullable<typeof requirements.value>>('/api/v1/incoming-e-invoices/requirements', { query: invoiceId ? { invoice_id: invoiceId } : {} });
   }
@@ -27,6 +47,10 @@ export function useIncomingRequirements() {
         return 'Die Datei oder die Erfassungsdaten konnten nicht vollständig übertragen werden. Ihre Eingaben bleiben erhalten. Bitte versuchen Sie es erneut.';
       }
       for (const issue of detail) {
+        if (issue.loc?.includes('manual_discount')) {
+          fieldErrors.value.manual_discount = 'Bitte Skontosätze und Fristen prüfen.';
+          continue;
+        }
         const name = String(issue.loc?.at(-1) || 'invoice');
         fieldErrors.value[name] = name === 'iban' ? String(issue.msg).replace(/^Value error, /, '')
           : `${intakeLabels[name] || 'Rechnungsangabe'}: Bitte einen gültigen Wert eingeben.`;
@@ -35,5 +59,5 @@ export function useIncomingRequirements() {
     }
     return typeof detail === 'string' ? detail : 'Die Anfrage konnte nicht abgeschlossen werden. Bitte erneut versuchen.';
   }
-  return { requirements, fieldErrors, loadRequirements, required, validate, apiError };
+  return { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable };
 }

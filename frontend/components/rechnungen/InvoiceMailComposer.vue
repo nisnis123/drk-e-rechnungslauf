@@ -227,7 +227,7 @@ button,summary {display:flex;justify-content:center;align-items:center;gap:8px;m
 button:not(.primary-button),summary {background:transparent;color:inherit;border:0}
 button:not(.primary-button):enabled:hover,summary:hover {background:var(--surface-hover)}
 button:disabled {cursor:default;opacity:.6}
-:is(button,summary,input,textarea,select):focus-visible {outline:2px solid var(--accent-text);outline-offset:2px}
+:is(button,summary):focus-visible {outline:2px solid var(--accent-text);outline-offset:2px}
 button.close {min-width:40px;min-height:40px;border:1px solid var(--line);border-radius:50%;padding:0;color:var(--muted)}
 fieldset {min-width:0;margin:0;padding:0;border:0}
 .customer {gap:12px;padding:17px 0;margin-top:16px;border-top:1px solid var(--line)}

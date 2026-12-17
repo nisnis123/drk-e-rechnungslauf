@@ -12,7 +12,7 @@ import uuid
 from scripts.keycloak_policy import production_realm, realm_policy
 
 # Fixed release, never an ambient 'latest' tag. File provider: no Docker socket.
-TRAEFIK_IMAGE = 'traefik:v3.7.16@sha256:c8a121e4bb1347e8fd52657fab12f2cb70b68f8a018895e2068f92c9e519b9c2'
+TRAEFIK_IMAGE = 'traefik:v3.7.22@sha256:12da7194e45b607214a94bb8101b6e382a9ad9ff3366a6c5c25378480f273dad'
 DNS_PROVIDERS = {
     'duckdns': (['DUCKDNS_TOKEN'], []),
     'desec': (['DESEC_TOKEN'], []),

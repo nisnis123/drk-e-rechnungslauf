@@ -56,7 +56,15 @@ def extract_sources(path, destination):
             if not name.startswith('app/'):
                 continue
             target = destination / name.removeprefix('app/')
-            target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            # The bootstrap can run with umask 077. Keep the extraction root
+            # private, but make source directories traversable by non-root
+            # service users after Docker COPY preserves their permissions.
+            parent = destination
+            for part in target.relative_to(destination).parts[:-1]:
+                parent = parent / part
+                if not parent.exists():
+                    parent.mkdir()
+                    parent.chmod(0o755)
             with archive.open(name) as source, target.open('xb') as output:
                 shutil.copyfileobj(source, output)
             target.chmod(0o644)
