@@ -82,7 +82,7 @@ def add_message(db, budget, key, title, checked, invoice=None):
     return doc.id
 
 
-def stage_after_budget_review(db, invoice, target):
+def stage_after_budget_review(db, invoice, target, *, comment='DEMO · Simulierte Budgetfreigabe für den Dublettentest.'):
     # Only for newly created demo records. Do not execute workflow commands,
     # dispatch notifications or modify the signed process to fabricate a step.
     steps = sorted(invoice.workflows, key=lambda step: step.step_position)
@@ -95,7 +95,7 @@ def stage_after_budget_review(db, invoice, target):
     invoice.status = InvoiceStatus.CONFIRMED_BY_BUDGET_OWNER
     db.add(AuditEvent(entity_type='invoice', entity_id=invoice.id, actor_id=review.completed_by,
         action='workflow.BUDGET_APPROVAL', data={
-            'synthetic': True, 'action_comment': 'DEMO · Simulierte Budgetfreigabe für den Dublettentest.',
+            'synthetic': True, 'action_comment': comment,
             'workflow_step': {'id': review.step_id, 'position': review.step_position,
                               'completed_at': review.completed_at.isoformat()}}))
     db.flush()
