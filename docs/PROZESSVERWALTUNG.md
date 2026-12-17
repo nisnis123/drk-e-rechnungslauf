@@ -39,6 +39,31 @@ Bei Eingängen müssen mindestens zwei Personen beteiligt sein. Übernimmt der e
 
 Unter **Zahlung erfassen** trägst du den tatsächlich eingegangenen Betrag ein. Bei einer Teilzahlung bleibt der Rest offen, ein bestätigter Mehrbetrag erscheint als Guthaben. Unter **Korrekturen und Rückzahlungen → Kasse** kannst du eine Rückzahlung mit Datum und Nachweis bestätigen oder das Guthaben mit einer offenen Rechnung derselben Partei in derselben Währung verrechnen. Die Überweisung selbst erfolgt außerhalb der App.
 
+### Skonto und Restverzicht bei Ausgangsrechnungen
+
+Unter **Administration → Rechnungsprozesse → Verzicht auf Restbeträge** legt die Administration die Kassengrenze je EUR-Rechnung fest. Sie beträgt standardmäßig **50,00 EUR**. Dieser Wert gilt auch für bestehende Prozessversionen ohne eigenes Feld. Änderungen wirken nach der Signatur auf neue Rechnungen. Bei 0,00 EUR braucht jeder Verzicht eine Leitungsfreigabe.
+
+Öffne als Kasse **Zahlung erfassen** und trage den tatsächlichen Zahlungseingang und das Buchungsdatum ein. Nach einer Teilzahlung findest du die passende Aktion auch direkt im Drei-Punkte-Menü bei **Prüfung und Freigabe**. Wähle **Restbetrag erlassen**, **Verzicht beantragen** oder bei fristgerechtem Abzug **Skonto gewähren**. Dabei wird keine weitere Zahlung gebucht. Die App verwendet dann das Datum des letzten erfassten Eingangs.
+
+| Situation | Auswahl und Wirkung |
+| --- | --- |
+| Der Rest soll eingefordert werden | **Offen lassen** ist vorausgewählt. Nur der Zahlungseingang wird gebucht. |
+| Der Abzug entspricht dem vereinbarten Skonto und die Zahlung ging spätestens am letzten Skontotag ein | **Skonto gewähren** gleicht die Rechnung unabhängig von der Kassengrenze aus. |
+| Rest bis einschließlich Kassengrenze | **Restbetrag erlassen** wählen, den Verzicht begründen und in der Prüfansicht ausdrücklich bestätigen. |
+| Rest über der Kassengrenze | **Verzicht beantragen** wählen, begründen und bestätigen. Die Kasse erfasst die Zahlung sofort. Der Rest bleibt bis zur Entscheidung offen. |
+
+Beispiel für verspätetes Skonto bei 119,00 EUR und 2 % bis 30.12. Gehen am 31.12. nur 116,62 EUR ein, zählt der Verzicht auf 2,38 EUR zur Kassengrenze. Das gilt auch für abweichende Restbeträge und Rechnungen ohne Skonto.
+
+Die zuständige Leitung sieht **Verzicht auf Restbetrag prüfen** in ihren Aufgaben. Eine Selbstfreigabe ist ausgeschlossen. Bei mehreren betroffenen Leitungen müssen alle zustimmen. Fehlt eine unabhängige Leitung, erfasse die Teilzahlung mit **Offen lassen** und kläre die Zuständigkeit vor dem Antrag. Während der Prüfung pausieren Mahnungen. Die Kasse kann den Antrag zurückziehen. Bei Ablehnung bleibt der Rest offen. Eine neue Zahlung macht den Antrag für den bisherigen Restbetrag ungültig.
+
+Nach dem Ausgleich weist das Budget nur den tatsächlichen Zahlungseingang als Einnahme aus. Der Prozess zeigt neben dem Betrag das Buchungsdatum. Unter jedem Eintrag steht, wer die Zahlung erfasst, den Verzicht beantragt oder die Freigabe erteilt hat, jeweils mit Datum und Uhrzeit.
+
+Die Kasse sieht die **Begründung** direkt unter **Verzicht bestätigt** oder bei einer Leitungsfreigabe unter **Verzicht beantragt**. Die zuständige Leitung sieht die Begründung bei der Prüfung des Antrags. Interne Zahlungsnotizen und Bankreferenzen erscheinen hier nicht.
+
+Wählt die Leitung **Ablehnen**, kann sie die Ablehnung mit oder ohne Begründung bestätigen. Ein eingetragener Text steht unter **Verzicht abgelehnt**. Die Kasse und die ablehnende Person können ihn auch nach einer weiteren Zahlung oder einem erneuten Antrag im Prozessverlauf nachlesen.
+
+Der Restverzicht setzt eine positive Zahlung voraus und ist bei bereits berücksichtigten Gutschriften oder Verrechnungen ausgeschlossen.
+
 ## Eigenständige Gutschrift
 
 Die Abrechnung durch den Leistungsempfänger ist standardmäßig deaktiviert. Admin oder Kasse kann sie in den Rechnungsprozessen für Kassiere oder alle Berechtigten freischalten. Kläre die Vereinbarung mit dem Leistungserbringer vorab. Wähle anschließend unter **Rechnungsausgang → Neue Rechnung** im Drei-Punkte-Menü die Gutschrift aus. Nach der Vorschau läuft die Freigabe im **Rechnungseingang**. Die Kasse dokumentiert erst die Zustellung und danach die Auszahlung.

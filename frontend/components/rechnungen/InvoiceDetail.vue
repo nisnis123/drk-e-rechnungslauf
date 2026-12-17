@@ -34,7 +34,11 @@
           <div><dt>{{ invoice.is_supplier_credit ? 'Belegdatum' : 'Rechnungsdatum' }}</dt><dd>{{ pendingDispatch && !invoice.dispatch_data?.manual_date ? 'Am Versandtag' : invoiceDate(invoice.invoice_date || invoice.dispatch_data?.manual_date) }}</dd></div>
           <div><dt>{{ pendingDispatch ? 'Zahlungsfrist' : 'Fällig am' }}</dt><dd>{{ pendingDispatch ? invoice.dispatch_data ? invoice.dispatch_data.payment_days + ' Tage ab Versand' : 'Wird beim Versand berechnet' : invoiceDate(invoice.due_date) }}</dd></div>
         </dl>
-        <p v-if="invoice.applied_discount" class="notice">
+        <p v-if="outgoing && (invoice.applied_discount || invoice.applied_goodwill)" class="notice">
+          <strong>{{ money(invoice.cash_paid_amount) }} eingegangen.</strong>
+          {{ money(invoice.applied_discount || invoice.applied_goodwill) }} {{ invoice.applied_goodwill ? 'Restbetrag erlassen' : 'Skonto gewährt' }}.
+        </p>
+        <p v-else-if="invoice.applied_discount" class="notice">
           <strong>{{ money(invoice.cash_paid_amount) }} bezahlt.</strong> Durch Skonto wurden {{ money(invoice.applied_discount) }} im Budget frei.
         </p>
         <RechnungenIncomingCorrections v-if="!outgoing" :corrections="invoice.source_corrections" />
