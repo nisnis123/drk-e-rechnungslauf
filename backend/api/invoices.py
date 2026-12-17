@@ -410,7 +410,10 @@ def get_invoice(
     if invoice.duplicate_check:
         invoice.duplicate_check['can_review'] = duplicates.can_review(db, token_data, invoice, user_id)
     if invoice.is_outgoing or invoice.is_supplier_credit or invoice.cash_paid_amount is not None:
-        invoice.current_amounts = balance(db, invoice).current_amounts(invoice)
+        value = balance(db, invoice)
+        invoice.current_amounts = value.current_amounts(invoice)
+        invoice.applied_discount = value.discount or None
+        invoice.applied_goodwill = value.goodwill or None
     if invoice.is_outgoing:
         invoice.outgoing_positions = outgoing_position_view(invoice.document_data)
     else:

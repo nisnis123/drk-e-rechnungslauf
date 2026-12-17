@@ -1,0 +1,77 @@
+"""Cash discounts are confirmed by treasury, separately from the original bill."""
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from fastapi import HTTPException
+
+from core.budget_distribution import amounts
+from core.invoice_discounts import with_discounts
+from models.audit import BudgetEntry
+
+
+REASON = 'invoice.discount'
+
+
+def _eligible(invoice):
+    return (not invoice.is_outgoing and not invoice.is_supplier_credit and not invoice.is_self_billed
+            and invoice.document_format == 'incoming' and invoice.invoice_date is not None)
+
+
+def payment_options(invoice, value):
+    if value.tracked or not _eligible(invoice):
+        return []
+    data = invoice.document_data or {}
+    return _options(invoice, value.original, data.get('metadata') or {})
+
+
+def _options(invoice, original, source):
+    # Recalculate from preserved BT-20 and BT-115. Never trust a submitted
+    # amount or apply a second deduction to a manually reduced payable.
+    if (not source.get('zahlungsbedingung_text') or source.get('waehrung') != invoice.currency
+            or source.get('rechnungsdatum') != invoice.invoice_date.date().isoformat()):
+        return []
+    try:
+        if (Decimal(str(source.get('zahlbetrag'))) != original
+                or Decimal(str(source.get('gesamtbetrag_brutto'))) != invoice.amount):
+            return []
+    except InvalidOperation:
+        return []
+    metadata = with_discounts({**source, 'skontostaffeln': []})
+    return [dict(index=i, percent=tier['prozent'], deadline=tier['frist'], amount=tier['zahlbetrag'],
+                 deduction=tier['abzug'], original=str(original))
+            for i, tier in enumerate(metadata['skontostaffeln'])
+            if tier.get('frist') and tier.get('abzug') and Decimal(tier['zahlbetrag']) > 0
+            and 0 < Decimal(tier['abzug']) <= invoice.amount]
+
+
+def book_discount(db, invoice, actor, value, index):
+    from core.budget_monitoring import schedule
+    from core.invoice_balance import adjust_budget, proportional, record_settlement
+    option = next((item for item in payment_options(invoice, value) if item['index'] == index), None)
+    if not option:
+        raise HTTPException(422, 'Für diesen offenen Betrag ist die gewählte Skontostaffel nicht verfügbar.')
+    if invoice.payment_date > date.fromisoformat(option['deadline']):
+        raise HTTPException(422, 'Das Bezahldatum liegt nach der gewählten Skontofrist.')
+    deduction = Decimal(option['deduction'])
+    shares = proportional(deduction, amounts(invoice))
+    if sum(shares.values()) != deduction:
+        raise HTTPException(409, 'Skonto kann nicht vollständig auf die Budgets verteilt werden.')
+    for key, share in sorted(shares.items()):
+        adjust_budget(db, invoice, key, share, REASON)
+    schedule(db, *shares, actor_id=actor)
+    invoice.cash_paid_amount = Decimal(option['amount'])
+    record_settlement(db, invoice, actor, 'discount', deduction, invoice.payment_date,
+                      f"Skonto laut Zahlungsbedingungen ({option['percent'].replace('.', ',')} %).")
+    record_settlement(db, invoice, actor, 'payment', invoice.cash_paid_amount, invoice.payment_date,
+                      'Zahlung mit Skonto im Rechnungsprozess bestätigt.')
+    return {**option, 'kind': 'discount', 'budget_shares': {str(k): str(v) for k, v in shares.items()}}
+
+
+def after_discount(db, invoice):
+    """Later credits can only free what remains reserved in each budget."""
+    shares = amounts(invoice)
+    if invoice.cash_paid_amount is not None:
+        for key, delta in db.query(BudgetEntry.budget_id, BudgetEntry.incoming_delta).filter_by(
+                invoice_id=invoice.id, reason=REASON):
+            shares[key] += delta
+    return shares

@@ -167,9 +167,9 @@ def apply(db, case, invoice, *, actor=None, manual=False, manual_amount=None, re
     case.applied_at,case.version = utcnow(),case.version + 1
     closed = bool(invoice.is_archived or invoice.status in CLOSED or paid(db,invoice))
     if tracked and (tracked.paid or tracked.offset_in):
-        from core.budget_distribution import amounts
+        from core.payment_discount import after_discount
         case.state, case.reason = 'refund_pending', 'Die Kasse muss den Ausgleich zu den bereits erfassten Zahlungen prüfen.'
-        case.budget_credit = {str(key): str(value) for key, value in amounts(invoice).items()}
+        case.budget_credit = {str(key): str(value) for key, value in after_discount(db, invoice).items()}
         release_incoming_credit(db, invoice, case, tracked.outstanding, 'invoice.release')
         invoice.is_archived = True
         if not closed:
@@ -195,7 +195,7 @@ def apply(db, case, invoice, *, actor=None, manual=False, manual_amount=None, re
 
 
 def apply_partial(db, case, invoice, *, actor, manual_amount, correction_number, allocations, review_reason):
-    from core.budget_distribution import amounts
+    from core.payment_discount import after_discount
     from core.invoice_balance import balance, incoming_cases, release_incoming_credit
     invoice = lock_invoice(db, invoice.id)
     issue = match_problem(db, case, invoice, manual=True, manual_amount=manual_amount, partial=True)
@@ -216,7 +216,7 @@ def apply_partial(db, case, invoice, *, actor, manual_amount, correction_number,
         raise HTTPException(409, 'Diese Teilgutschriftsnummer wurde bereits mit der Originalrechnung verknüpft.')
     if credit is None or credit + current.credit > invoice.amount:
         raise HTTPException(422, 'Die Summe der Teilgutschriften überschreitet die Originalrechnung.')
-    original_amounts = amounts(invoice)
+    original_amounts = after_discount(db, invoice)
     shares = allocations or ({next(iter(original_amounts)): credit} if len(original_amounts) == 1 else {})
     if sum(shares.values(), Decimal(0)) != credit or set(shares) - set(original_amounts):
         raise HTTPException(422, 'Bitte den Gesamtbetrag auf die Budgets der Originalrechnung verteilen.')

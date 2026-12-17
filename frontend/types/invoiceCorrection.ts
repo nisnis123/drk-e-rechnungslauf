@@ -3,6 +3,8 @@ import type { OutgoingPositions } from '~/services/invoiceService';
 
 export interface InvoiceBalance {
   original: string;
+  discount?: string;
+  goodwill?: string;
   credit: string;
   corrected: string;
   paid: string;
@@ -62,7 +64,7 @@ export interface InvoiceCorrections {
   intro: string | null;
   timeline: CorrectionEvent[];
   budget_adjustments: { budget_id: number; reduction: string; gross: string }[];
-  events: { id: string; kind: 'payment' | 'refund' | 'offset'; amount: string; date: string; evidence: string; other_number: string | null }[];
+  events: { id: string; kind: 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill'; amount: string; date: string; evidence: string; other_number: string | null }[];
 }
 export interface SettlementItem {
   id: string;

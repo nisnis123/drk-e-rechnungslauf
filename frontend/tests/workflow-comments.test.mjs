@@ -120,6 +120,29 @@ test('payment confirmation starts with an actual Berlin calendar date, without p
   assert.doesNotMatch(await renderProcess({ action:true, decline:true, paid:false }), /type="date"/);
 });
 
+test('treasury explicitly chooses a valid discount and sends only the selected index with the payment date', async () => {
+  const payment = { ...step, step_id:'MARK_AS_PAID' };
+  const today = paymentDates.berlinDay();
+  const tier = { index:0, original:'71.96', amount:'70.52', percent:'2.00', deduction:'1.44', deadline:today };
+  const actions = { action:true, discount_options:[tier, { ...tier, index:1, deadline:'2001-01-01' }] };
+  const html = await renderProcess(actions, {}, [payment]);
+  assert.match(html, /71,96.*ohne Skonto/);
+  assert.match(html, /70,52.*mit 2 % Skonto/);
+  const radios = html.match(/<input[^>]*type="radio"[^>]*>/g);
+  assert.match(radios[0], /checked/);
+  assert.doesNotMatch(radios[1], /disabled|checked/);
+  assert.match(radios[2], /disabled/);
+  assert.match(html, /Frist abgelaufen/);
+  assert.doesNotMatch(await renderProcess({ ...actions, action:false }, {}, [payment]), /Tatsächlich gezahlt/);
+  calls.length = 0;
+  const service = serviceModule.useWorkflowService();
+  await service.executeNextStep('7', payment, '', today, 0);
+  await service.executeNextStep('7', payment, '', today);
+  assert.equal(calls[0][1].discount_index, 0);
+  assert.equal(calls[0][1].payment_date, today);
+  assert.equal(Object.hasOwn(calls[1][1], 'discount_index'), false);
+});
+
 test('the payment form also defaults to today for direct recording, outgoing invoices and credits', async () => {
   const view = component('../components/rechnungen/InvoiceSettlementForm.vue', name => {
     if (name === '~/utils/invoiceDisplay') return invoiceDisplay;

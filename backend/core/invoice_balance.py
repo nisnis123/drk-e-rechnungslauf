@@ -42,6 +42,12 @@ class Balance:
     cancelled: bool
     correction_pending: bool
     tracked: bool
+    discount: Decimal = ZERO
+    goodwill: Decimal = ZERO
+
+    @property
+    def reduction(self):
+        return self.discount + self.goodwill
 
     @property
     def net(self):
@@ -57,7 +63,7 @@ class Balance:
 
     def payload(self):
         return {key: str(getattr(self, key)) for key in (
-            'original', 'credit', 'corrected', 'paid', 'offset_in', 'settled', 'outstanding', 'refundable')
+            'original', 'credit', 'discount', 'goodwill', 'corrected', 'paid', 'offset_in', 'settled', 'outstanding', 'refundable')
         } | {'cancelled': self.cancelled, 'correction_pending': self.correction_pending, 'tracked': self.tracked}
 
     def gross(self, original_gross):
@@ -156,9 +162,16 @@ def balance(db, invoice):
     if legacy_refund:
         # Older full-storno confirmations were explicitly recorded at gross.
         paid = max(paid, legacy_refund)
-    corrected = ZERO if cancelled else max(ZERO, original - credit)
+    reductions = {}
+    if invoice.cash_paid_amount is not None:
+        reductions = dict(events.filter(InvoiceSettlement.invoice_id == invoice.id,
+            InvoiceSettlement.kind.in_(['discount', 'goodwill'])).with_entities(
+            InvoiceSettlement.kind, func.sum(InvoiceSettlement.amount)).group_by(InvoiceSettlement.kind).all())
+    discount, goodwill = reductions.get('discount', ZERO), reductions.get('goodwill', ZERO)
+    corrected = ZERO if cancelled else max(ZERO, original - credit - discount - goodwill)
     return Balance(original, invoice.amount if cancelled else credit, corrected, paid, offset_in, settled,
-                   cancelled, pending, invoice.cash_paid_amount is not None or bool(credit or offset_in or settled or cancelled))
+                   cancelled, pending, invoice.cash_paid_amount is not None or bool(credit or offset_in or settled or cancelled),
+                   discount, goodwill)
 
 
 def adjust_budget(db, invoice, budget_id, amount, reason):
@@ -270,7 +283,7 @@ def apply_incoming_settlement(db, invoice, amount):
             amount -= release_incoming_credit(db, invoice, case, amount, 'invoice.refund_received')
 
 
-def finalize_legacy_payment(db, invoice, actor, payment_date=None):
+def finalize_legacy_payment(db, invoice, actor, payment_date=None, discount_index=None):
     from core.budget_year import confirm_payment
     if invoice.is_supplier_credit:
         raise HTTPException(409, 'Bitte den Eingang der Gutschrift mit Betrag und Buchungsart bestätigen.')
@@ -278,6 +291,9 @@ def finalize_legacy_payment(db, invoice, actor, payment_date=None):
     if value.correction_pending:
         raise HTTPException(409, 'Der Versand des Korrekturbelegs ist noch nicht bestätigt.')
     confirm_payment(db, invoice, actor, payment_date)
+    if discount_index is not None:
+        from core.payment_discount import book_discount
+        return book_discount(db, invoice, actor, value, discount_index)
     if not value.tracked:
         return
     if value.outstanding:

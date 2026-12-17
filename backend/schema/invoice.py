@@ -226,6 +226,9 @@ class OutgoingPositions(BaseModel):
 
 class InvoiceDetail(Invoice):
     """Include exact source data only when opening an authorized invoice."""
+    applied_discount: Money | None = None
+    applied_goodwill: Money | None = None
+    cash_paid_amount: Money | None = None
     duplicate_check: dict | None = None
     duplicate_documents: list[dict] = Field(default_factory=list)
     dispatch_data: Optional[dict] = None

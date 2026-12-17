@@ -7,6 +7,8 @@
     <template v-if="entry">
       <dl class="balance" aria-live="polite">
         <div><dt>Ursprünglicher Zahlbetrag</dt><dd>{{ money(entry.balance.original) }}</dd></div>
+        <div v-if="entry.balance.discount && Number(entry.balance.discount)"><dt>{{ outgoing ? 'Skonto gewährt' : 'Skonto genutzt' }}</dt><dd>−{{ money(entry.balance.discount) }}</dd></div>
+        <div v-if="entry.balance.goodwill && Number(entry.balance.goodwill)"><dt>Erlassener Restbetrag</dt><dd>−{{ money(entry.balance.goodwill) }}</dd></div>
         <div v-if="Number(entry.balance.credit) && !entry.balance.cancelled"><dt>Teilgutschriften</dt><dd>−{{ money(entry.balance.credit) }}</dd></div>
         <div v-if="Number(entry.balance.paid)"><dt>Zahlungen erfasst</dt><dd>{{ money(entry.balance.paid) }}</dd></div>
         <div v-if="Number(entry.balance.offset_in)"><dt>Verrechnet</dt><dd>{{ money(entry.balance.offset_in) }}</dd></div>
@@ -37,7 +39,8 @@
         <button type="button" class="secondary-button" @click="emit('changed')">Status aktualisieren</button>
       </div>
       <div v-if="!entry.balance.correction_pending" class="actions">
-        <button v-if="!outgoing && entry.can_record_payment && !paymentOpen" type="button" class="secondary-button" @click="paymentOpen = true">Zahlung erfassen</button>
+        <p v-if="hasDiscount && entry.can_record_payment && !entry.balance.tracked" class="subtle">Zahlungen mit Skonto bitte im Freigabeprozess beim Bezahldatum bestätigen.</p>
+        <button v-if="!outgoing && entry.can_record_payment && !paymentOpen" type="button" class="secondary-button" @click="paymentOpen = true">{{ hasDiscount && !entry.balance.tracked ? 'Teilzahlung erfassen' : 'Zahlung erfassen' }}</button>
         <NuxtLink v-if="Number(entry.manual_refundable ?? entry.balance.refundable)" class="secondary-button" to="/rechnungen/stornos?view=cash">Offene Ausgleiche ansehen</NuxtLink>
       </div>
       <RechnungenInvoiceSettlementForm
@@ -51,9 +54,9 @@
 <script setup lang="ts">
 import type { InvoiceCorrections } from '~/types/invoiceCorrection';
 import { creditStatus, invoiceDate, invoiceMoney } from '~/utils/invoiceDisplay';
-const props = defineProps<{ invoiceId: string; version: number; currency: string; outgoing: boolean; documentDate?: string; budgetStartDate?: string }>();
+const props = defineProps<{ invoiceId: string; version: number; currency: string; outgoing: boolean; documentDate?: string; budgetStartDate?: string; hasDiscount?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
-const eventLabel = { payment: 'Zahlung', refund: 'Rückzahlung', offset: 'Verrechnung' };
+const eventLabel = { payment: 'Zahlung', refund: 'Rückzahlung', offset: 'Verrechnung', discount: 'Skonto', goodwill: 'Restverzicht' };
 const entry = ref<InvoiceCorrections | null>(null), error = ref('');
 const paymentOpen = ref(false);
 const visible = computed(() => entry.value && (entry.value.can_create_credit || entry.value.can_record_payment ||

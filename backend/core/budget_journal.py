@@ -6,6 +6,8 @@ from core.budget_income import budget_income_totals, corrected_income_shares, in
 from core.customer_refunds import is_linked_refund
 from core.invoice_balance import has_balance_changes
 from models.budget_booking import BudgetBooking
+from models.audit import BudgetEntry
+from core.payment_discount import REASON as DISCOUNT_REASON
 from models.invoice import Invoice, InvoiceStatus, InvoiceYearShare
 from models.incoming_cancellation import IncomingCancellation
 from models.user import User
@@ -18,8 +20,12 @@ def journal_queries(budget_id, search='', kind=None):
     prior = InvoiceYearShare
     retained = select(prior.invoice_id, prior.target_id, func.sum(prior.amount).label('amount')).group_by(
         prior.invoice_id, prior.target_id).subquery()
+    discount = select(func.sum(BudgetEntry.incoming_delta)).where(
+        BudgetEntry.invoice_id == rows.c.invoice_id, BudgetEntry.budget_id == rows.c.budget_id,
+        BudgetEntry.reason == DISCOUNT_REASON).correlate(rows).scalar_subquery()
     ordinary = union_all(
-        select(rows.c.invoice_id, rows.c.budget_id, (rows.c.amount - func.coalesce(retained.c.amount, 0)).label('amount'),
+        select(rows.c.invoice_id, rows.c.budget_id, (rows.c.amount - func.coalesce(retained.c.amount, 0)
+               + func.coalesce(discount, 0)).label('amount'),
                literal(None, type_=Date).label('paid_on')).outerjoin(retained,
             (retained.c.invoice_id == rows.c.invoice_id) & (retained.c.target_id == rows.c.budget_id)),
         select(prior.invoice_id, prior.budget_id, prior.amount, prior.booking_date)).subquery()

@@ -41,7 +41,7 @@ def currency_totals(query, db, *, open_only=False):
     for invoice in query.options(load_only(Invoice.id, Invoice.currency, Invoice.amount, Invoice.is_outgoing,
             Invoice.payment_amount, Invoice.cash_paid_amount, Invoice.status, Invoice.is_supplier_credit, Invoice.expense_reduction)).filter(changes):
         value = balance(db, invoice)
-        amount = value.outstanding if open_only else value.gross(invoice.amount)
+        amount = value.outstanding if open_only else max(Decimal(0), value.gross(invoice.amount) - value.reduction)
         if invoice.expense_reduction and not open_only:
             amount = -(value.paid + value.offset_in)
         totals[invoice.currency or 'EUR'] += amount

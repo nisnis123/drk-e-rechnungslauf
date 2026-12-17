@@ -34,6 +34,9 @@
           <div><dt>{{ invoice.is_supplier_credit ? 'Belegdatum' : 'Rechnungsdatum' }}</dt><dd>{{ pendingDispatch && !invoice.dispatch_data?.manual_date ? 'Am Versandtag' : invoiceDate(invoice.invoice_date || invoice.dispatch_data?.manual_date) }}</dd></div>
           <div><dt>{{ pendingDispatch ? 'Zahlungsfrist' : 'Fällig am' }}</dt><dd>{{ pendingDispatch ? invoice.dispatch_data ? invoice.dispatch_data.payment_days + ' Tage ab Versand' : 'Wird beim Versand berechnet' : invoiceDate(invoice.due_date) }}</dd></div>
         </dl>
+        <p v-if="invoice.applied_discount" class="notice">
+          <strong>{{ money(invoice.cash_paid_amount) }} bezahlt.</strong> Durch Skonto wurden {{ money(invoice.applied_discount) }} im Budget frei.
+        </p>
         <RechnungenIncomingCorrections v-if="!outgoing" :corrections="invoice.source_corrections" />
         <RechnungenDuplicateNotice
           v-if="!outgoing" :key="'duplicates-' + invoice.id + ':' + invoice.version"
@@ -172,6 +175,7 @@
           <RechnungenInvoiceCorrections
             v-if="!outgoing && !invoice.is_supplier_credit"
             :key="'corrections-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id"
+            :has-discount="!!sourceMetadata?.skontostaffeln?.length"
             :document-date="invoice.invoice_date" :budget-start-date="budget?.start_date"
             :version="invoice.version" :currency="invoice.currency || 'EUR'" :outgoing="false" @changed="load" />
           <RechnungenIncomingCancellationsPanel v-if="!outgoing && !invoice.is_supplier_credit && !invoice.is_self_billed && !invoice.refund_reference" :key="'stornos-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id" @changed="load" />

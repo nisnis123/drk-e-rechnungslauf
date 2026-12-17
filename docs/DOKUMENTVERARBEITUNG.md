@@ -22,6 +22,12 @@ Bei E-Rechnungen zeigt die Vorschau strukturierte Skontoangaben aus den Zahlungs
 
 Die App berechnet den Abzug auf den fälligen Betrag (BT-115) oder auf den ausdrücklich genannten Basisbetrag. Bis zur Zahlungsbestätigung bleiben der reguläre Zahlbetrag, die Fälligkeit und die Budgetreservierung unverändert. Bei reinem Freitext prüfe die Zahlungsbedingungen im Original.
 
+Die Kasse prüft die Zahlung im Konto und trägt unter „Zahlung bestätigen“ das tatsächliche Bezahldatum ein. Unter „Tatsächlich gezahlt“ ist „ohne Skonto“ vorausgewählt. Wähle bei einem Abzug den passenden Zahlbetrag mit Skonto. Die Frist gilt einschließlich des letzten Tages. Maßgeblich ist das Bezahldatum, auch bei späterer Erfassung. Die Bestätigung dokumentiert die Zahlung in der App und löst keine Überweisung aus.
+
+Bei 71,96 EUR und 2 % Skonto erfasst die App 70,52 EUR als Zahlung und gibt 1,44 EUR im Budget frei. Bei mehreren Budgets verteilt die App die Freigabe anteilig auf den Cent genau. Das Original bleibt erhalten. Unter „Korrekturen und Zahlungen“ lassen sich Abzug, Zahlung und offener Betrag prüfen. Die Buchungsübersicht berücksichtigt den Abzug bei den Ausgaben.
+
+Die Auswahl setzt eine geprüfte PDF-Kondition oder eine strukturierte Skontozeile mit berechenbarem Betrag voraus. Bei abweichendem Rechnungsdatum, geänderter Währung, abweichendem Brutto- oder Zahlbetrag sowie bereits erfassten Teilzahlungen, Verrechnungen oder Gutschriften entfällt sie. Eine reduzierte Zahlung über „Teilzahlung erfassen“ lässt die Differenz offen.
+
 Die Vorschau zeigt auch bei älteren Importen Skonto an, wenn die strukturierte Zeile im gespeicherten Zahlungstext enthalten ist. Artikelbeschreibungen und Artikelnummern werden beim Auslesen des Originals übernommen. Bereits gespeicherte Positionen bleiben unverändert.
 
 ## Ausgang erstellen

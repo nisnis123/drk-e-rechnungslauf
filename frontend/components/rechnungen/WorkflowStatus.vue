@@ -122,6 +122,24 @@
                     :aria-invalid="!!dateError" :aria-describedby="dateError ? dateErrorId : undefined" :disabled="isExecuting || isCompleting">
                   <small v-if="dateError" :id="dateErrorId" class="field-error" role="alert">{{ dateError }}</small>
                 </label>
+                <fieldset
+                  v-if="shouldShowActionButtons && showPaymentDate && discountOptions.length" class="discount-choice"
+                  :disabled="isExecuting || isDeclining || isCompleting">
+                  <legend>Tatsächlich gezahlt</legend>
+                  <label>
+                    <input v-model="discountIndex" type="radio" :name="'discount-' + invoiceId" :value="null">
+                    <span><strong>{{ invoiceMoney(discountOptions[0]?.original, currency) }}</strong> ohne Skonto</span>
+                  </label>
+                  <label v-for="option in discountOptions" :key="option.index" :class="{ expired: paymentDate > option.deadline }">
+                    <input
+                      v-model="discountIndex" type="radio" :name="'discount-' + invoiceId" :value="option.index"
+                      :disabled="!paymentDate || paymentDate > option.deadline">
+                    <span><strong>{{ invoiceMoney(option.amount, currency) }}</strong> mit {{ invoiceQuantity(option.percent) }} % Skonto
+                      <small>Bis {{ invoiceDate(option.deadline) }}<template v-if="paymentDate > option.deadline"> · Frist abgelaufen</template></small>
+                    </span>
+                  </label>
+                  <p v-if="selectedDiscount && !dateError" role="status">{{ invoiceMoney(selectedDiscount.deduction, currency) }} werden im Budget wieder frei.</p>
+                </fieldset>
                 <ActionCommentField v-if="shouldShowActionButtons" v-model="actionComment" :disabled="isExecuting || isCompleting || isDeclining" />
                 <WorkflowActions v-if="shouldShowActionButtons" v-model:open="showSecondaryActions" :primary="primaryButtonAction" :secondary="secondaryButtonActions" :busy="isExecuting || isCompleting || isDeclining" />
               </template>
@@ -192,10 +210,10 @@ import { berlinDay, paymentDateError } from '~/utils/paymentDates';
 import { projectBudgetWorkflow, type DisplayWorkflowStep } from '~/utils/budgetWorkflow';
 import type { InvoiceBudgetControl } from '~/types/budgetMonitoring';
 import type { CorrectionEvent, InvoiceCorrections } from '~/types/invoiceCorrection';
-import { creditStatus, invoiceDate, invoiceMoney, invoiceTimestamp } from '~/utils/invoiceDisplay';
+import { creditStatus, invoiceDate, invoiceMoney, invoiceQuantity, invoiceTimestamp } from '~/utils/invoiceDisplay';
 import {
   useWorkflowService,
-  type WorkflowStep, type DeliveryFailure,
+  type WorkflowStep, type DeliveryFailure, type PaymentDiscount,
 } from "~/services/workflowService";
 const mailOpen = ref(false);
 const manualMail = ref(false);
@@ -235,6 +253,9 @@ const actionComment = ref('');
 const dateErrorId = useId();
 const todayBerlin = ref(berlinDay());
 const paymentDate = ref(todayBerlin.value);
+const discountOptions = ref<PaymentDiscount[]>([]);
+const discountIndex = ref<number | null>(null);
+const selectedDiscount = computed(() => discountOptions.value.find(option => option.index === discountIndex.value));
 const emit = defineEmits<{ 'status-changed': []; 'corrections-loaded': [InvoiceCorrections]; 'create-rule': [] }>();
 function mailSent() {
   // InvoiceDetail remounts this panel with the new invoice version and its
@@ -424,7 +445,13 @@ const paymentStep = computed(() => ['MARK_AS_PAID', 'PAID', 'PROCESS_CLOSED'].in
 const creditPayment = computed(() => props.supplierCredit && paymentStep.value && !boardStepActive.value);
 const showPaymentDate = computed(() => !creditPayment.value && !canRecordPayment.value && (paymentStep.value && nextStepInfo.value.canExecute ||
   !props.outgoing && nextStepInfo.value.canComplete && !isGenericExecuteStep.value));
-const dateError = computed(() => showPaymentDate.value ? paymentDateError(paymentDate.value, todayBerlin.value, props) : '');
+const dateError = computed(() => {
+  if (!showPaymentDate.value) return '';
+  const error = paymentDateError(paymentDate.value, todayBerlin.value, props);
+  if (error) return error;
+  return selectedDiscount.value && paymentDate.value > selectedDiscount.value.deadline
+    ? 'Die Skontofrist war am Bezahldatum abgelaufen. Bitte prüfen Sie Datum und Zahlbetrag.' : '';
+});
 const blockedActionReason = computed(() => !boardStepActive.value && !isLoading.value && !error.value && !props.closed && currentStep.value &&
   !nextStepInfo.value.cancelled && !nextStepInfo.value.canExecute && !nextStepInfo.value.canComplete && !canRecordPayment.value
   ? nextStepInfo.value.permissionReason : '');
@@ -674,6 +701,8 @@ const loadWorkflowData = async () => {
     );
 
     deliveryFailures.value = actionRequiredResponse.delivery_failures || [];
+    discountOptions.value = actionRequiredResponse.discount_options || [];
+    discountIndex.value = null;
     if (openFailure.value?.retry_id) {
       clearTimeout(deliveryPoll);
       deliveryPoll = setTimeout(checkDelivery, 2500);
@@ -698,7 +727,8 @@ const handleExecuteNextStep = async () => {
     const actionLabel = isAwaitingPaymentStep.value
       ? "1. Erinnerung senden"
       : nextStepInfo.value.nextStepLabel;
-    await workflowService.executeNextStep(props.invoiceId, nativeSteps.value.find(step => !step.completed), actionComment.value, showPaymentDate.value && paymentStep.value ? paymentDate.value : undefined);
+    await workflowService.executeNextStep(props.invoiceId, nativeSteps.value.find(step => !step.completed), actionComment.value,
+      showPaymentDate.value && paymentStep.value ? paymentDate.value : undefined, selectedDiscount.value?.index);
     actionComment.value = '';
     showNotification(`${actionLabel} wurde erfolgreich ausgeführt`, "success");
     await loadWorkflowData();
@@ -769,6 +799,14 @@ onBeforeUnmount(() => {
 });
 </script>
 <style scoped>
+.discount-choice { display:grid; gap:6px; border:0; padding:0; margin:14px 0; min-width:0; font-size:13px; }
+.discount-choice legend { margin-bottom:6px; font-weight:600; }
+.discount-choice label { display:flex; align-items:baseline; gap:9px; cursor:pointer; padding:9px 10px; background:var(--surface); border:1px solid var(--line); border-radius:8px; }
+.discount-choice label:has(input:checked) { border-color:var(--accent); }
+.discount-choice input { width:1em; height:1em; margin:0; flex:none; accent-color:var(--accent); }
+.discount-choice small { display:block; font-size:12px; color:var(--muted); }
+.discount-choice label.expired { color:var(--muted); cursor:default; }
+.discount-choice p { margin:2px 0; color:var(--success-text); }
 .delivery-issue {font-size:13px;line-height:1.55}
 .delivery-reason {margin:10px 0 6px;white-space:pre-wrap}
 .delivery-result {margin:12px 0 0;color:var(--success-text);font-weight:600}
