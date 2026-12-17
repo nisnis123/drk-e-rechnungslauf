@@ -257,11 +257,19 @@ class InvoiceDetail(Invoice):
         return with_discounts(metadata)
 
 
-# Schema für die Liste von Rechnungen mit Paginierung
+class DiscountDeadline(BaseModel):
+    deadline: date
+    percent: str
+
+
+class InvoiceListItem(Invoice):
+    discount_deadlines: list[DiscountDeadline] = Field(default_factory=list)
+
+
 class InvoiceList(BaseModel):
     """Schema für eine Liste von Rechnungen mit Paginierung."""
     total: int = Field(..., description="Gesamtanzahl der Rechnungen")
-    items: List[Invoice] = Field(..., description="Liste der Rechnungen")
+    items: List[InvoiceListItem] = Field(..., description="Liste der Rechnungen")
     page: int = Field(..., description="Aktuelle Seite")
     page_size: int = Field(..., description="Anzahl der Elemente pro Seite")
     pages: int = Field(..., description="Gesamtanzahl der Seiten")

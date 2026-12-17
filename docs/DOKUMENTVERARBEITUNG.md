@@ -20,6 +20,8 @@ Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig.
 
 Bei E-Rechnungen zeigt die Vorschau strukturierte Skontoangaben aus den Zahlungsbedingungen (BT-20) direkt unter den Beträgen. Im Posteingang stehen sie unter den Positionen. Jede Skontostaffel ist eine eigene Zahlungsoption. Vergleiche die Frist ab Rechnungsdatum mit dem Original und den vereinbarten Bedingungen.
 
+Im Rechnungseingang stehen die noch gültigen Skontostaffeln unter der regulären Fälligkeit. Ab drei Tagen vor Fristende hebt die Übersicht die verbleibende Zeit hervor. Am letzten Tag steht dort „Nur noch heute“. Maßgeblich ist der Kalendertag in Berlin. Nach Ablauf aller Staffeln bleibt die letzte Frist mit dem Hinweis „Abgelaufen“ sichtbar, solange die Rechnung offen ist.
+
 Die App berechnet den Abzug auf den fälligen Betrag (BT-115) oder auf den ausdrücklich genannten Basisbetrag. Bis zur Zahlungsbestätigung bleiben der reguläre Zahlbetrag, die Fälligkeit und die Budgetreservierung unverändert. Bei reinem Freitext prüfe die Zahlungsbedingungen im Original.
 
 Die Kasse prüft die Zahlung im Konto und trägt unter „Zahlung bestätigen“ das tatsächliche Bezahldatum ein. Unter „Tatsächlich gezahlt“ ist „ohne Skonto“ vorausgewählt. Wähle bei einem Abzug den passenden Zahlbetrag mit Skonto. Die Frist gilt einschließlich des letzten Tages. Maßgeblich ist das Bezahldatum, auch bei späterer Erfassung. Die Bestätigung dokumentiert die Zahlung in der App und löst keine Überweisung aus.

@@ -44,6 +44,28 @@ def _options(invoice, original, source):
             and 0 < Decimal(tier['abzug']) <= invoice.amount]
 
 
+def list_discount_deadlines(db, invoices):
+    """Project only the required terms for the authorized page, without loading documents."""
+    from core.invoice_balance import original_payable
+    from core.invoice_overview import CLOSED
+    from models.invoice import Invoice
+
+    candidates = {row.id: row for row in invoices
+                  if _eligible(row) and not row.is_archived and row.status not in CLOSED}
+    if not candidates:
+        return {}
+    fields = ('zahlungsbedingung_text', 'rechnungsdatum', 'waehrung', 'dokumenttyp', 'zahlbetrag', 'gesamtbetrag_brutto')
+    columns = [Invoice.document_data['metadata', key].as_string().label(key) for key in fields]
+    result = {}
+    for row in db.query(Invoice.id, *columns).filter(Invoice.id.in_(candidates)):
+        invoice = candidates[row.id]
+        options = _options(invoice, original_payable(invoice), row._mapping)
+        result[row.id] = sorted(
+            [dict(deadline=o['deadline'], percent=o['percent']) for o in options],
+            key=lambda item: item['deadline'])
+    return result
+
+
 def book_discount(db, invoice, actor, value, index):
     from core.budget_monitoring import schedule
     from core.invoice_balance import adjust_budget, proportional, record_settlement

@@ -372,10 +372,13 @@ def get_invoices(
         has_balance_changes(),
     ).order_by(InvoiceModel.created_at.desc(), InvoiceModel.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
     from core.invoice_responsibility import context, describe
+    from core.payment_discount import list_discount_deadlines
     scope = context(db, user_id)
+    deadlines = list_discount_deadlines(db, (row for row, _, _, _, adjusted in rows if not adjusted))
     flags = {"has_file", "has_pdf", "has_xml", "responsibility", "current_amounts"}
     invoices = [{**{name: getattr(row, name) for name in Invoice.model_fields if name not in flags},
                  'responsibility': describe(row, scope),
+                 'discount_deadlines': deadlines.get(row.id, []),
                  'current_amounts': balance(db, row).current_amounts(row) if has_adjustments else None,
                  "has_file": bool(has_file), "has_pdf": bool(has_pdf), "has_xml": bool(has_xml)}
                 for row, has_file, has_pdf, has_xml, has_adjustments in rows]

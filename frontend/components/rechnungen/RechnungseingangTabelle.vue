@@ -5,7 +5,6 @@ import {
   FlexRender,
   getCoreRowModel,
   getFilteredRowModel,
-  getPaginationRowModel,
   getSortedRowModel,
   useVueTable,
   type ColumnFiltersState,
@@ -15,6 +14,8 @@ import { ref, onMounted, computed, watch, h, onBeforeUnmount } from "vue";
 import type { EingangsRechnung } from "./typesRechnungseingang";
 import AppIcon from '../AppIcon.vue';
 import InvoiceStatusIndicator from './InvoiceStatusIndicator.vue';
+import InvoiceDiscountDeadlines from './InvoiceDiscountDeadlines.vue';
+import { berlinDay } from '~/utils/paymentDates';
 
 import { useWorkflowService, type WorkflowStep } from "../../services/workflowService";
 
@@ -45,6 +46,9 @@ const sorting = ref<SortingState>([]);
 const columnFilters = ref<ColumnFiltersState>([]);
 const globalFilter = ref("");
 const isMobile = ref(false);
+const today = ref(berlinDay());
+const refreshDay = () => { today.value = berlinDay(); };
+let dayTimer: number | undefined;
 
 // Workflow states for each invoice
 interface WorkflowState {
@@ -287,7 +291,12 @@ const columns = [
   
   columnHelper.accessor("faelligkeit", {
     header: "Fälligkeit",
-    cell: (info) => info.getValue(),
+    cell: (info) => {
+      const deadlines = info.row.original.skontofristen;
+      return deadlines?.length
+        ? h('div', [info.getValue() || '–', h(InvoiceDiscountDeadlines, { deadlines, today: today.value })])
+        : info.getValue();
+    },
   }),
   
   columnHelper.accessor("posten", {
@@ -477,18 +486,22 @@ const table = useVueTable({
   getCoreRowModel: getCoreRowModel(),
   getFilteredRowModel: getFilteredRowModel(),
   getSortedRowModel: getSortedRowModel(),
-  getPaginationRowModel: getPaginationRowModel(),
+  // The invoice page already requests a single page from the API.
+  manualPagination: true,
 });
 
 // ----- LIFECYCLE HOOKS -----
-watch(() => props.rechnungen, () => table.setPageIndex(0));
 onMounted(() => {
   checkIfMobile();
   window.addEventListener("resize", checkIfMobile);
+  dayTimer = window.setInterval(refreshDay, 60_000);
+  document.addEventListener('visibilitychange', refreshDay);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", checkIfMobile);
+  window.clearInterval(dayTimer);
+  document.removeEventListener('visibilitychange', refreshDay);
 });
 </script>
 
@@ -581,7 +594,8 @@ onBeforeUnmount(() => {
               :key="cell.id"
               :class="[
                 'px-4 py-3',
-                { 'text-right': cell.column.id === 'betrag', 'invoice-status-column': cell.column.id === 'status' }
+                { 'text-right': cell.column.id === 'betrag', 'invoice-status-column': cell.column.id === 'status',
+                  'invoice-description': cell.column.id === 'posten' }
               ]"
             >
               <FlexRender
@@ -646,7 +660,10 @@ onBeforeUnmount(() => {
           <div class="text-right text-dunkelgrau">{{ row.original.datum }}</div>
 
           <div class="text-mittelgrau">Fälligkeit:</div>
-          <div class="text-right text-dunkelgrau">{{ row.original.faelligkeit }}</div>
+          <div class="text-right text-dunkelgrau">
+            {{ row.original.faelligkeit || '–' }}
+            <InvoiceDiscountDeadlines v-if="row.original.skontofristen?.length" :deadlines="row.original.skontofristen" :today="today" />
+          </div>
 
           <div class="text-mittelgrau">Posten:</div>
           <div class="text-right text-dunkelgrau">{{ row.original.posten }}</div>
@@ -682,6 +699,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.invoice-description { min-width: 11rem; overflow-wrap: anywhere; }
+@media (min-width:768px) and (max-width:1700px) {
+  th, td { padding-inline: 8px; font-size: 14px; }
+}
 :deep(.credit-badge) { display:flex;align-items:center;gap:4px;padding:3px 7px;border-radius:6px;background:var(--success-bg);color:var(--success-text);font-weight:600;width:fit-content;margin-top:3px; }
 :deep(.credit-badge svg) { width:15px;height:15px; }
 :deep(.credit-amount) { font-weight:650;color:var(--success-text); }

@@ -58,8 +58,47 @@ class PaymentSetup(unittest.TestCase):
         self.assertEqual(approved.status_code, 200, approved.text)
         return self.command()
 
+    def list_item(self):
+        response = self.client.get('/api/v1/invoices/', params={'is_outgoing': False, 'search': 'SYNTHETIC'},
+                                   headers=self.headers('treasurer'))
+        self.assertEqual(response.status_code, 200, response.text)
+        item, = response.json()['items']
+        self.assertNotIn('source_metadata', item)
+        self.assertNotIn('document_data', item)
+        return item
 
 class PaymentDiscountTests(PaymentSetup):
+    def test_list_shows_deadlines_before_approval_and_removes_them_after_payment(self):
+        expected = [dict(deadline='2026-11-03', percent='2.00'), dict(deadline='2026-11-10', percent='1.00')]
+        self.assertEqual(self.list_item()['discount_deadlines'], expected)
+        payment = self.ready()
+        self.assertEqual(self.list_item()['discount_deadlines'], [
+            dict(deadline=o['deadline'], percent=o['percent']) for o in self.options()])
+        response = self.execute(payment, payment_date='2026-10-25', discount_index=0)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.list_item()['discount_deadlines'], [])
+
+    def test_list_checks_original_terms_for_legacy_imports_and_excludes_adjusted_invoices(self):
+        with database.SessionLocal() as db:
+            invoice = db.get(Invoice, self.id)
+            source = {**invoice.document_data['metadata']}
+            source.pop('skontostaffeln')
+            source['zahlungsbedingung_text'] = '#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=50.00#'
+            invoice.document_data = {**invoice.document_data, 'metadata': source}
+            invoice.payment_terms = None
+            db.commit()
+        self.assertEqual(self.list_item()['discount_deadlines'], [dict(deadline='2026-11-03', percent='2.00')])
+        for field, new_value in [('payment_amount', Decimal('67.62')), ('cash_paid_amount', Decimal('1.00')),
+                                 ('is_archived', True), ('is_supplier_credit', True)]:
+            with self.subTest(field=field), database.SessionLocal() as db:
+                invoice = db.get(Invoice, self.id)
+                previous = getattr(invoice, field)
+                setattr(invoice, field, new_value)
+                db.commit()
+                self.assertEqual(self.list_item()['discount_deadlines'], [])
+                setattr(invoice, field, previous)
+                db.commit()
+
     def test_on_deadline_releases_discount_once_and_preserves_original(self):
         payment = self.ready()
         self.assertEqual(self.options('member'), [])

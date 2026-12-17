@@ -83,7 +83,13 @@ export interface OutgoingPositions {
   tax_note: string | null;
 }
 
+export interface DiscountDeadline {
+  percent: string;
+  deadline: string;
+}
+
 export interface Invoice {
+  discount_deadlines?: DiscountDeadline[];
   duplicate_check?: import('~/utils/invoiceDuplicates').DuplicateReport | null;
   duplicate_documents?: import('~/utils/invoiceDuplicates').DuplicateHit[];
   is_self_billed?: boolean;

@@ -21,6 +21,54 @@ const types = compile('../components/rechnungen/typesRechnungseingang.ts', requi
 const utils = compile('../components/rechnungen/utilsRechnungseingang.ts', name =>
   name === '~/utils/invoiceDisplay' ? display : require(name));
 
+test('incoming due date keeps the regular payment date and shows available discounts through the last Berlin day', async () => {
+  const deadlines = [
+    { percent:'3.00', deadline:'2026-03-29' },
+    { percent:'1.50', deadline:'2026-04-04' },
+  ];
+  const invoice = { amount:71.96, due_date:'2026-04-16T00:00:00', discount_deadlines:deadlines };
+  const row = utils.mapApiToFrontend(invoice);
+  assert.equal(row.faelligkeit, '16.04.2026');
+  assert.deepEqual(row.skontofristen, deadlines);
+  assert.equal(utils.mapApiToFrontend({ amount:100 }).skontofristen, undefined);
+  const component = compile('../components/rechnungen/InvoiceDiscountDeadlines.vue',
+    name => name.endsWith('invoiceDisplay') ? display : require(name), {}, true).default;
+  const render = today => renderToString(vue.createSSRApp(component, { today, deadlines:row.skontofristen }));
+  const early = await render('2026-03-25');
+  assert.match(early, /3 % Skonto.*bis 29\.03\.2026.*1,5 % Skonto.*bis 04\.04\.2026/);
+  assert.doesNotMatch(early, /Noch|morgen|heute|Abgelaufen/);
+  assert.match(await render('2026-03-26'), /Noch 3 Tage/);
+  assert.match(await render('2026-03-28'), /Bis morgen/);
+  assert.match(await render('2026-03-29'), /Nur noch heute/);
+  const later = await render('2026-03-30');
+  assert.doesNotMatch(later, /29\.03|Abgelaufen/);
+  assert.match(later, /1,5 % Skonto.*04\.04\.2026/);
+  const expired = await render('2026-04-05');
+  assert.match(expired, /04\.04\.2026.*Abgelaufen/);
+  assert.doesNotMatch(expired, /29\.03/);
+});
+
+test('the incoming table renders the whole server page including a discount on row 20', async () => {
+  const deadlines = compile('../components/rechnungen/InvoiceDiscountDeadlines.vue',
+    name => name.endsWith('invoiceDisplay') ? display : require(name), {}, true);
+  const component = compile('../components/rechnungen/RechnungseingangTabelle.vue', name => {
+    if (name.endsWith('InvoiceDiscountDeadlines.vue')) return deadlines;
+    if (name.endsWith('.vue')) return { __esModule:true, default:() => null };
+    if (name.endsWith('paymentDates')) return { berlinDay:() => '2026-12-30' };
+    if (name.endsWith('workflowService')) return { useWorkflowService:() => ({
+      checkActionRequired:async () => ({}), getCurrentAction:async () => '', getWorkflowsForInvoice:async () => [],
+    }) };
+    return require(name);
+  }, {}, true).default;
+  const rechnungen = Array.from({ length:20 }, (_, i) => utils.mapApiToFrontend({
+    id:String(i), invoice_number:'Beleg-' + (i + 1), amount:71.96,
+    discount_deadlines:i === 19 ? [{ deadline:'2026-12-30', percent:'2.00' }] : [],
+  }));
+  const html = await renderToString(vue.createSSRApp(component, { rechnungen }));
+  assert.match(html, /Beleg-20/);
+  assert.equal((html.match(/Nur noch heute/g) || []).length, 1);
+});
+
 test('both invoice pages request open invoices initially and reset pagination when the status changes', async () => {
   for (const outgoing of [false, true]) {
     const calls = [], mounted = [];

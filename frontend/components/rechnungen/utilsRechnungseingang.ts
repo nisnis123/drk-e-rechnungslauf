@@ -106,6 +106,7 @@ export function mapApiToFrontend(invoice: Invoice): EingangsRechnung {
     status: frontendStatus,
     datum: formatDate(invoice.invoice_date || invoice.created_at),
     faelligkeit: formatDate(invoice.due_date),
+    skontofristen: invoice.discount_deadlines,
     posten: posten,
     rechnungsnummer: invoice.invoice_number || '',
     openAmount: invoice.current_amounts && invoice.current_amounts.outstanding > 0 && invoice.current_amounts.outstanding !== invoice.amount
