@@ -49,10 +49,17 @@
             <details v-if="ocrText"><summary>Erkannten Text anzeigen</summary><pre class="ocr-text">{{ ocrText }}</pre></details>
           </template>
           <div class="field-grid">
-            <label v-for="field in inputFields" :key="field.key" class="form-field" :for="'incoming-' + field.key">{{ intakeLabel(field.key, field.label, supplierCredit) }}{{ required(field.key) || (supplierCredit && field.key === 'supplier_name') ? ' *' : ' (optional)' }}
-              <input :id="'incoming-' + field.key" v-model="form[field.key]" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :required="required(field.key)" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; reviewed = false" @blur="checkField(field.key)">
-              <span v-if="fieldErrors[field.key]" :id="'error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span>
-            </label>
+            <template v-for="field in inputFields" :key="field.key">
+              <RechnungenIncomingDiscount
+                v-if="field.key === 'due_date' && canEnterDiscount" v-model="discount" v-model:due="form.due_date"
+                prefix="incoming-" :form="form" :errors="fieldErrors" :required="required(field.key)"
+                @update:model-value="reviewed = false; delete fieldErrors.manual_discount"
+                @update:due="reviewed = false; delete fieldErrors.due_date" />
+              <label v-else class="form-field" :for="'incoming-' + field.key">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, supplierCredit) }}{{ required(field.key) || (supplierCredit && field.key === 'supplier_name') ? ' *' : ' (optional)' }}
+                <input :id="'incoming-' + field.key" v-model="form[field.key]" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :required="required(field.key)" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; delete fieldErrors.manual_discount; reviewed = false" @blur="checkField(field.key)">
+                <span v-if="fieldErrors[field.key]" :id="'error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span>
+              </label>
+            </template>
           </div>
           <label class="form-field spacing">USt-IdNr. des Ausstellers (optional)
             <input id="incoming-vat_id" v-model="issuerVat" maxlength="50" @input="reviewed = false; delete fieldErrors.vat_id">
@@ -117,9 +124,11 @@ import type { DocumentValidationReport } from '~/types/documentValidation';
 import type { IntakeHeaderHandle, IntakeStatus } from '~/utils/intakeMessages';
 import { ibanError } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
+import { discountDrafts, discountSchedule } from '~/utils/manualDiscount';
 import type { Invoice } from '~/services/invoiceService';
 import { distributionDraft, distributionPayload, distributionError, type DistributionDraft } from '~/utils/budgetDistribution';
 interface Preview {
+  plain_pdf?: boolean;
   pdf_hints?: Record<string, string>;
   filename: string; structured: boolean; direct_debit_hint?: string | null; document_type?: string; format?: string;
   metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport;
@@ -193,9 +202,12 @@ const duplicates = useDuplicateCheck(() => preview.value && kind.value !== 'corr
   ? duplicateInput({ ...baseValues.value, ...form, vat_id: issuerVat.value }, preview.value, { invoice_id: invoiceId.value || undefined }) : null);
 const kindRules = computed(() => incomingKind(preview.value));
 const supplierCredit = computed(() => kind.value === 'credit');
+const canEnterDiscount = computed(() => kind.value === 'invoice' && !!preview.value?.plain_pdf);
+const discount = ref(discountDrafts());
 function changeKind(next: IncomingKind) {
   const auto = form.description === intakeDescription(form.supplier_name, supplierCredit.value) || form.description === intakeDescription('', supplierCredit.value);
   kind.value = next;
+  discount.value = discountDrafts();
   reviewed.value = false;
   fieldErrors.value = {};
   if (auto) form.description = intakeDescription(form.supplier_name, supplierCredit.value);
@@ -203,7 +215,7 @@ function changeKind(next: IncomingKind) {
 const draft = useInvoiceDraft({
   kind: 'incoming', invoiceId: invoiceId.value, file,
   snapshot: () => ({ kind: kind.value, issuerVat: issuerVat.value, form: { ...form }, paymentMethod: paymentMethod.value, budgetId: budgetId.value, notes: notes.value, reviewReason: reviewReason.value,
-    multipleBudgets: multipleBudgets.value, budgetDistribution: budgetDistribution.value,
+    discount: discount.value, multipleBudgets: multipleBudgets.value, budgetDistribution: budgetDistribution.value,
     reviewed: reviewed.value, version: version.value, preview: preview.value, metadata: metadata.value, baseValues: baseValues.value,
     hasPdf: hasPdf.value, ocrText: ocrText.value, aiNotice: aiNotice.value, aiSuggestions: aiSuggestions.value, ibanCheck: ibanCheck.value }),
   restore: state => {
@@ -212,6 +224,7 @@ const draft = useInvoiceDraft({
     multipleBudgets.value = state.multipleBudgets ?? false; budgetDistribution.value = state.budgetDistribution || [];
     reviewed.value = state.reviewed; version.value = state.version; preview.value = state.preview; metadata.value = state.metadata;
     kind.value = state.kind || kindRules.value.initial;
+    discount.value = Array.isArray(state.discount) ? state.discount : state.discount ? [state.discount] : discountDrafts();
     issuerVat.value = state.issuerVat ?? state.baseValues?.vat_id ?? '';
     baseValues.value = state.baseValues; hasPdf.value = state.hasPdf; ocrText.value = state.ocrText;
     aiNotice.value = state.aiNotice; aiSuggestions.value = state.aiSuggestions; ibanCheck.value = state.ibanCheck;
@@ -299,6 +312,7 @@ async function acceptFiles(files: FileList | File[]) {
   }
   const reattach = draft.restored.value && !file.value && !!preview.value;
   if (!reattach) {
+    discount.value = discountDrafts();
     kind.value = 'invoice'; budgetId.value = null;
     multipleBudgets.value = false; budgetDistribution.value = [];
     aiNotice.value = ''; aiSuggestions.value = null; ibanCheck.value = null; preview.value = null; ocrText.value = ''; reviewReason.value = '';
@@ -369,7 +383,10 @@ async function save() {
     const issue = distributionError(budgetDistribution.value, form.amount);
     if (issue) { fieldErrors.value = { budget_distribution: issue }; await showErrors(); return; }
   }
-  if (!validate({ ...form, notes: notes.value, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured)) { await showErrors(); return; }
+  const terms = canEnterDiscount.value ? discountSchedule(discount.value, form) : null;
+  const valid = validate({ ...form, notes: notes.value, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured);
+  if (terms?.error) fieldErrors.value.manual_discount = terms.error;
+  if (!valid || terms?.error) { await showErrors(); return; }
   await perform('Original wird erneut geprüft und gemeinsam mit der Rechnung gespeichert.', async () => {
     const values = { ...baseValues.value, ...form, amount: form.amount.replace(',', '.'),
       payment_amount: form.payment_amount ? form.payment_amount.replace(',', '.') : null,
@@ -378,7 +395,7 @@ async function save() {
       budget_id: budgetId.value, is_outgoing: false, notes: notes.value || null, payment_method: supplierCredit.value ? 'transfer' : paymentMethod.value,
       vat_id: issuerVat.value.trim() || null,
       budget_distribution: multipleBudgets.value ? distributionPayload(budgetDistribution.value) : null };
-    const data = { invoice: values, duplicate_decision: duplicates.decision, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };
+    const data = { invoice: values, manual_discount: terms?.value ?? null, duplicate_decision: duplicates.decision, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };
     let saved: Invoice;
     if (invoiceId.value) {
       saved = await $fetch<Invoice>('/api/v1/incoming-e-invoices/invoice/' + invoiceId.value,
@@ -411,6 +428,7 @@ onMounted(async () => {
       issuerVat.value = invoice.vat_id || '';
       const report = invoice.validation_report as DocumentValidationReport | undefined;
       preview.value = { filename: invoice.file_name || invoice.xml_name || (source.has_pdf ? 'Rechnungsoriginal.pdf' : 'Rechnungsoriginal.xml'),
+        plain_pdf: source.has_pdf && !source.has_xml,
         structured: report?.status === 'gueltig' && !report.partial_profile,
         document_type: String(source.metadata?.dokumenttyp || ''), suggested: source.suggested || {},
         direct_debit_hint: source.direct_debit_hint,
@@ -419,6 +437,7 @@ onMounted(async () => {
       version.value = invoice.version; budgetId.value = invoice.budget_id || null; notes.value = invoice.notes || '';
       multipleBudgets.value = !!invoice.budget_distribution?.length; budgetDistribution.value = distributionDraft(invoice.budget_distribution || []);
       populate(invoice as unknown as Record<string, unknown>);
+      discount.value = discountDrafts(invoice.manual_discount);
       paymentMethod.value = invoice.payment_method || 'transfer';
     }
     hasPdf.value = source.has_pdf;

@@ -118,7 +118,14 @@
             :metadata="preview.metadata" :report="preview.pruefbericht" positions-only :hide-positions="xmlOnly" />
           <p v-else-if="preview && !xmlOnly" class="subtle">Keine ausgelesenen Positionen. Bitte im Original prüfen.</p>
           <form v-if="preview && !correction && !selected.incoming_cancellation_id" class="invoice-form" novalidate @submit.prevent="convert">
-            <label v-for="field in inputFields" :key="field.key" class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>
+            <template v-for="field in inputFields" :key="field.key">
+              <RechnungenIncomingDiscount
+                v-if="field.key === 'due_date' && canEnterDiscount" v-model="discount" v-model:due="invoice.due_date"
+                prefix="mail-" :form="invoice" :errors="fieldErrors" :required="required(field.key)"
+                @update:model-value="reviewed = false; delete fieldErrors.manual_discount"
+                @update:due="reviewed = false; delete fieldErrors.due_date" />
+              <label v-else class="form-field" :class="{ wide: field.key === 'iban' || field.key === 'description' || field.key === 'notes' }">{{ field.key === 'payment_amount' && canEnterDiscount && discount.some(tier => tier.percent) ? 'Zahlbetrag vor Skonto' : intakeLabel(field.key, field.label, kind === 'credit') }}{{ required(field.key) || (kind === 'credit' && field.key === 'supplier_name') ? ' *' : ' (optional)' }}<input :id="'mail-' + field.key" v-model="invoice[field.key]" :required="required(field.key)" :type="field.type || 'text'" :inputmode="field.decimal ? 'decimal' : undefined" :maxlength="field.max || 100" :aria-invalid="!!fieldErrors[field.key]" :aria-describedby="fieldErrors[field.key] ? 'mail-error-' + field.key : undefined" autocomplete="off" @input="delete fieldErrors[field.key]; delete fieldErrors.manual_discount; reviewed = false" @blur="checkField(field.key)"><span v-if="fieldErrors[field.key]" :id="'mail-error-' + field.key" class="field-error">{{ fieldErrors[field.key] }}</span></label>
+            </template>
             <RechnungenIncomingCorrections class="wide" :corrections="sourceCorrections" />
             <div id="mail-budget_distribution" class="wide" tabindex="-1">
               <label class="check"><input v-model="multipleBudgets" type="checkbox" @change="distributionChanged"> Mehrere Budgets</label>
@@ -188,11 +195,12 @@ import { ibanError, intakeLabels } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
 import type { DocumentValidationReport } from '~/types/documentValidation';
 import { duplicateInput, suggestedDuplicateReason } from '~/utils/invoiceDuplicates';
+import { discountDrafts, discountSchedule } from '~/utils/manualDiscount';
 import type { IntakeHeaderHandle, IntakeStatus } from '~/utils/intakeMessages';
 import { originalLabel, type InboxDocument as Document, type InboxBundle } from '~/types/inboxBundle';
 definePageMeta({ middleware: ['auth'] });
 
-interface Preview { pdf_hints?: Record<string, string>; metadata?: import('~/utils/inboxPreview').InboxMetadata; direct_debit_hint?: string | null; suggested: Record<string, unknown>; structured: boolean; document_type?: string; pruefbericht: DocumentValidationReport }
+interface Preview { plain_pdf?: boolean; pdf_hints?: Record<string, string>; metadata?: import('~/utils/inboxPreview').InboxMetadata; direct_debit_hint?: string | null; suggested: Record<string, unknown>; structured: boolean; document_type?: string; pruefbericht: DocumentValidationReport }
 interface MailboxAction { target: string; state: string; error_code?: string; paused: boolean }
 interface Message { id: string; subject: string; sender: string | null; status: string; error_code: string | null; imported_at: string; preview_text?: string; version: number; can_dispose?: boolean; disposition_reason?: string; mailbox_action?: MailboxAction }
 const mailSender = ref<string | null>(null);
@@ -248,13 +256,15 @@ const activity = useActivity(); const progress = ref('');
 let operation: ReturnType<typeof activity.begin> | undefined;
 let previewRequest: AbortController | undefined;
 function setProgress(label: string) { progress.value = label; operation?.update(label); }
-const emptyInvoice = () => ({ invoice_number: '', supplier_name: '', description: '', amount: '', currency: 'EUR', iban: '', vat_id: '', invoice_date: '', due_date: '', payment_amount: '', notes: '' });
+const emptyInvoice = () => ({ invoice_number: '', supplier_name: '', description: '', amount: '', currency: 'EUR', iban: '', invoice_date: '', due_date: '', payment_amount: '', vat_id: '', notes: '' });
 const invoice = reactive(emptyInvoice());
 const inputFields = (Object.keys(emptyInvoice()) as (keyof typeof invoice)[]).map(key => ({ key, label: intakeLabels[key], type: ['invoice_date', 'due_date'].includes(key) ? 'date' : 'text', decimal: ['amount', 'payment_amount'].includes(key), max: key === 'vat_id' ? 50 : key === 'notes' ? 5000 : key === 'description' ? 500 : key === 'supplier_name' ? 255 : key === 'currency' ? 3 : 100 }));
 const preview = ref<Preview | null>(null); const reviewReason = ref('');
 const paymentMethod = ref<'transfer' | 'direct_debit'>('transfer');
 const sourceCorrections = computed(() => incomingCorrections(preview.value?.suggested || {}, invoice));
 const kind = ref<IncomingKind>('invoice');
+const canEnterDiscount = computed(() => kind.value === 'invoice' && !!preview.value?.plain_pdf);
+const discount = ref(discountDrafts());
 const kindRules = computed(() => incomingKind(preview.value));
 const correction = computed(() => kind.value === 'correction');
 const xmlOnly = computed(() => !!originalUrl.value && !!preview.value && !correction.value && !selected.value?.incoming_cancellation_id &&
@@ -306,6 +316,8 @@ function openIgnore() {
   ignoreOptions.value.scrollIntoView({ block: 'center' });
 }
 function changeKind(next: IncomingKind) {
+  discount.value = discountDrafts();
+  delete fieldErrors.value.manual_discount;
   const before = intakeDescription(invoice.supplier_name, kind.value === 'credit');
   kind.value = next;
   reviewed.value = false;
@@ -383,6 +395,7 @@ async function open(doc: Document, keepSource = false) {
   multipleBudgets.value = false;
   budgetDistribution.value = [];
   Object.assign(invoice, emptyInvoice());
+  discount.value = discountDrafts();
   await perform(async () => {
     await nextTick(); editor.value?.focus({ preventScroll: true }); editor.value?.scrollIntoView({ block: 'start' });
     if (doc.error_code) return;
@@ -458,7 +471,11 @@ function requestClarification(reason: string) {
 async function convert() {
   if (busy.value || awaitingClarification.value || duplicates.blocked) return;
   if (attachmentBundle.value?.needs_review) { error.value = 'Bitte zuerst die weiteren Anhänge zuordnen.'; return; }
-  if (!preview.value || !validate({ ...invoice, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured)) { await showErrors(); return; }
+  if (!preview.value) return;
+  const terms = canEnterDiscount.value ? discountSchedule(discount.value, invoice) : null;
+  const valid = validate({ ...invoice, budget_id: budgetId.value }, reviewed.value, reviewReason.value, preview.value.structured);
+  if (terms?.error) fieldErrors.value.manual_discount = terms.error;
+  if (!valid || terms?.error) { await showErrors(); return; }
   if (multipleBudgets.value) {
     const issue = distributionError(budgetDistribution.value, invoice.amount);
     if (issue) {
@@ -469,7 +486,7 @@ async function convert() {
   }
   return perform(async () => {
   const result = await $fetch<{ invoice_id: string }>(base + '/documents/' + selected.value!.id + '/invoice', { method: 'POST', timeout: 130000, retry: 0,
-    body: { version: selected.value!.version, duplicate_decision: duplicates.decision, is_supplier_credit: kind.value === 'credit', reviewed: reviewed.value, review_reason: reviewReason.value || null, invoice: { ...preview.value?.suggested, ...invoice,
+    body: { version: selected.value!.version, manual_discount: terms?.value ?? null, duplicate_decision: duplicates.decision, is_supplier_credit: kind.value === 'credit', reviewed: reviewed.value, review_reason: reviewReason.value || null, invoice: { ...preview.value?.suggested, ...invoice,
     amount: invoice.amount.replace(',', '.'), currency: invoice.currency.toUpperCase(), iban: invoice.iban || null, vat_id: invoice.vat_id.trim() || null, payment_amount: invoice.payment_amount ? invoice.payment_amount.replace(',', '.') : null, notes: invoice.notes || null,
     invoice_date: invoice.invoice_date ? invoice.invoice_date + 'T00:00:00' : null, due_date: invoice.due_date ? invoice.due_date + 'T00:00:00' : null,
     budget_id: budgetId.value, is_outgoing: false, payment_method: kind.value === 'credit' ? 'transfer' : paymentMethod.value, extraction_source: 'mailbox_reviewed',

@@ -226,6 +226,7 @@ class OutgoingPositions(BaseModel):
 
 class InvoiceDetail(Invoice):
     """Include exact source data only when opening an authorized invoice."""
+    manual_discount: dict | list[dict] | None = Field(None, validation_alias=AliasPath('document_data', 'manual_discount'))
     applied_discount: Money | None = None
     applied_goodwill: Money | None = None
     cash_paid_amount: Money | None = None

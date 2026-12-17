@@ -354,6 +354,25 @@ class IncomingPersistenceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["validation_report"]["status"], "nicht_unterstuetzt")
 
+    def test_manual_discount_rejects_invalid_terms_and_never_overrides_xml(self):
+        self.value.update(review_reason='Alle Angaben abgeglichen.')
+        self.value['invoice'].update(invoice_date='2026-10-20')
+        pdf = pdf_with_xml()
+        for terms in [dict(percent='2'), dict(days=10), dict(percent='2', days=-1),
+                      dict(percent='100', days=10), dict(percent='0', days=10),
+                      dict(percent='2.555', days=10), dict(percent='2', days=1, deadline='2026-10-30'),
+                      dict(percent='2', deadline='2026-10-19'), dict(percent='2', days=1, deduction='20')]:
+            with self.subTest(terms=terms):
+                result = self.create(data=pdf, filename='paper.pdf', value={**self.value, 'manual_discount': terms})
+                self.assertEqual(result.status_code, 422, result.text)
+        self.value['manual_discount'] = dict(percent='2', days=10)
+        self.assertEqual(self.create().status_code, 422)
+        self.assertEqual(self.create(data=pdf_with_xml(self.data), filename='hybrid.pdf').status_code, 422)
+        self.assertEqual(self.create(data=pdf, filename='paper.pdf',
+            value={**self.value, 'is_supplier_credit': True}).status_code, 422)
+        self.value['invoice'].pop('invoice_date')
+        self.assertEqual(self.create(data=pdf, filename='paper.pdf').status_code, 422)
+
     def packaging_worker(self, *, technical_failure=False, wrong_xml_digest=False):
         async def response(data, **options):
             result = await worker_response(data, **options)

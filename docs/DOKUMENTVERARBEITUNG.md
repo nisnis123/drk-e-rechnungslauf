@@ -18,6 +18,10 @@ Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig.
 
 ### Skonto und Artikelbeschreibungen
 
+Bei PDF-Rechnungen ohne Rechnungs-XML öffnest du neben **Fällig am** über **+ Skonto** die Eingabe. Gib den Prozentsatz und entweder die Anzahl der Kalendertage ab Rechnungsdatum oder das feste Datum aus dem Original ein. Bei einer Änderung des Rechnungsdatums verschiebt sich nur die Frist in Tagen. Im Feld **Zahlbetrag vor Skonto** steht der noch zu zahlende Betrag vor Abzug.
+
+Sobald die erste Stufe vollständig ist, kannst du über **Weitere Stufe** zusätzliche Konditionen mit jeweils eigener Frist eintragen. Prüfe für jede Stufe den Abzug und den reduzierten Zahlbetrag am PDF. Die Kasse kann genau eine der gültigen Stufen oder den vollen Betrag wählen. Eingeklappt siehst du bei einer Stufe den Satz und den letzten Skontotag, bei mehreren die Anzahl der Stufen. **Entfernen** löscht die jeweilige Stufe. Die App speichert die manuellen Angaben getrennt vom Original.
+
 Bei E-Rechnungen zeigt die Vorschau strukturierte Skontoangaben aus den Zahlungsbedingungen (BT-20) direkt unter den Beträgen. Im Posteingang stehen sie unter den Positionen. Jede Skontostaffel ist eine eigene Zahlungsoption. Vergleiche die Frist ab Rechnungsdatum mit dem Original und den vereinbarten Bedingungen.
 
 Im Rechnungseingang stehen die noch gültigen Skontostaffeln unter der regulären Fälligkeit. Ab drei Tagen vor Fristende hebt die Übersicht die verbleibende Zeit hervor. Am letzten Tag steht dort „Nur noch heute“. Maßgeblich ist der Kalendertag in Berlin. Nach Ablauf aller Staffeln bleibt die letzte Frist mit dem Hinweis „Abgelaufen“ sichtbar, solange die Rechnung offen ist.

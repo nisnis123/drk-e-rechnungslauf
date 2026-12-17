@@ -1,7 +1,51 @@
-"""Read structured XRechnung payment terms from BT-20."""
+"""Read XRechnung BT-20 or record a manually reviewed PDF term separately."""
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import re
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ManualDiscount(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    percent: Decimal = Field(gt=0, lt=100, decimal_places=2)
+    days: int | None = Field(default=None, strict=True, ge=0, le=9999)
+    deadline: date | None = None
+
+    def resolve(self, invoice):
+        """Bind the terms to the reviewed values, including the undiscounted payable."""
+        from core.incoming_policy import field_error
+
+        if not invoice.invoice_date:
+            field_error({'invoice_date': 'Für Skonto bitte das Rechnungsdatum angeben.'})
+        issued = invoice.invoice_date.date()
+        if (self.days is None) == (self.deadline is None):
+            field_error({'manual_discount': 'Bitte die Skontofrist in Tagen oder als Datum angeben.'})
+        days = self.days if self.days is not None else (self.deadline - issued).days
+        if not 0 <= days <= min(9999, (date.max - issued).days):
+            field_error({'manual_discount': 'Bitte die Skontofrist ab Rechnungsdatum prüfen.'})
+        original = invoice.payment_amount if invoice.payment_amount is not None else invoice.amount
+        deduction = discount_amount(original, self.percent)
+        if not 0 < deduction < original or deduction > invoice.amount:
+            field_error({'manual_discount': 'Bitte Skontosatz und Zahlbetrag vor Skonto prüfen.'})
+        return dict(percent=f'{self.percent:.2f}', days=days, deadline=(issued + timedelta(days=days)).isoformat(),
+                    mode='days' if self.days is not None else 'date', issued=issued.isoformat(),
+                    original=f'{original:.2f}', gross=f'{invoice.amount:.2f}', currency=invoice.currency)
+
+
+# Match the existing XML and workflow limit. Single terms retain their original wire format.
+ManualTerms = ManualDiscount | Annotated[list[ManualDiscount], Field(min_length=1, max_length=400)]
+
+
+def resolve_manual_terms(terms: ManualTerms, invoice):
+    from core.incoming_policy import field_error
+
+    tiers = terms if isinstance(terms, list) else [terms]
+    resolved = sorted((tier.resolve(invoice) for tier in tiers), key=lambda tier: tier['deadline'])
+    if len({tier['deadline'] for tier in resolved}) != len(resolved):
+        field_error({'manual_discount': 'Bitte für jede Skontostufe eine eigene Frist angeben.'})
+    return resolved
 
 
 def discount_amount(basis, percent):

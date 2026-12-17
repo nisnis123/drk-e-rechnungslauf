@@ -89,6 +89,7 @@ export interface DiscountDeadline {
 }
 
 export interface Invoice {
+  manual_discount?: import('~/utils/manualDiscount').ReviewedTerms | null;
   discount_deadlines?: DiscountDeadline[];
   duplicate_check?: import('~/utils/invoiceDuplicates').DuplicateReport | null;
   duplicate_documents?: import('~/utils/invoiceDuplicates').DuplicateHit[];

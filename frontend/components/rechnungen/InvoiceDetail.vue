@@ -102,13 +102,17 @@
               />
               <component
                 :is="outgoingPositions ? 'details' : 'div'"
-                v-if="detailFields.length || Number(invoice.discount_percentage) > 0"
+                v-if="detailFields.length || manualTiers.length || Number(invoice.discount_percentage) > 0"
                 :class="{ 'additional-details': outgoingPositions }"
               >
                 <summary v-if="outgoingPositions">Weitere Rechnungsangaben</summary>
                 <dl class="details-grid">
                   <template v-for="field in detailFields" :key="field.label"><dt>{{ field.label }}</dt><dd>{{ field.display }}</dd></template>
-                  <template v-if="Number(invoice.discount_percentage) > 0"><dt>Skonto</dt><dd>{{ invoice.discount_percentage }} %<template v-if="!nonEInvoice || hasDetailValue(invoice.discount_days)"> innerhalb von {{ invoice.discount_days ?? '–' }} Tagen</template></dd></template>
+                  <template v-if="manualTiers.length">
+                    <dt>Skonto laut PDF (manuell erfasst)</dt>
+                    <dd><div v-for="tier in manualTiers" :key="tier.deadline">{{ invoiceQuantity(tier.percent) }} % bis {{ invoiceDate(tier.deadline) }}</div></dd>
+                  </template>
+                  <template v-else-if="Number(invoice.discount_percentage) > 0"><dt>Skonto</dt><dd>{{ invoice.discount_percentage }} %<template v-if="!nonEInvoice || hasDetailValue(invoice.discount_days)"> innerhalb von {{ invoice.discount_days ?? '–' }} Tagen</template></dd></template>
                 </dl>
               </component>
               <p v-if="!outgoing" class="notice">Kontoverbindung mit den bekannten Lieferantendaten abgleichen. Die technische Prüfung bestätigt keine Zahlungsberechtigung.</p>
@@ -175,7 +179,7 @@
           <RechnungenInvoiceCorrections
             v-if="!outgoing && !invoice.is_supplier_credit"
             :key="'corrections-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id"
-            :has-discount="!!sourceMetadata?.skontostaffeln?.length"
+            :has-discount="!!sourceMetadata?.skontostaffeln?.length || !!invoice.manual_discount"
             :document-date="invoice.invoice_date" :budget-start-date="budget?.start_date"
             :version="invoice.version" :currency="invoice.currency || 'EUR'" :outgoing="false" @changed="load" />
           <RechnungenIncomingCancellationsPanel v-if="!outgoing && !invoice.is_supplier_credit && !invoice.is_self_billed && !invoice.refund_reference" :key="'stornos-' + invoice.id + ':' + invoice.version" :invoice-id="invoice.id" @changed="load" />
@@ -222,7 +226,7 @@ import { budgetStatusPriority, type InvoiceBudgetControl } from '~/types/budgetM
 import { useInvoiceService, type Invoice } from '~/services/invoiceService';
 import { useBudgetService, type Budget, type JournalBudget } from '~/services/budgetService';
 import { useWorkflowService, type WorkflowStep } from '~/services/workflowService';
-import { creditStatus, invoiceMoney, invoiceDate, invoiceClosed } from '~/utils/invoiceDisplay';
+import { creditStatus, invoiceMoney, invoiceDate, invoiceClosed, invoiceQuantity } from '~/utils/invoiceDisplay';
 import { statusDisplayMap, getStatusClass } from './types';
 import WorkflowStatus from './WorkflowStatus.vue';
 import InvoiceHistory from './InvoiceHistory.vue';
@@ -290,6 +294,10 @@ const invoiceBudgetStatus = computed(() => budgetControl.value?.budgets
 const api = useApi();
 const showPdf = ref(false);
 const nonEInvoice = computed(() => !props.outgoing && invoice.value !== null && !invoice.value.has_xml);
+const manualTiers = computed(() => {
+  const saved = invoice.value?.manual_discount;
+  return Array.isArray(saved) ? saved : saved ? [saved] : [];
+});
 const plainPdfPreview = computed(() => nonEInvoice.value && invoice.value?.has_pdf === true);
 const detailSections = computed(() => nonEInvoice.value
   ? ['original', 'addresses', 'sources', 'details']

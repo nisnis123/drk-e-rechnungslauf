@@ -27,6 +27,10 @@ export function useIncomingRequirements() {
         return 'Die Datei oder die Erfassungsdaten konnten nicht vollständig übertragen werden. Ihre Eingaben bleiben erhalten. Bitte versuchen Sie es erneut.';
       }
       for (const issue of detail) {
+        if (issue.loc?.includes('manual_discount')) {
+          fieldErrors.value.manual_discount = 'Bitte Skontosätze und Fristen prüfen.';
+          continue;
+        }
         const name = String(issue.loc?.at(-1) || 'invoice');
         fieldErrors.value[name] = name === 'iban' ? String(issue.msg).replace(/^Value error, /, '')
           : `${intakeLabels[name] || 'Rechnungsangabe'}: Bitte einen gültigen Wert eingeben.`;

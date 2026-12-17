@@ -67,6 +67,109 @@ class PaymentSetup(unittest.TestCase):
         self.assertNotIn('document_data', item)
         return item
 
+class ManualPdfDiscountTests(PaymentSetup):
+    def create_discount_invoice(self):
+        self.pdf = test_incoming_documents.pdf_with_xml()
+        self.value.update(review_reason='Konditionen im PDF geprüft.', manual_discount=dict(percent='2.5', days=10))
+        self.value['invoice'].update(invoice_date='2026-10-20', payment_amount='69.00')
+        return self.create(data=self.pdf, filename='beleg.pdf')
+
+    def detail(self):
+        return self.client.get('/api/v1/invoices/' + self.id, headers=self.headers()).json()
+
+    def test_pdf_payment_uses_reviewed_payable_and_releases_only_actual_discount(self):
+        detail = self.detail()
+        self.assertEqual(detail['source_metadata'], {})
+        self.assertEqual(detail['manual_discount']['mode'], 'days')
+        self.assertEqual(self.list_item()['discount_deadlines'], [dict(percent='2.50', deadline='2026-10-30')])
+        cmd = self.ready()
+        self.assertEqual(self.options(), [dict(index=0, amount='67.27', percent='2.50', original='69.00',
+                                             deadline='2026-10-30', deduction='1.73')])
+        self.assertEqual(self.execute(cmd, payment_date='2026-10-31', discount_index=0).status_code, 422)
+        self.assertEqual(self.execute(cmd, payment_date='2026-10-30', discount_index=0).status_code, 200)
+        self.assertEqual(self.list_item()['discount_deadlines'], [])
+        with database.SessionLocal() as db:
+            invoice = db.get(Invoice, self.id)
+            self.assertEqual((invoice.file_blob, invoice.xml_blob), (self.pdf, None))
+            self.assertEqual((invoice.amount, invoice.payment_amount, invoice.cash_paid_amount),
+                             (119, 69, Decimal('67.27')))
+            self.assertEqual(db.get(Budget, 1).remaining_amount, Decimal('9782.73'))
+
+    def test_edit_fixed_date_and_remove_without_modifying_pdf(self):
+        def edit():
+            response = self.client.put(self.path+'/invoice/'+self.id, json=self.value,
+                headers={**self.headers(), 'If-Match': str(self.detail()['version'])})
+            self.assertEqual(response.status_code, 200, response.text)
+        self.value['manual_discount'] = dict(percent='2', deadline='2026-11-05')
+        self.value['invoice'].pop('payment_amount')
+        edit()
+        self.assertEqual(self.detail()['manual_discount']['mode'], 'date')
+        self.assertEqual(self.detail()['discount_days'], 16)
+        self.assertEqual(self.list_item()['discount_deadlines'], [dict(percent='2.00', deadline='2026-11-05')])
+        self.value['manual_discount'] = None
+        edit()
+        self.assertIsNone(self.detail()['discount_days'])
+        self.assertIsNone(self.detail()['manual_discount'])
+        self.assertEqual(self.list_item()['discount_deadlines'], [])
+        self.approve = self.command()
+        self.ready()
+        self.assertEqual(self.options(), [])
+
+    def test_manual_terms_are_not_used_if_reviewed_values_diverge(self):
+        with database.SessionLocal() as db:
+            db.get(Invoice, self.id).payment_amount = Decimal('67.27')
+            db.commit()
+        self.assertEqual(self.list_item()['discount_deadlines'], [])
+        self.ready()
+        self.assertEqual(self.options(), [])
+
+
+class ManualTierTests(PaymentSetup):
+    def create_discount_invoice(self):
+        self.value.update(review_reason='Beide Stufen am PDF geprüft.', manual_discount=[
+            dict(percent='1.5', deadline='2026-11-03'), dict(percent='2.5', days=7)])
+        self.value['invoice'].update(invoice_date='2026-10-20', amount='100.00')
+        return self.create(data=test_incoming_documents.pdf_with_xml(), filename='staffeln.pdf')
+
+    def test_chronological_options_can_only_be_applied_once(self):
+        invoice = self.client.get('/api/v1/invoices/' + self.id, headers=self.headers()).json()
+        self.assertIsNone(invoice['discount_percentage'])
+        self.assertIsNone(invoice['discount_days'])
+        self.assertEqual([t['mode'] for t in invoice['manual_discount']], ['days', 'date'])
+        self.assertEqual(self.list_item()['discount_deadlines'], [
+            dict(percent='2.50', deadline='2026-10-27'), dict(percent='1.50', deadline='2026-11-03')])
+        cmd = self.ready()
+        self.assertEqual([o['amount'] for o in self.options()], ['97.50', '98.50'])
+        self.assertEqual(self.execute(cmd, payment_date='2026-10-28', discount_index=0).status_code, 422)
+        self.assertEqual(self.execute(cmd, payment_date='2026-11-04', discount_index=1).status_code, 422)
+        self.assertEqual(self.execute(cmd, payment_date='2026-11-03', discount_index=1).status_code, 200)
+        self.assertNotEqual(self.execute(cmd, payment_date='2026-11-03', discount_index=1).status_code, 200)
+        with database.SessionLocal() as db:
+            row = db.get(Invoice, self.id)
+            self.assertEqual((row.cash_paid_amount, balance(db, row).discount), (Decimal('98.50'), Decimal('1.50')))
+            self.assertEqual(db.get(Budget, 1).remaining_amount, Decimal('9801.50'))
+        self.assertEqual(self.list_item()['discount_deadlines'], [])
+
+    def test_first_tier_on_day_seven_and_no_cumulative_discount(self):
+        self.assertEqual(self.execute(self.ready(), payment_date='2026-10-27', discount_index=0).status_code, 200)
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(Invoice, self.id).cash_paid_amount, Decimal('97.50'))
+            self.assertEqual(db.get(Budget, 1).remaining_amount, Decimal('9802.50'))
+
+    def test_duplicate_day_and_incomplete_tiers_are_rejected_on_edit(self):
+        for invalid in [dict(percent='1.5', deadline='2026-10-27'), dict(percent='1.5'), dict(percent='0', days=14)]:
+            self.value['manual_discount'] = [dict(percent='2.5', days=7), invalid]
+            response = self.client.put(self.path+'/invoice/'+self.id, json=self.value,
+                headers={**self.headers(), 'If-Match': str(self.approve['expected_invoice_version'])})
+            self.assertEqual(response.status_code, 422)
+            detail = response.json()['detail']
+            if isinstance(detail, list):
+                self.assertTrue(all('manual_discount' in issue['loc'] for issue in detail))
+            else:
+                self.assertIn('manual_discount', detail['field_errors'])
+        self.assertEqual(len(self.list_item()['discount_deadlines']), 2)
+
+
 class PaymentDiscountTests(PaymentSetup):
     def test_list_shows_deadlines_before_approval_and_removes_them_after_payment(self):
         expected = [dict(deadline='2026-11-03', percent='2.00'), dict(deadline='2026-11-10', percent='1.00')]

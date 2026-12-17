@@ -10,6 +10,7 @@ import * as invoiceIds from '../utils/invoiceIds.ts';
 import * as outgoingDocument from '../services/outgoingDocument.ts';
 import * as outgoingAmounts from '../utils/outgoingAmounts.ts';
 import * as incomingValidation from '../utils/incomingValidation.ts';
+import * as manualDiscount from '../utils/manualDiscount.ts';
 import * as incomingCorrections from '../utils/incomingCorrections.ts';
 import * as invoiceDuplicates from '../utils/invoiceDuplicates.ts';
 import * as budgetDistribution from '../utils/budgetDistribution.ts';
@@ -63,6 +64,7 @@ function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', inv
       if (name === '~/services/outgoingDocument') return outgoingDocument;
       if (name === '~/utils/outgoingAmounts') return outgoingAmounts;
       if (name === '~/utils/incomingValidation') return incomingValidation;
+      if (name === '~/utils/manualDiscount') return manualDiscount;
       if (name === '~/utils/incomingCorrections') return incomingCorrections;
       if (name === '~/utils/invoiceDuplicates') return invoiceDuplicates;
       if (name === '~/utils/budgetDistribution') return budgetDistribution;
@@ -711,6 +713,42 @@ test('reattaching an unavailable original preserves recovered manual entries and
   assert.equal(q.form.supplier_name, 'Manuell korrigierter Lieferant'); assert.equal(q.form.amount, '123,45');
   assert.equal(q.reviewReason.value, 'Ursprüngliche Prüfung'); assert.equal(q.notes.value, 'Aufbewahren');
   assert.equal(q.draft.error.value, ''); next.close();
+});
+
+test('PDF terms survive draft restoration, are validated and never reduce the submitted payable', async () => {
+  const h = harness({ kind: 'incoming' });
+  const p = await h.editor();
+  p.file.value = new File(['pdf'], 'Skonto.pdf', { type: 'application/pdf' });
+  p.preview.value = { filename: 'Skonto.pdf', plain_pdf: true, structured: false, suggested: {}, pruefbericht: { status: 'nicht_unterstuetzt', issues: [] } };
+  Object.assign(p.form, { invoice_number: 'PDF-01', invoice_date: '2026-12-17', amount: '1250,00', payment_amount: '1200,00' });
+  p.discount.value = [{ percent: '2,5', mode: 'date', term: '2026-12-30' }];
+  p.budgetId.value = 1; p.reviewReason.value = 'Am Original geprüft';
+  await vue.nextTick(); h.close();
+  let submitted;
+  const next = harness({ storage: h.storage, kind: 'incoming', fetcher: async (url, options) => {
+    if (url.endsWith('/requirements')) return { required_fields: [] };
+    if (url.endsWith('/invoice')) {
+      submitted = JSON.parse(options.body.get('data'));
+      return { id: 100 };
+    }
+    throw Error('Unexpected request');
+  } });
+  const q = await next.editor();
+  assert.equal(q.canEnterDiscount.value, true);
+  assert.equal(q.discount.value[0].term, '2026-12-30');
+  q.discount.value[0].percent = '100'; q.reviewed.value = true;
+  await q.save();
+  assert.equal(submitted, undefined);
+  assert.ok(q.fieldErrors.value.manual_discount);
+  q.discount.value[0].percent = '2,5';
+  await q.save();
+  assert.deepEqual(submitted.manual_discount, { percent: '2.50', deadline: '2026-12-30' });
+  assert.equal(submitted.invoice.payment_amount, '1200.00');
+  assert.equal(submitted.invoice.amount, '1250.00');
+  q.changeKind('credit');
+  assert.equal(q.discount.value[0].percent, '');
+  assert.equal(q.canEnterDiscount.value, false);
+  next.close();
 });
 
 test('missing multipart parts produce one upload message and leave the draft editable', async () => {

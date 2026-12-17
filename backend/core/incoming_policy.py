@@ -52,6 +52,9 @@ def submission_errors(exc):
     labels = {**FIXED_FIELDS, **OPTIONAL_FIELDS, 'review_reason': 'Grundlage der manuellen Prüfung'}
     errors = {}
     for item in exc.errors():
+        if 'manual_discount' in item['loc']:
+            errors['manual_discount'] = 'Bitte Skontosatz und Frist prüfen. Der Satz muss zwischen 0 und 100 % liegen und darf höchstens zwei Nachkommastellen haben.'
+            continue
         name = str(item['loc'][-1]) if item['loc'] else 'invoice'
         label = labels.get(name, 'Rechnungsangabe')
         message = ('Bitte einen Betrag ab 0 mit höchstens zwei Nachkommastellen eingeben.' if name in {'amount', 'payment_amount'}

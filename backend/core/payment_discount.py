@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from core.budget_distribution import amounts
-from core.invoice_discounts import with_discounts
+from core.invoice_discounts import discount_amount, ManualDiscount, resolve_manual_terms, with_discounts
 from models.audit import BudgetEntry
 
 
@@ -21,10 +21,35 @@ def payment_options(invoice, value):
     if value.tracked or not _eligible(invoice):
         return []
     data = invoice.document_data or {}
-    return _options(invoice, value.original, data.get('metadata') or {})
+    return _options(invoice, value.original, data.get('metadata') or {}, data.get('manual_discount'))
 
 
-def _options(invoice, original, source):
+def _manual_options(invoice, original, manual):
+    """Revalidate the complete reviewed schedule before exposing stable payment indices."""
+    tiers = manual if isinstance(manual, list) else [manual]
+    if not 1 <= len(tiers) <= 400:
+        return []
+    try:
+        inputs = [ManualDiscount(percent=tier['percent'], **(
+            {'days': tier['days']} if tier['mode'] == 'days' else {'deadline': tier['deadline']})) for tier in tiers]
+        if resolve_manual_terms(inputs, invoice) != tiers or tiers[0]['original'] != f'{original:.2f}':
+            return []
+    except (TypeError, KeyError, ValueError, HTTPException):
+        return []
+    single = (inputs[0].percent, tiers[0]['days']) if len(tiers) == 1 else (None, None)
+    if (invoice.discount_percentage, invoice.discount_days) != single:
+        return []
+    options = []
+    for i, tier in enumerate(tiers):
+        deduction = discount_amount(original, inputs[i].percent)
+        options.append(dict(index=i, percent=tier['percent'], deadline=tier['deadline'],
+                            amount=str(original - deduction), deduction=str(deduction), original=str(original)))
+    return options
+
+
+def _options(invoice, original, source, manual=None):
+    if manual:
+        return [] if source.get('zahlungsbedingung_text') else _manual_options(invoice, original, manual)
     # Recalculate from preserved BT-20 and BT-115. Never trust a submitted
     # amount or apply a second deduction to a manually reduced payable.
     if (not source.get('zahlungsbedingung_text') or source.get('waehrung') != invoice.currency
@@ -56,10 +81,11 @@ def list_discount_deadlines(db, invoices):
         return {}
     fields = ('zahlungsbedingung_text', 'rechnungsdatum', 'waehrung', 'dokumenttyp', 'zahlbetrag', 'gesamtbetrag_brutto')
     columns = [Invoice.document_data['metadata', key].as_string().label(key) for key in fields]
+    columns.append(Invoice.document_data['manual_discount'].label('manual_discount'))
     result = {}
     for row in db.query(Invoice.id, *columns).filter(Invoice.id.in_(candidates)):
         invoice = candidates[row.id]
-        options = _options(invoice, original_payable(invoice), row._mapping)
+        options = _options(invoice, original_payable(invoice), row._mapping, row.manual_discount)
         result[row.id] = sorted(
             [dict(deadline=o['deadline'], percent=o['percent']) for o in options],
             key=lambda item: item['deadline'])
