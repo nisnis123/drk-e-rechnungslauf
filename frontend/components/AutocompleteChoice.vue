@@ -131,7 +131,7 @@ onBeforeUnmount(cancel);
 .choice-label{font-size:13px;font-weight:600}
 .choice-input{position:relative;min-width:0}
 .choice-input input{width:100%;min-width:0;min-height:44px;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 38px 10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.choice-input button{position:absolute;right:2px;top:2px;bottom:2px;width:36px;border:0;background:transparent;font-size:22px}
+.choice-input button{position:absolute;right:2px;top:2px;bottom:2px;width:36px;border:0;border-radius:6px;outline-offset:-3px;background:transparent;font-size:22px}
 .suggestions{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:30;max-height:min(300px,42dvh);overflow:auto;background:var(--surface);box-shadow:0 8px 24px #10182822;border:1px solid var(--line);border-radius:8px;padding:4px;margin:0;list-style:none}
 .suggestions li{padding:10px 12px;cursor:pointer;overflow-wrap:anywhere;min-height:44px}
 .suggestions li[aria-selected=true],.suggestions li:hover{background:var(--surface-subtle)}
