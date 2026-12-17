@@ -1,9 +1,20 @@
+import { fileURLToPath } from 'node:url';
 import { resolveAppRelease } from './scripts/app-version.mjs';
 
 export default defineNuxtConfig({
   compatibilityDate: '2024-11-01',
   srcDir: '.',
   devtools: { enabled: false },
+  hooks: {
+    'pages:extend'(pages) {
+      if (process.env.LOCAL_INTAKE_CASES === '1') {
+        pages.push({
+          name: 'local-intake-cases', path: '/testfaelle/eingang',
+          file: fileURLToPath(new URL('./local/IntakeCases.vue', import.meta.url)),
+        });
+      }
+    },
+  },
   modules: ['@nuxt/eslint'],
   css: ['~/assets/css/tailwind.css', '~/assets/css/workspace.css', '~/assets/css/theme.css'],
   postcss: {

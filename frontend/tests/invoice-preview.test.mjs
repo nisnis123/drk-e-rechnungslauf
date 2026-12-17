@@ -22,18 +22,63 @@ function loadPreview(name) {
   const source = compileScript(descriptor, { id: name, inlineTemplate: true }).content;
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
-  new Function('require', 'exports', 'computed', compiled)(specifier => {
+  new Function('require', 'exports', 'computed', 'ref', compiled)(specifier => {
+    if (specifier === './InvoicePositionTable.vue') return { __esModule: true, default: positionTable };
     if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/invoiceDisplay') return display;
     if (specifier === '~/utils/invoiceIds') return invoiceIds;
     if (specifier === '~/utils/inboxPreview') return preview;
     return require(specifier);
-  }, exports, computed);
+  }, exports, computed, ref);
   return exports.default;
 }
+const positionTable = loadPreview('InvoicePositionTable.vue');
 const documentPreview = loadPreview('InvoiceDocumentPreview.vue');
 const outgoingPreview = loadPreview('OutgoingInvoicePositions.vue');
 const render = (metadata, report = { status: 'gueltig' }, positionsOnly = false) => renderToString(createSSRApp(documentPreview, { metadata, report, positionsOnly }));
+
+test('the original toolbar offers named actions and shows the PDF fallback only inside the PDF viewer', async () => {
+  const component = loadPreview('OriginalPreview.vue');
+  const toolbar = props => {
+    const app = createSSRApp(component, { url: 'blob:demo', filename: 'Dokument', ...props });
+    app.component('AppIcon', { render: () => null });
+    app.component('RechnungenInvoiceWorkflowDialog', { render: () => null });
+    return renderToString(app);
+  };
+  const xml = await toolbar({ pdf: false, structured: true, canReplace: true });
+  assert.match(xml, /aria-label="Datei wechseln"/);
+  assert.match(xml, /aria-label="Original herunterladen"/);
+  assert.match(xml, /aria-label="Hinweise zum Original"/);
+  assert.doesNotMatch(xml, /Vorschau|zum Download bereit|<object|Text erkennen/);
+  const pdf = await toolbar({ pdf: true });
+  assert.match(pdf, /<object.*PDF-Vorschau.*<\/object>/s);
+  assert.doesNotMatch(pdf, /Datei wechseln/);
+});
+
+test('XML intake groups totals with positions and keeps payment and tax IDs in the form', async () => {
+  const metadata = { rechnungsnummer: 'XML-17', waehrung: 'EUR', zahlbetrag: '112.00',
+    gesamtbetrag_netto: '100.00', gesamt_umsatzsteuerbetrag: '19.00', gesamtbetrag_brutto: '119.00',
+    posten: [{ beschreibung: 'Briefpapier', menge: '5', einheit: 'H87', einzelpreis_netto: '20.00' }],
+    iban: 'Testkonto', ust_idnr: 'Test-ID' };
+  const left = await renderToString(createSSRApp(positionTable, { metadata, showTotals: true }));
+  assert.match(left, /Rechnungspositionen.*Briefpapier.*5 Stück.*20,00 EUR/s);
+  assert.match(left, /<\/table>.*Gesamt netto.*100,00 EUR.*Umsatzsteuer.*19,00 EUR.*Gesamt brutto.*119,00 EUR.*Zahlbetrag.*112,00 EUR/s);
+  assert.doesNotMatch(left, /XML-17|Testkonto|Test-ID/);
+  for (const positionsOnly of [false, true]) {
+    const right = await renderToString(createSSRApp(documentPreview, { metadata, positionsOnly, hidePositions: true }));
+    assert.doesNotMatch(right, /Rechnungspositionen|Briefpapier|keine ausgelesenen Positionen|Gesamt netto|Gesamt brutto|Zahlbetrag/);
+    if (!positionsOnly) assert.match(right, /XML-17.*Testkonto.*Test-ID/s);
+  }
+});
+
+test('empty XML shows a missing positions notice once, retains explicit zeroes and invents no totals', async () => {
+  const atOriginal = metadata => renderToString(createSSRApp(positionTable, { metadata, showTotals: true }));
+  const empty = await atOriginal({});
+  assert.match(empty, /keine ausgelesenen Positionen/);
+  assert.doesNotMatch(empty, /<table|Gesamt netto|Zahlbetrag/);
+  const partial = await atOriginal({ gesamtbetrag_brutto: '112.00', zahlbetrag: 0, waehrung: 'EUR' });
+  assert.match(partial, /Gesamt netto.*Nicht hinterlegt.*112,00 EUR.*Zahlbetrag.*0,00 EUR/s);
+});
 
 test('XML positions show readable quantities while retaining exact prices and invoice facts', async () => {
   const html = await render({ rechnungsnummer: 'XML-42', rechnungsdatum: '2026-10-23',

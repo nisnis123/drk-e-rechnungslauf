@@ -121,7 +121,10 @@ services:
       timeout: 5s
       retries: 30
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        LOCAL_INTAKE_CASES: "1"
     init: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

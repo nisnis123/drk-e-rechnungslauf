@@ -621,6 +621,79 @@ test('outgoing save stays visibly busy through navigation, sends once and recove
   assert.equal(p.progress.value, null); assert.equal(p.busy.value, false); h.close();
 });
 
+test('dropping a single PDF runs the same preview as picking a file, with no second upload while busy', async t => {
+  const pending = deferred();
+  const files = [];
+  const h = harness({ kind: 'incoming', fetcher: async (url, options) => {
+    if (url.endsWith('/requirements')) return { required_fields: [] };
+    if (url.endsWith('/preview')) {
+      files.push(options.body.get('datei').name);
+      return pending.promise;
+    }
+    throw Error('Unexpected request');
+  } });
+  t.after(() => h.close());
+  const page = await h.editor();
+  const transfer = { types: ['Files'], files: [new File(['test'], 'original.PDF')] };
+  page.dragOver({ dataTransfer: transfer });
+  assert.equal(transfer.dropEffect, 'copy');
+  assert.equal(page.dragging.value, true);
+  const upload = page.dropFile({ dataTransfer: transfer });
+  assert.equal(page.dragging.value, false);
+  await page.dropFile({ dataTransfer: transfer });
+  await page.selectFile({ target: { files: [new File(['xml'], 'next.xml')] } });
+  assert.deepEqual(files, ['original.PDF']);
+  pending.resolve({ structured: false, suggested: { amount: '45.00' } });
+  await upload;
+  assert.equal(page.hasPdf.value, true);
+  assert.equal(page.form.amount, '45.00');
+  await page.dropFile({ dataTransfer: { files: [new File(['new'], 'other.xml')] } });
+  assert.equal(page.file.value.name, 'original.PDF');
+  assert.equal(files.length, 1);
+});
+
+test('standalone XML puts the preview next to the original even if no positions are available', async t => {
+  const h = harness({ kind: 'incoming', fetcher: async () => ({ required_fields: [], available: false }) });
+  t.after(() => h.close());
+  const page = await h.editor();
+  page.originalUrl.value = 'blob:demo';
+  page.preview.value = { filename: 'RE-17.XML', structured: true, suggested: {}, pruefbericht: { scope: 'xml' } };
+  page.metadata.value = { posten: [] };
+  assert.equal(page.xmlOnly.value, true);
+  page.metadata.value.posten.push({ beschreibung: 'Erste Position' });
+  assert.equal(page.xmlOnly.value, true);
+  page.hasPdf.value = true;
+  assert.equal(page.xmlOnly.value, false);
+  page.hasPdf.value = false;
+  page.preview.value.pruefbericht.scope = 'hybrid_pdf';
+  assert.equal(page.xmlOnly.value, false);
+  page.preview.value.filename = 'original.pdf';
+  page.preview.value.pruefbericht.scope = 'xml';
+  assert.equal(page.xmlOnly.value, false);
+  page.preview.value.filename = 'original.xml';
+  page.originalUrl.value = '';
+  assert.equal(page.xmlOnly.value, false);
+});
+
+test('invalid drops preserve manual data and do not request a preview', async t => {
+  let previews = 0;
+  const h = harness({ kind: 'incoming', fetcher: async url => {
+    if (url.endsWith('/preview')) previews++;
+    return { required_fields: [] };
+  } });
+  t.after(() => h.close());
+  const page = await h.editor();
+  page.form.description = 'Bestehende Angabe';
+  const file = new File(['a'], 'original.pdf');
+  for (const files of [[file, file], [new File([], 'empty.pdf')], [new File(['no'], 'invoice.txt')], [{ size: 10485761, name: 'large.xml' }]]) {
+    await page.dropFile({ dataTransfer: { files } });
+    assert.match(page.error.value, files.length > 1 ? /genau eine Rechnung/ : /10 MiB/);
+    assert.equal(page.form.description, 'Bestehende Angabe');
+    assert.equal(page.file.value, null);
+  }
+  assert.equal(previews, 0);
+});
+
 test('reattaching an unavailable original preserves recovered manual entries and review notes', async () => {
   const h = harness({ kind: 'incoming' }); const p = await h.editor();
   p.file.value = new File(['xml'], 'invoice.xml');

@@ -14,6 +14,7 @@ RUN npm ci --ignore-scripts
 COPY . .
 
 # Build the Nuxt.js application
+ARG LOCAL_INTAKE_CASES=0
 RUN npm run build
 
 FROM node:24-trixie-slim
