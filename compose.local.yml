@@ -148,6 +148,7 @@ services:
       backend: {condition: service_healthy}
   mail-worker:
     build: ./backend
+    init: true
     command: [python, -m, app.mail_worker]
     # Only local SMTP, identity, database and document preparation are needed.
     networks: [test_mail, documents]
@@ -168,6 +169,7 @@ services:
     pids_limit: 64
   notification-worker:
     build: ./backend
+    init: true
     command: [python, -m, app.notification_worker]
     env_file: .local/backend.env
     volumes:
@@ -184,6 +186,7 @@ services:
     pids_limit: 64
   inbox-worker:
     build: ./backend
+    init: true
     command: [python, -m, app.inbox_worker]
     env_file: .local/backend.env
     networks: [default, documents]
@@ -199,6 +202,7 @@ services:
     pids_limit: 64
   retention-worker:
     build: ./backend
+    init: true
     command: [python, -m, app.retention_worker]
     env_file: .local/backend.env
     depends_on:
