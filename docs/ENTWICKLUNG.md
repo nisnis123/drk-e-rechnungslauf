@@ -2,6 +2,8 @@
 
 Für die Entwicklung brauchst du Git, Python ab 3.11 und eine laufende Docker Engine mit Compose ab 2.30. Docker muss den Bridge-Modus `isolated` unterstützen. Halte die Ports 3000, 8000, 8080 und 8025 frei und führe die folgenden Befehle im Projektverzeichnis aus. Der erste Build benötigt eine Internetverbindung.
 
+Backend, Worker und Dokumentdienst verwenden in ihren Images Python 3.15. Für Tests direkt auf dem Rechner verwende dieselbe Python-Version und je eine eigene virtuelle Umgebung für die beiden Lockdateien. Der Installer und die Skripte für den Paketbau funktionieren weiterhin ab Python 3.11.
+
 ## Lokale Installation
 
 Erzeuge zunächst die lokale Konfiguration und die zufälligen Zugangsdaten. Verwende in dieser Umgebung ausschließlich synthetische Daten.
@@ -162,5 +164,7 @@ npm --prefix frontend audit --include=dev --audit-level=low
 ```
 
 Für die isolierte Serverprobe baust du zunächst die lokalen Images und startest anschließend `python3 scripts/tests/integration_installer.py`. Der Test benötigt freie Loopback-Ports 18080/18443. Er prüft TLS mit einer Test-CA, Anmeldung am internen Dienst, Sicherung und Rückkehr nach einer fehlgeschlagenen Migration. Er ersetzt keine Prüfung mit öffentlichem DNS oder realen Anbietern.
+
+Um einen Versionswechsel zu testen, kannst du die lokal gebauten Images für den ersten Start mit `DRK_TEST_PREVIOUS_BACKEND_IMAGE` und `DRK_TEST_PREVIOUS_OCR_IMAGE` vorgeben. Für den Zielstand gelten `DRK_TEST_BACKEND_IMAGE` und `DRK_TEST_OCR_IMAGE`. Ohne diese Angaben verwendet die Probe die lokalen Standard-Images. Die Test-CA wird für jeden Stand am jeweiligen Zertifikatspfad des Backends eingebunden.
 
 [Architektur](ARCHITEKTUR.md) · [Datenbanktests](DATENBANKBETRIEB.md) · [Dokumenttests](DOKUMENTVERARBEITUNG.md#reproduzierbare-prüfung) · [Beiträge](../CONTRIBUTING.md) · [Release bauen](RELEASES.md)

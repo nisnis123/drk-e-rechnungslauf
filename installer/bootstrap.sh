@@ -1,7 +1,7 @@
 #!/bin/sh
 # This shell prefix and the following ZIP form one executable release package.
 set -eu
-for rechnungen_python in python3 python3.14 python3.13 python3.12 python3.11; do
+for rechnungen_python in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
     if command -v "$rechnungen_python" >/dev/null 2>&1 && "$rechnungen_python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
         exec "$rechnungen_python" -I "$0" "$@"
     fi

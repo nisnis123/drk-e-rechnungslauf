@@ -31,15 +31,21 @@ def main():
     private_write(root/'acme/acme.json','{}\n')
     certs=root/'certs';certs.mkdir()
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=Rechnungen TEST CA',
-        '-keyout',str(certs/'ca.key'),'-out',str(certs/'ca.crt'),'-addext','basicConstraints=critical,CA:TRUE'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        '-keyout',str(certs/'ca.key'),'-out',str(certs/'ca.crt'),'-addext','basicConstraints=critical,CA:TRUE',
+        '-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','subjectKeyIdentifier=hash'],
+        check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     subprocess.run(['openssl','req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=rechnungen.example.org',
         '-keyout',str(certs/'server.key'),'-out',str(certs/'server.csr')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    (certs/'ext.txt').write_text('subjectAltName=DNS:rechnungen.example.org\nextendedKeyUsage=serverAuth\n')
+    (certs/'ext.txt').write_text(
+        'subjectAltName=DNS:rechnungen.example.org\nextendedKeyUsage=serverAuth\n'
+        'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n'
+        'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n')
     subprocess.run(['openssl','x509','-req','-in',str(certs/'server.csr'),'-CA',str(certs/'ca.crt'),'-CAkey',str(certs/'ca.key'),
         '-CAcreateserial','-days','1','-extfile',str(certs/'ext.txt'),'-out',str(certs/'server.crt')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    for p in certs.iterdir():p.chmod(0o644)
+    for name in ('ca.crt', 'server.crt', 'server.key'):
+        (certs/name).chmod(0o644)
     runtime=Runtime(root,settings)
-    def prepare(name, broken=False):
+    def prepare(name, broken=False, previous=False):
         release=root/'releases'/name;release.mkdir(parents=True)
         static,dynamic=proxy_config(settings)
         static.pop('certificatesResolvers')
@@ -54,16 +60,29 @@ def main():
             value.pop('build',None)
             if svc=='proxy':
                 value['user']=str(os.getuid())+':'+str(os.getgid())
-                value['volumes'].append(f'{certs}:/certs:ro')
-            else:value['image']='drk-invoices-local-'+('backend' if svc.endswith('-worker') else 'ocr' if svc=='ai' else 'ollama' if svc=='ollama-install' else svc)+':latest'
+                for filename in ('server.crt', 'server.key'):
+                    value['volumes'].append(f'{certs}/{filename}:/certs/{filename}:ro')
+            else:
+                service = 'backend' if svc.endswith('-worker') else 'ocr' if svc=='ai' else 'ollama' if svc=='ollama-install' else svc
+                image = os.environ.get(f'DRK_TEST_{service.upper()}_IMAGE', f'drk-invoices-local-{service}:latest')
+                if previous:
+                    image = os.environ.get(f'DRK_TEST_PREVIOUS_{service.upper()}_IMAGE', image)
+                value['image'] = image
+                value['pull_policy'] = 'never'
         # Add a CA only inside this isolated test backend; production retains certifi.
-        config['services']['backend'].setdefault('volumes',[]).append(f'{certs}/ca.crt:/usr/local/lib/python3.11/site-packages/certifi/cacert.pem:ro')
+        backend = config['services']['backend']
+        ca_path = subprocess.check_output([
+            'docker', 'run', '--pull=never', '--rm', '--network=none', '--read-only',
+            '--cap-drop=ALL', '--security-opt=no-new-privileges', '--entrypoint=python',
+            backend['image'], '-c', 'import certifi; print(certifi.where())',
+        ], text=True).strip()
+        backend.setdefault('volumes',[]).append(f'{certs}/ca.crt:{ca_path}:ro')
         if broken:
             config['services']['backend']['command']=['python','-c',"import os,psycopg; c=psycopg.connect(os.environ['DATABASE_URL'].replace('postgresql+psycopg:', 'postgresql:')); c.execute('DELETE FROM installer_probe'); c.commit(); raise SystemExit(17)"]
         json_write(release/'compose.json',config)
         runtime.compose(release,'config','--quiet')
         return release
-    release=prepare('test-v1')
+    release=prepare('test-v1', previous=True)
     print('Isolated test:',settings['project'],'| evidence:',root,flush=True)
     try:
         runtime.apply(release)
@@ -97,6 +116,7 @@ def main():
         success=prepare('test-v2')
         runtime.apply(success,release)
         assert root.joinpath('current').resolve()==success
+        print(runtime.compose(success,'exec','-T','backend','python','-c',probe,capture=True).decode(),flush=True)
         print('Successful update, backup and restore verification: OK',flush=True)
         broken=prepare('test-v3',broken=True)
         original_start=runtime.start_core

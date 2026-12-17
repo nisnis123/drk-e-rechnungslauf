@@ -1,6 +1,6 @@
 # Install the original Microsoft Core Fonts package for this deployment.
 # Its EULA and original distribution must accompany the fonts; see docs/PDF-BRIEFPAPIER.md.
-FROM python:3.11-slim-trixie AS arial-fonts
+FROM python:3.15-slim-trixie AS arial-fonts
 RUN apt-get update && apt-get install -y --no-install-recommends cabextract ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN mkdir /original /arial && \
     curl --fail --location --retry 3 --max-time 60 --max-filesize 1048576 --proto '=https' \
@@ -10,7 +10,7 @@ RUN mkdir /original /arial && \
     test -s /arial/Arial.TTF && test -s /arial/Arialbd.TTF && \
     test -s /arial/Ariali.TTF && test -s /arial/Arialbi.TTF
 
-FROM python:3.11-slim-trixie AS tesseract-build
+FROM python:3.15-slim-trixie AS tesseract-build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake ninja-build g++ git pkg-config libgtest-dev libleptonica-dev tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd
 ADD --checksum=sha256:9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884 \
@@ -42,7 +42,7 @@ RUN mkdir /src && tar -xzf /tmp/tesseract.tar.gz --strip-components=1 -C /src &&
 
 # The worker only reads local PDFs. Keep Debian's patched Poppler source
 # and package metadata, but leave out URL loading and the other CLI tools.
-FROM python:3.11-slim-trixie AS poppler-build
+FROM python:3.15-slim-trixie AS poppler-build
 WORKDIR /src
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -69,7 +69,7 @@ RUN cmake --build /build --parallel 2 --target pdftohtml && cd poppler-*/ && \
         'Maintainer: DRK Rechnungslauf' 'Description: Local PDF extraction and rendering without curl' \
         > /pkg/DEBIAN/control && dpkg-deb --build /pkg /poppler.deb
 
-FROM python:3.11-slim-trixie
+FROM python:3.15-slim-trixie
 
 RUN --mount=type=bind,from=poppler-build,source=/poppler.deb,target=/tmp/poppler.deb \
     apt-get update && apt-get upgrade -y --no-install-recommends && \

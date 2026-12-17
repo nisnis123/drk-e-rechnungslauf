@@ -138,6 +138,33 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MailFailureTests(unittest.TestCase):
+    def test_international_domains_use_idna_for_smtp_and_preserve_graph_recipients(self):
+        from email import policy
+        from email.parser import BytesParser
+        from core.mailbox_mime import outgoing_graph_message
+        from workflows.mail import Mail, send_smtp_message
+
+        sender = 'kasse@bücher.example.org'
+        mail = Mail('Prüfung', text_body='Rechnung')
+        for field in ('to', 'cc', 'bcc'):
+            mail.add_address(field, f'{field}@bücher.example.org')
+        recipients, raw = mail.build(sender, 'test-id')
+        parsed = BytesParser(policy=policy.default).parsebytes(raw)
+        self.assertEqual(parsed['From'], 'kasse@xn--bcher-kva.example.org')
+        self.assertEqual(parsed['To'], 'to@xn--bcher-kva.example.org')
+        self.assertEqual(parsed['Cc'], 'cc@xn--bcher-kva.example.org')
+        self.assertEqual(parsed['Message-ID'], '<drk.test-id@xn--bcher-kva.example.org>')
+        self.assertIsNone(parsed['Bcc'])
+        self.assertNotIn(b'bcc@', raw)
+        server = Mock()
+        server.sendmail.return_value = {}
+        send_smtp_message(server, sender, recipients, raw)
+        server.sendmail.assert_called_once_with('kasse@xn--bcher-kva.example.org',
+            [f'{field}@xn--bcher-kva.example.org' for field in ('to', 'cc', 'bcc')], raw)
+        graph, _ = outgoing_graph_message(sender, recipients, raw, 'test-id')
+        for field in ('to', 'cc', 'bcc'):
+            self.assertEqual(graph[field + 'Recipients'], [{'emailAddress': {'address': f'{field}@bücher.example.org'}}])
+
     def test_failed_smtp_connection_never_reports_success(self):
         from workflows.mail import Mail
         with patch.object(settings, 'MAIL_ENABLED', True), patch('smtplib.SMTP', side_effect=OSError('unreachable')):
