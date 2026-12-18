@@ -121,7 +121,8 @@ class DigestValidator:
     @cached_property
     def actionable(self):
         from workflows.notification_dispatch import actionable_assignments
-        return actionable_assignments(self.db, self.assigned)
+        treasury = {p.key for p in self.people if 'treasurer' in p.roles}
+        return actionable_assignments(self.db, self.assigned, treasury=treasury, now=self.now)
 
     @cached_property
     def reminders(self):

@@ -102,7 +102,13 @@ class Task:
             # A date-only payment term includes the whole due day. No guessed
             # deadline for legacy records without a due date.
             due = self.invoice.due_date
-            return due.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None) + timedelta(days=1) if due else None
+            if not due:
+                return None
+            earliest = due.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None) + timedelta(days=1)
+            if (self.invoice.return_review or {}).get('pending'):
+                return None
+            until = (self.invoice.return_review or {}).get('pause_until')
+            return max(earliest, datetime.fromisoformat(until)) if until else earliest
         return self.last_activity + timedelta(days=4)
 
     def detail(self, now):
@@ -115,8 +121,10 @@ class Task:
                 return 'Sachliche Nachprüfung · Zahlung bereits erfasst'
             return 'Sachliche Nachprüfung nach Zahlung · ' + self.step.action
         if self.awaiting_payment:
-            return ('Zahlungsfrist abgelaufen am ' + self.invoice.due_date.strftime('%d.%m.%Y') +
-                    '. Zahlungseingang prüfen.')
+            detail = 'Zahlungsfrist abgelaufen am ' + self.invoice.due_date.strftime('%d.%m.%Y') + '. Zahlungseingang prüfen.'
+            if self.step.step_id == 'REMINDER_1_SENT':
+                detail += ' Bei Bedarf die erste Erinnerung versenden.'
+            return detail
         days = max(0, (now - self.last_activity).days)
         age = f' · {days} T. offen' if days else ''
         action = failed_delivery.LABEL if failed_delivery.pending(self.invoice) else self.step.action
@@ -184,6 +192,9 @@ def open_tasks(db):
         identity = (invoice.process_version_id, invoice.process_branch, invoice.budget_id,
                     step.step_id, step.step_position, max(completed).isoformat() if completed else '',
                     tuple(sorted((a.budget_id, a.approved_by or 0, a.lead_approved_by or 0) for a in invoice.budget_allocations)))
+        if invoice.is_outgoing and step.step_id == 'REMINDER_1_SENT':
+            # The treasury digest quotes this date, including when both dates are overdue.
+            identity += (invoice.due_date.date() if invoice.due_date else None,)
         if step.step_id == 'WAIVER_APPROVAL':
             identity += (invoice.version,)
             assigned_at = datetime.fromisoformat(invoice.waiver_request['requested_at'])
@@ -257,10 +268,20 @@ def task_assignments(db, tasks, people):
     return assigned
 
 
-def actionable_assignments(db, assigned):
+def actionable_assignments(db, assigned, *, treasury=(), now=None):
     from workflows.notification_events import actor_address
-    return {email: {id: task for id, task in portfolio.items()
-                    if not task.awaiting_payment and email != actor_address(db, task.actor_id)}
+    cutoff = hourly_cutoff(now or utcnow())
+
+    def actionable(email, task):
+        if not task.awaiting_payment:
+            return email != actor_address(db, task.actor_id)
+        # The deadline creates a new task even for the cashier who sent the invoice.
+        if email not in treasury or task.step.step_id != 'REMINDER_1_SENT':
+            return False
+        earliest = task.reminder_at()
+        return earliest is not None and earliest <= cutoff
+
+    return {email: {id: task for id, task in portfolio.items() if actionable(email, task)}
             for email, portfolio in assigned.items()}
 
 
@@ -588,7 +609,7 @@ def run_notifications(db, *, now=None):
     tasks = open_tasks(db)
     assigned = task_assignments(db, tasks, people)
     treasury = {p.key for p in people if 'treasurer' in p.roles}
-    actionable = actionable_assignments(db, assigned)
+    actionable = actionable_assignments(db, assigned, treasury=treasury, now=now)
     from workflows.notification_batch import NotificationBatch, reconcile_digests, merge_pending_digests
     reconcile_digests(db, people, now)
     reconcile_task_snapshots(db, actionable)

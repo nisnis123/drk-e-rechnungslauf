@@ -425,9 +425,10 @@ class NotificationChangesTests(TestCase):
             db.commit()
         at = self.now.replace(hour=15)
         self.run_at(at)
-        self.assertEqual(len(self.messages('reminder', 'treasurer@example.org')), 1)
+        reminder, = self.messages('reminder', 'treasurer@example.org')
+        # A treasury reminder can share an envelope with the daily tasks.
         with database.SessionLocal() as db:
-            for mail in db.query(MailOutbox).filter(MailOutbox.purpose != 'notification.reminder'):
+            for mail in db.query(MailOutbox).filter(MailOutbox.id != reminder.id):
                 mail.state, mail.sent_at = 'sent', at
             db.get(Invoice, id).due_date = self.now + timedelta(days=20)
             db.commit()

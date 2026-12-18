@@ -119,6 +119,75 @@ class NotificationDigestTests(TestCase):
                 kind: {'interval': interval} for kind, interval in intervals.items()}}
             db.commit()
 
+    def sent_invoice(self, due):
+        invoice_id = self.make_invoice(outgoing=True)
+        with patch('workflows.notification_events.utcnow', return_value=self.now):
+            self.assertEqual(self.execute(invoice_id).status_code, 200)
+        with database.SessionLocal() as db:
+            source = db.query(MailOutbox).filter_by(invoice_id=invoice_id).one()
+            source.state, source.sent_at = 'sent', self.now
+            db.get(Invoice, invoice_id).due_date = due
+            db.commit()
+        return invoice_id
+
+    def test_first_reminder_becomes_a_treasury_task_only_after_the_due_day(self):
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 15, 16)  # 17:00 Berlin
+        self.configure(tasks='daily', reminder='never', sent_copy='never')
+        due = self.now + timedelta(days=3)
+        sent = self.sent_invoice(due)
+        self.sent_invoice(None)
+        for day in (self.now, due):
+            self.run_at(day)
+            self.assertEqual(self.queued(email), [])
+        slot = due + timedelta(days=1)
+        self.run_at(slot)
+        mail, = self.queued(email)
+        self.assertEqual(notification_kinds(mail), {'tasks'})
+        for subtype in ('plain', 'html'):
+            body = self.body(mail, subtype)
+            self.assertIn('Handlungsbedarf', body)
+            self.assertIn('Zahlungsfrist abgelaufen am 18.12.2026', body)
+            self.assertIn('erste Erinnerung versenden', body)
+            self.assertEqual(body.count(f'id={sent}'), 1)
+        with database.SessionLocal() as db:
+            db.get(Invoice, sent).return_review = {'pending': True}
+            db.commit()
+        self.run_at(slot + timedelta(minutes=1))
+        self.assertEqual(self.queued(email), [])
+
+    def test_treasury_task_alone_is_withdrawn_when_the_overdue_date_changes(self):
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 18, 16)
+        self.configure(tasks='daily', reminder='never', sent_copy='never')
+        sent = self.sent_invoice(self.now - timedelta(days=2))
+        self.run_at(self.now)
+        mail, = self.queued(email)
+        self.assertIn('16.12.2026', self.body(mail, 'plain'))
+        with database.SessionLocal() as db:
+            db.get(Invoice, sent).due_date = self.now - timedelta(days=1)
+            db.commit()
+        self.run_at(self.now + timedelta(minutes=1))
+        self.assertEqual(self.queued(email), [])
+
+    def test_overdue_task_and_reminder_share_one_entry_and_respect_return_pause(self):
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 18, 16)
+        self.configure(tasks='daily', reminder='daily', sent_copy='never')
+        sent = self.sent_invoice(self.now - timedelta(days=1))
+        with database.SessionLocal() as db:
+            db.get(Invoice, sent).return_review = {'pending': False, 'pause_until': '2026-12-19'}
+            db.commit()
+        self.run_at(self.now)
+        self.assertEqual(self.queued(email), [])
+        self.run_at(self.now + timedelta(days=1))
+        mail, = self.queued(email)
+        self.assertEqual(notification_kinds(mail), {'tasks', 'reminder'})
+        for subtype in ('plain', 'html'):
+            body = self.body(mail, subtype)
+            self.assertEqual(body.count(f'id={sent}'), 1)
+            self.assertEqual(body.count('erste Erinnerung versenden'), 1)
+
     def test_treasury_gets_one_berlin_17_digest_including_dispatch_and_debits(self):
         from app.mail_worker import deliver_one
         email = 'treasurer@example.org'
