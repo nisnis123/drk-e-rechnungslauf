@@ -477,6 +477,12 @@ def decide_waiver(command: WaiverDecision, invoice: Invoice = Depends(get_access
 @router.post('/invoice/{invoice_id}/settle')
 def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoice), claims=Depends(valid_access_token),
            db: Session = Depends(get_db)):
+    result = apply_settlement(db, claims, invoice, command)
+    db.commit()
+    return result
+
+
+def apply_settlement(db, claims, invoice, command):
     if 'treasurer' not in roles_for(claims):
         raise HTTPException(403, 'Nur die Kasse kann Zahlungen und Verrechnungen erfassen.')
     actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
@@ -588,7 +594,6 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
         if option and not invoice.is_archived:
             raise HTTPException(409, 'Der Restbetrag konnte nicht vollständig ausgeglichen werden.')
     result = dict(balance=balance(db, invoice).payload(), version=invoice.version)
-    db.commit()
     return result
 
 

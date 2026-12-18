@@ -535,6 +535,13 @@ def mark_invoice_as_paid(
 ):
     require_open(invoice)
     check_revision(invoice, request.headers.get("if-match"))
+    result = apply_payment(db, invoice, token_data, is_treasurer, command)
+    db.commit()
+    return result
+
+
+def apply_payment(db, invoice, token_data, is_treasurer, command):
+    require_open(invoice)
     from api.invoices import lock_budgets
     lock_budgets(db, *distribution.amounts(invoice))
     require_delivery_settled(db, invoice)
@@ -583,7 +590,6 @@ def mark_invoice_as_paid(
             raise RuntimeError("Benachrichtigung konnte nicht vorgemerkt werden.") from e
         record_invoice_change(db, invoice, user_id, "workflow.paid", comment=command.comment if command else None,
                               workflow_step=declined_step, correction=discount)
-        db.commit()
         return {"message": "Zahlung erfasst. Der bisherige Freigabeverlauf bleibt erhalten."}
     else:
         emit("workflow.step", step="PAID", state="denied", code="STEP_FORBIDDEN")
