@@ -377,6 +377,15 @@ const renderActions = (invoice: Invoice) => {
 // ----- TABLE CONFIGURATION -----
 const columnHelper = createColumnHelper<Invoice>();
 
+function outgoingDescription(invoice: Invoice): string {
+  const customer = invoice.customer_name?.trim();
+  const description = invoice.description?.trim() || "";
+  if (!customer || description === customer || description.startsWith(`${customer}:`)) {
+    return description;
+  }
+  return description ? `${customer}: ${description}` : customer;
+}
+
 const columns = [
   columnHelper.accessor("status", {
     header: "Status",
@@ -408,7 +417,7 @@ const columns = [
     header: "Fälligkeit",
     cell: (info) => formatDate(info.getValue() || ""),
   }),
-  columnHelper.accessor("description", {
+  columnHelper.accessor(outgoingDescription, {
     id: "posten",
     header: "Beschreibung",
     cell: (info) => info.getValue(),
@@ -768,7 +777,8 @@ watch(() => props.externalFilters, filters => {
               :key="cell.id"
               :class="[
                 'px-4 py-3',
-                { 'text-right': cell.column.id === 'betrag', 'invoice-status-column': cell.column.id === 'status' },
+                { 'text-right': cell.column.id === 'betrag', 'invoice-status-column': cell.column.id === 'status',
+                  'invoice-description': cell.column.id === 'posten' },
               ]"
             >
               <FlexRender
@@ -824,8 +834,8 @@ watch(() => props.externalFilters, filters => {
           </div>
 
           <div class="text-mittelgrau">Beschreibung:</div>
-          <div class="text-right text-dunkelgrau">
-            {{ row.original.description }}
+          <div class="text-right text-dunkelgrau invoice-description">
+            {{ row.getValue('posten') }}
           </div>
 
           <div class="text-mittelgrau font-medium">Brutto</div>
@@ -942,5 +952,6 @@ watch(() => props.externalFilters, filters => {
 </template>
 
 <style scoped>
+.invoice-description { overflow-wrap: anywhere; }
 .invoice-status-column{width:84px;min-width:84px;white-space:nowrap}
 </style>

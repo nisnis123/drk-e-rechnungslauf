@@ -69,6 +69,36 @@ test('the incoming table renders the whole server page including a discount on r
   assert.equal((html.match(/Nur noch heute/g) || []).length, 1);
 });
 
+test('outgoing rows and mobile cards show the customer once before the description', async () => {
+  const customer = 'Stadtverwaltung Musterstadt';
+  const description = 'Sanitätsdienst Weihnachtsmarkt';
+  const data = [
+    { customer_name: customer, description },
+    { customer_name: '  ', description: 'Raummiete' },
+    { customer_name: 'Sportverein', description: 'Sportverein: Sommerfest' },
+    { customer_name: 'Musikverein', description: '' },
+  ].map((row, id) => ({ ...row, id: String(id), amount: 10, is_paid: true }));
+  for (const innerWidth of [1280, 390]) {
+    const component = compile('../components/rechnungen/RechnungsausgangTabelle.vue', name => {
+      if (name === 'vue') return { ...vue, onMounted: vue.onServerPrefetch };
+      if (name === './utils') return { formatDate: () => '' };
+      if (name.endsWith('invoiceDisplay')) return display;
+      if (name.endsWith('.vue')) return { __esModule: true, default: () => null };
+      if (name.endsWith('invoiceService')) return { useInvoiceService: () => ({}) };
+      if (name.endsWith('budgetService')) return { useBudgetService: () => ({}) };
+      if (name.endsWith('workflowService')) return { useWorkflowService: () => ({}) };
+      return require(name);
+    }, { window: { innerWidth, addEventListener() {} } }, true).default;
+    const html = await renderToString(vue.createSSRApp(component, { data }));
+    assert.equal(html.includes('<table'), innerWidth >= 768);
+    assert.ok(html.includes(`${customer}: ${description}`));
+    assert.match(html, />Raummiete</);
+    assert.match(html, />Sportverein: Sommerfest</);
+    assert.match(html, />Musikverein</);
+    assert.equal(data[0].description, description);
+  }
+});
+
 test('both invoice pages request open invoices initially and reset pagination when the status changes', async () => {
   for (const outgoing of [false, true]) {
     const calls = [], mounted = [];
