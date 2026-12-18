@@ -407,7 +407,7 @@
           <div class="text-right text-dunkelgrau">{{ row.original.organisationseinheit }}</div>
 
           <div class="text-mittelgrau">Beschreibung:</div>
-          <div class="text-right text-dunkelgrau">{{ row.original.beschreibung }}<BudgetMonitoringBadge v-if="row.original.monitoring" :value="row.original.monitoring" /></div>
+          <div class="text-right text-dunkelgrau">{{ row.original.beschreibung }}<span v-if="row.original.is_donation_default" class="text-xs block font-semibold text-[var(--accent-text)]">Standard für Spenden</span><BudgetMonitoringBadge v-if="row.original.monitoring" :value="row.original.monitoring" /></div>
 
           <div class="text-mittelgrau font-medium">Tilgungsbetrag:</div>
           <div class="text-right font-medium text-dunkelgrau">{{ row.original.tilgungsbetrag }}</div>
@@ -837,6 +837,7 @@ const columns = [
     header: "Beschreibung",
     cell: (info) => h('div', { style: 'display:grid;gap:8px' }, [
       h('span', info.getValue()),
+      info.row.original.is_donation_default ? h('span', { class: 'text-xs font-semibold text-[var(--accent-text)]' }, 'Standard für Spenden') : null,
       info.row.original.monitoring ? h(MonitoringBadge, { value: info.row.original.monitoring }) : null,
     ]),
     filterFn: (row, columnId, filterValue) => {

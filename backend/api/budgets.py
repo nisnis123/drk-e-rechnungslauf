@@ -53,7 +53,8 @@ def create_budget(
         )
 
     budget_year.editable(budget_data.start_date.year)
-    budget_year.year_policy(db, lock=True)
+    rules = budget_year.year_policy(db, lock=True)
+    budget_year.ensure_year(db)
     if budget_data.end_date.year != budget_data.start_date.year:
         raise HTTPException(422, 'Ein Budget muss innerhalb eines Geschäftsjahres liegen.')
     if db.query(BudgetModel).filter(budget_year.in_year(budget_data.start_date.year),
@@ -83,6 +84,7 @@ def create_budget(
         
         db.add(db_budget)
         db.flush()
+        budget_year.update_donation_budget(db, rules, db_budget, budget_data, user_id)
         escalation = BudgetEscalation(db=db, budget=db_budget, user_id=user_id)
         escalation.notifyResponsible(is_creation=True)
         schedule(db, db_budget.id, actor_id=user_id)
@@ -91,8 +93,12 @@ def create_budget(
             notify_exemption(db, db_budget, user_id)
         db.commit()
         db.refresh(db_budget)
+        db_budget.is_donation_default = db_budget.id == rules.donation_budget_id
         return db_budget
-        
+
+    except HTTPException:
+        db.rollback()
+        raise
     except IntegrityError:
         db.rollback()
         raise HTTPException(
@@ -157,8 +163,9 @@ def get_budgets(
     skip = (page - 1) * page_size
     budgets = query.options(selectinload(BudgetModel.org_unit)).order_by(BudgetModel.name, BudgetModel.id).offset(skip).limit(page_size).all()
 
-    # Konsistente org_unit_name Behandlung für alle Budgets
+    donation_id = budget_year.year_policy(db).donation_budget_id
     for budget in budgets:
+        budget.is_donation_default = budget.id == donation_id
         budget.org_unit_name = budget.org_unit.name if budget.org_unit else None
 
     return BudgetList(
@@ -216,6 +223,7 @@ def get_budget(
         )
     
     # org_unit_name für Response setzen
+    budget.is_donation_default = budget.id == budget_year.year_policy(db).donation_budget_id
     budget.org_unit_name = Budget.get_org_unit_name(db, budget.org_unit_id)
     
     return budget
@@ -235,6 +243,8 @@ def update_budget(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Nur der Kassierer kann Budgets aktualisieren.",
         )
+    rules = budget_year.year_policy(db, lock=True)
+    budget_year.ensure_year(db)
     budget = db.query(BudgetModel).filter(BudgetModel.id == budget_id).populate_existing().with_for_update().first()
 
     if not budget:
@@ -247,6 +257,14 @@ def update_budget(
         )
 
     budget_year.require_editable(budget)
+    update_data = budget_data.model_dump(exclude_unset=True, exclude={'is_donation_default', 'expected_donation_budget_id'})
+    if not update_data and budget_data.is_donation_default is not None:
+        budget_year.update_donation_budget(db, rules, budget, budget_data, user_id)
+        db.commit()
+        db.refresh(budget)
+        budget.is_donation_default = budget.id == rules.donation_budget_id
+        budget.org_unit_name = Budget.get_org_unit_name(db, budget.org_unit_id)
+        return budget
     if budget.plan_status != 'released':
         raise HTTPException(409, 'Dieses Budget bitte in der Sammelbearbeitung planen und freigeben.')
     if any(d and d.year != budget.start_date.year for d in (budget_data.start_date, budget_data.end_date)):
@@ -261,7 +279,6 @@ def update_budget(
         raise HTTPException(409, "Das Buchungsjournal wurde nach Fristablauf gelöscht. Dieses Budget bleibt unveränderlich archiviert.")
     
     # Validierung: remaining_amount ist nicht editierbar (wird über Rechnungen berechnet)
-    update_data = budget_data.model_dump(exclude_unset=True)
     from core.budget_monitoring import validate_exemption, schedule
     validate_exemption(update_data.get('monitoring_enabled', budget.monitoring_enabled),
                       update_data.get('monitoring_reason', budget.monitoring_reason),
@@ -312,6 +329,9 @@ def update_budget(
         if value is not None:
             setattr(budget, key, value)
 
+    budget_year.update_donation_budget(db, rules, budget, budget_data, user_id)
+    if budget.id == rules.donation_budget_id and not budget_year.bookable(budget):
+        raise HTTPException(409, 'Bitte zuerst das Standardbudget für Spenden ändern oder die Zuordnung entfernen.')
     try:
         db.flush()
         
@@ -329,7 +349,8 @@ def update_budget(
             notify_exemption(db, budget, user_id)
         db.commit()
         db.refresh(budget)
-        
+        budget.is_donation_default = budget.id == rules.donation_budget_id
+
     except IntegrityError:
         db.rollback()
         raise HTTPException(
@@ -351,6 +372,7 @@ def delete_budget(
     db: Session = Depends(get_db),
     accessible_org_ids: List[int] = Depends(get_current_user_accessible_org_ids)
 ):
+    rules = budget_year.year_policy(db, lock=True)
     budget = db.query(BudgetModel).filter(BudgetModel.id == budget_id).populate_existing().with_for_update().first()
 
     if not budget:
@@ -363,6 +385,7 @@ def delete_budget(
         )
     
     budget_year.require_editable(budget)
+    budget_year.require_replaceable(rules, budget)
     invoice_count = db.query(InvoiceModel).filter(InvoiceModel.budget_id == budget_id).count()
     if db.query(BudgetEntry).filter_by(budget_id=budget_id).first():
         raise HTTPException(409, "Ein Budget mit Buchungsverlauf kann nur archiviert werden.")
@@ -395,7 +418,8 @@ def archive_budget_simple(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Nur der Kassierer kann Budgets archivieren.",
         )
-    
+
+    rules = budget_year.year_policy(db, lock=True)
     budget = db.query(BudgetModel).filter(BudgetModel.id == budget_id).populate_existing().with_for_update().first()
     
     if not budget:
@@ -408,6 +432,7 @@ def archive_budget_simple(
         )
     
     budget_year.require_editable(budget)
+    budget_year.require_replaceable(rules, budget)
     if budget.is_archived:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

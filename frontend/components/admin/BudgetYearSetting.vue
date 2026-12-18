@@ -30,11 +30,12 @@ onMounted(() => sync());
     <h2 id="year-title">Automatische, vorläufige Haushaltsführung bei Jahreswechsel</h2>
     <p class="subtle">Zum 1. Januar werden die aktiven Budgets des Vorjahres mit je 0 € für Ausgaben und Einnahmen übernommen. Bereits geplante Budgets bleiben erhalten.</p>
     <p class="subtle">Bis zur Budgetfreigabe können Verantwortliche Ausgangsrechnungen erstellen und Eingangsrechnungen bearbeiten. Für jede Eingangsrechnung muss der Vorstand zustimmen. Vorläufige Budgets erscheinen nicht in den Budgethinweisen.</p>
+    <p class="subtle">Das Standardbudget für Spenden wird unabhängig von dieser Einstellung übernommen. Erkanntes Spendengeld kann die Kasse über den Bankimport verbuchen.</p>
     <form v-if="state" @submit.prevent="sync(true)">
       <label><input v-model="enabled" type="checkbox" :disabled="busy" @change="success = false"> Ab 1. Januar {{ state.current_year + 1 }} automatisch übernehmen</label>
       <button class="secondary-button" :disabled="busy || enabled === state.enabled">Speichern</button>
     </form>
-    <p v-if="state?.enabled && !enabled" class="subtle">Beim Ausschalten werden bereits vorläufige Budgets für neue Vorgänge gesperrt. Laufende Vorgänge bleiben erhalten.</p>
+    <p v-if="state?.enabled && !enabled" class="subtle">Beim Ausschalten werden die übrigen vorläufigen Budgets für neue Vorgänge gesperrt. Laufende Vorgänge bleiben erhalten.</p>
     <small v-else role="status">{{ success ? 'Gespeichert. ' : '' }}Diese Einstellung benötigt keine neue Prozesssignatur.</small>
     <p v-if="error" class="error-box" role="alert">{{ error }} <button type="button" class="text-button" :disabled="busy" @click="sync()">Neu laden</button></p>
   </section>

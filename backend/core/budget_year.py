@@ -95,6 +95,44 @@ def year_policy(db, *, lock=False):
     return query.one()
 
 
+def assign_donation_budget(db, rules, target_id, actor):
+    """The locked singleton also serializes switches with year rollover."""
+    previous = rules.donation_budget_id
+    if previous == target_id:
+        return
+    rules.donation_budget_id = target_id
+    db.add(AuditEvent(actor_id=actor, entity_type='budget', entity_id=str(target_id or previous),
+                      action='budget.donation_default',
+                      data={'previous_budget_id': previous, 'donation_budget_id': target_id}))
+    db.flush()
+
+
+def update_donation_budget(db, rules, budget, request, actor):
+    selected = request.is_donation_default
+    if selected is None or 'is_donation_default' not in request.model_fields_set:
+        return
+    if selected:
+        if not bookable(budget):
+            raise HTTPException(409, 'Bitte ein aktives Budget des laufenden Geschäftsjahres wählen.')
+        if rules.donation_budget_id == budget.id:
+            return
+        if db.query(Budget.id).filter_by(previous_budget_id=budget.id, target_year=budget.start_date.year + 1,
+                                         is_archived=True).first():
+            raise HTTPException(409, 'Bitte zuerst das verknüpfte Spendenbudget des Folgejahres reaktivieren.')
+        if rules.donation_budget_id != request.expected_donation_budget_id:
+            raise HTTPException(409, 'Das Spendenbudget hat sich geändert. Bitte neu laden und den Wechsel prüfen.')
+    elif rules.donation_budget_id != budget.id:
+        if request.expected_donation_budget_id == budget.id:
+            raise HTTPException(409, 'Das Spendenbudget wurde inzwischen geändert. Bitte neu laden.')
+        return
+    assign_donation_budget(db, rules, budget.id if selected else None, actor)
+
+
+def require_replaceable(rules, budget):
+    if rules.donation_budget_id and rules.donation_budget_id in (budget.id, budget.previous_budget_id):
+        raise HTTPException(409, 'Bitte zuerst das Standardbudget für Spenden ändern oder die Zuordnung entfernen.')
+
+
 def same_name(name):
     return name.strip().casefold()
 
@@ -108,6 +146,8 @@ def successor(db, source, year, status):
         candidates = db.query(Budget).filter(in_year(year), Budget.org_unit_id == source.org_unit_id,
             Budget.previous_budget_id.is_(None)).order_by(Budget.id).with_for_update().all()
         matches = [b for b in candidates if same_name(b.name) == same_name(source.name)]
+        if status == 'provisional' and source.id == year_policy(db).donation_budget_id:
+            matches = [b for b in matches if not b.is_archived and not b.retention_purged_at]
         if len(matches) > 1:
             raise HTTPException(409, f'„{source.name}“ ist für {year} nicht eindeutig zuordenbar.')
         found = matches[0] if matches else None
@@ -154,12 +194,20 @@ def follow_rules(db, year):
 def ensure_year(db):
     current = today().year
     rules = year_policy(db)
-    if not rules.enabled or (rules.last_year or 0) >= current:
+
+    def pending(policy):
+        if policy.enabled and (policy.last_year or 0) < current:
+            return True
+        selected = db.get(Budget, policy.donation_budget_id) if policy.donation_budget_id else None
+        return bool(selected and selected.start_date.year < current)
+
+    if not pending(rules):
         return False
     rules = year_policy(db, lock=True)
-    if not rules.enabled or (rules.last_year or 0) >= current:
+    if not pending(rules):
         return False
-    for year in range((rules.last_year or current - 1) + 1, current + 1):
+    start = (rules.last_year or current - 1) + 1 if rules.enabled else current + 1
+    for year in range(start, current + 1):
         previous = db.query(Budget).join(OrganizationalUnit).filter(in_year(year - 1),
             Budget.is_archived.is_(False), Budget.retention_purged_at.is_(None),
             OrganizationalUnit.is_archived.is_(False)).order_by(Budget.id).with_for_update(of=Budget).all()
@@ -167,6 +215,14 @@ def ensure_year(db):
             successor(db, source, year, 'provisional')
         rules.last_year = year
         db.flush()
+    if rules.donation_budget_id:
+        source = db.get(Budget, rules.donation_budget_id)
+        while source.start_date.year < current:
+            target, _ = successor(db, source, source.start_date.year + 1, 'provisional')
+            if target.is_archived or target.retention_purged_at:
+                raise HTTPException(409, 'Das Spendenbudget des Folgejahres ist archiviert. Bitte die Zuordnung prüfen.')
+            assign_donation_budget(db, rules, target.id, None)
+            source = target
     follow_rules(db, current)
     return True
 

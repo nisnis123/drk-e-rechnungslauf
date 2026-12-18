@@ -46,6 +46,41 @@ def verify():
             budget_year.year_policy(db, lock=True).enabled = False
             db.commit()
 
+    # Two treasurers see the same old default. Only one switch may commit.
+    with patch.object(budget_year, 'today', return_value=date(2031, 1, 1)):
+        from fastapi import HTTPException
+        from schema.budget import BudgetUpdate
+        with database.SessionLocal() as db:
+            candidates = [seed(db, 2031, f'Synthetic donations {i}') for i in range(2)]
+            db.commit()
+        start = Barrier(2)
+
+        def choose(key):
+            with database.SessionLocal() as db:
+                start.wait(timeout=10)
+                policy = budget_year.year_policy(db, lock=True)
+                try:
+                    budget_year.update_donation_budget(db, policy, db.get(Budget,key),
+                        BudgetUpdate(is_donation_default=True,expected_donation_budget_id=None), 1)
+                    db.commit()
+                    return key
+                except HTTPException as error:
+                    assert error.status_code == 409
+                    return None
+
+        with ThreadPoolExecutor(2) as pool:
+            selected, = filter(None, pool.map(choose, candidates))
+    with patch.object(budget_year, 'today', return_value=date(2032, 1, 1)):
+        start = Barrier(4)
+        with ThreadPoolExecutor(4) as pool:
+            assert sum(pool.map(roll, range(4))) == 1
+        with database.SessionLocal() as db:
+            policy = budget_year.year_policy(db, lock=True)
+            carried = db.query(Budget).filter(Budget.previous_budget_id.in_(candidates)).one()
+            assert (carried.id, carried.previous_budget_id, carried.plan_status) == (policy.donation_budget_id, selected, 'provisional')
+            policy.donation_budget_id = None
+            db.commit()
+
     with patch.object(budget_year, 'today', return_value=date(2033, 1, 1)):
         with database.SessionLocal() as db:
             source = seed(db, 2032, 'Synthetic payments')

@@ -64,6 +64,7 @@ export const auditLabels: Record<string, string> = {
   'invoice.self_billing_queued': 'Gutschrift nach § 14 UStG zum Versand vorgemerkt',
   'invoice.self_billing_delivered': 'Zustellung der Gutschrift nach § 14 UStG bestätigt',
   'invoice.storno_delivered': 'Zustellung der Stornorechnung bestätigt',
+  'budget.donation_default': 'Standardbudget für Spenden geändert',
   'invoice.settlement_payment': 'Zahlung erfasst',
   'invoice.settlement_goodwill': 'Restbetrag erlassen',
   'invoice.waiver_requested': 'Restverzicht beantragt',

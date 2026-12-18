@@ -8,6 +8,7 @@ import type { Budget as ApiBudget, BudgetCreate } from '~/services/budgetService
 //    stellen sicher, dass beide Arten von Budget-Objekten valide sind.
 // =================================================================
 export interface Budget {
+  is_donation_default?: boolean;
   plan_status?: ApiBudget['plan_status'];
   originalDescription?: string;
   monitoring?: BudgetMonitoring;
@@ -69,6 +70,7 @@ export function transformFinancialReportBudgetFromBackend(backendBudget: ApiBudg
     organisationseinheit: backendBudget.org_unit_name || '',
     organisationseinheitId: backendBudget.org_unit_id,
     beschreibung: backendBudget.name || backendBudget.description || '',
+    is_donation_default: backendBudget.is_donation_default,
     plan_status: backendBudget.plan_status,
     originalDescription: backendBudget.description !== backendBudget.name ? backendBudget.description : undefined,
     tilgungsbetrag: backendBudget.total_amount ? backendBudget.total_amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €' : '0,00 €',

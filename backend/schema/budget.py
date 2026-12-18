@@ -4,7 +4,7 @@ Pydantic-Schemas für Budgets definieren die Validierung und Serialisierung von 
 from datetime import datetime
 from schema.money import Money, SignedMoney
 from typing import Annotated, Optional, List
-from pydantic import BaseModel, Field, validator, AfterValidator
+from pydantic import BaseModel, Field, validator, AfterValidator, StrictBool
 from models.organizational_unit import OrganizationalUnit as OrgUnitModel
 
 # A budget period denotes local calendar dates, never UTC instants.
@@ -36,11 +36,14 @@ class BudgetBase(BaseModel):
 # Schema für die Erstellung eines Budgets
 class BudgetCreate(BudgetBase):
     """Schema für die Erstellung eines neuen Budgets."""
-    # Keine zusätzlichen Felder erforderlich, aber erweitert für Typklarheit
+    is_donation_default: StrictBool = False
+    expected_donation_budget_id: int | None = Field(None, gt=0)
 
 # Schema für die Aktualisierung eines Budgets
 class BudgetUpdate(BaseModel):
     """Schema für die Aktualisierung eines Budgets."""
+    is_donation_default: StrictBool | None = None
+    expected_donation_budget_id: int | None = Field(None, gt=0)
     name: Optional[str] = Field(None, description="Name des Budgets")
     description: Optional[str] = Field(None, description="Beschreibung des Budgets")
     total_amount: Optional[Money] = Field(None, description="Gesamtbetrag des Budgets", ge=0)
@@ -66,6 +69,7 @@ class Budget(BudgetBase):
     """Schema für die vollständige Budget-Darstellung."""
     id: int
     plan_status: str = "released"
+    is_donation_default: bool = False
     previous_budget_id: int | None = None
     # Budgetüberschreitungen sind gültige Salden und müssen lesbar bleiben.
     remaining_amount: SignedMoney

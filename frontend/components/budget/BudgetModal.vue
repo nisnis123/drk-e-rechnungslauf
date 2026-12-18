@@ -30,7 +30,12 @@
         </button>
       </div>
 
-      <div class="p-4 space-y-4">
+      <div v-if="provisional" class="p-4 space-y-2">
+        <strong>{{ budget.beschreibung }} · B{{ budget.id }}</strong>
+        <p class="subtle text-sm">Vorläufige Haushaltsführung für {{ currentYear }}. Die Beträge und die Freigabe bearbeitest du in der Budgetplanung.</p>
+        <button type="button" class="text-button" :disabled="busy" @click="emit('plan')">Zur Sammelbearbeitung</button>
+      </div>
+      <div v-else class="p-4 space-y-4">
         <div v-if="editMode">
           <label
             for="budgetId"
@@ -188,6 +193,21 @@
         </div>
       </div>
 
+      <section v-if="!budget.archived" class="donation-setting">
+        <label>
+          <input v-model="standard" type="checkbox" :disabled="!current || busy" aria-describedby="donation-hint">
+          <span>Standardbudget für Spenden</span>
+        </label>
+        <p v-if="current" id="donation-hint">Der Bankimport ordnet eindeutige Spenden ohne Rechnung diesem Budget zu. Zum Jahreswechsel wird es automatisch vorläufig übernommen.</p>
+        <p v-else id="donation-hint">Du kannst den Standard im laufenden Geschäftsjahr festlegen. Das Budget folgt beim Jahreswechsel automatisch.</p>
+        <p v-if="current && standard && donationBudget && donationBudget.id !== budget.id" class="switch-notice" role="status">
+          Beim Speichern ersetzt dieses Budget „{{ donationBudget.beschreibung }}“ (B{{ donationBudget.id }}) als Standard für Spenden. Bestehende Buchungen bleiben unverändert.
+        </p>
+        <p v-else-if="current && !standard && budget.is_donation_default" class="switch-notice" role="status">
+          Nach dem Speichern gibt es kein Standardbudget für Spenden mehr.
+        </p>
+      </section>
+      <p v-if="saveError" class="error-box mx-4 mb-3" role="alert">{{ saveError }}</p>
       <div class="flex justify-end gap-2 p-4 border-t border-mittelgrau">
         <button
           class="px-4 py-2 bg-hellgrau text-dunkelgrau rounded-md hover:bg-mittelgrau"
@@ -197,6 +217,7 @@
         </button>
         <button
           class="px-4 py-2 bg-drk_rot text-white rounded-md hover:bg-dunkelrot"
+          :disabled="busy || (provisional && standard === !!budget.is_donation_default)"
           @click="handleSubmit"
         >
           Speichern
@@ -213,6 +234,10 @@ import { getAvailableBusinessYears, parseBudgetAmount } from "~/components/budge
 
 // Props und Emits
 const props = defineProps({
+  currentYear: { type: Number, default: () => new Date().getFullYear() },
+  donationBudget: { type: Object, default: null },
+  busy: Boolean,
+  saveError: { type: String, default: "" },
   budget: {
     type: Object,
     required: true,
@@ -223,7 +248,10 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(["save", "cancel"]);
+const emit = defineEmits(["save", "cancel", "plan"]);
+const standard = ref(false);
+const provisional = computed(() => props.budget.plan_status === "provisional");
+const current = computed(() => Number(form.geschaeftsjahr) === props.currentYear);
 
 // Services
 const orgUnitService = useOrgUnitService();
@@ -282,6 +310,7 @@ const updateOrgUnitName = () => {
  * Initialisiert das Formular mit Daten aus den Props
  */
 const initForm = () => {
+  standard.value = !!props.budget.is_donation_default;
   form.monitoring_enabled = props.budget.monitoring_enabled !== false;
   form.monitoring_reason = props.budget.monitoring_reason || "";
   form.monitoring_reference = props.budget.monitoring_reference || "";
@@ -492,6 +521,10 @@ const validateForm = () => {
  * Verarbeitet das Absenden des Formulars
  */
 const handleSubmit = () => {
+  if (provisional.value) {
+    emit("save", { ...props.budget, is_donation_default: standard.value });
+    return;
+  }
   formatBetragOnBlur('tilgungsbetrag')();
   formatBetragOnBlur('zielbetragAusgang')();
 
@@ -509,6 +542,7 @@ const handleSubmit = () => {
 
     const budgetData = {
       ...props.budget,
+      is_donation_default: current.value && standard.value,
       monitoring_enabled: form.monitoring_enabled, monitoring_reason: form.monitoring_reason, monitoring_reference: form.monitoring_reference,
       budgetId: form.budgetId || "",
       geschaeftsjahr: form.geschaeftsjahr,
@@ -534,7 +568,15 @@ watch(
 
 // Bei Initialisierung
 onMounted(() => {
-  loadOrgUnits();
+  if (!provisional.value) loadOrgUnits();
   initForm();
 });
 </script>
+
+<style scoped>
+.donation-setting { margin: 0 16px 16px; padding: 14px; border: 1px solid var(--line); background: var(--surface-subtle); border-radius: 10px; }
+.donation-setting label { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--heading); cursor: pointer; }
+.donation-setting input { width: 16px; height: 16px; accent-color: var(--accent); }
+.donation-setting p { margin: 6px 0 0 26px; font-size: 12px; line-height: 1.55; color: var(--muted); }
+.donation-setting .switch-notice { margin: 12px 0 0; padding: 10px 12px; color: var(--warning-text); background: var(--warning-bg); border-radius: 7px; }
+</style>
