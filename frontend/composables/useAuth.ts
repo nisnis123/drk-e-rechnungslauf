@@ -37,6 +37,7 @@ export const useAuth = () => {
   };
   const logout = async (redirect = true) => {
     await $fetch('/api/v1/auth/logout', { method: 'POST' });
+    try { sessionStorage.removeItem('bank-import:v1'); } catch { /* Storage may be disabled. */ }
     state.value = { user: null, checkedAt: Date.now(), providerKind: null };
     accessControl.clear();
     if (redirect) await navigateTo('/login');

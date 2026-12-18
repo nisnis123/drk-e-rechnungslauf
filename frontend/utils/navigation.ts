@@ -24,6 +24,8 @@ export const navigationTopics: NavigationTopic[] = [
         description: 'Planwerte, Ausgaben und Einnahmen der Organisationseinheiten vergleichen.' },
       { to: '/budget/buchungen', label: 'Buchungsübersicht', icon: 'journal', permission: 'budget.read',
         description: 'Rechnungen und weitere Buchungen je Budget nachvollziehen.' },
+      { to: '/budget/bankimport', label: 'Bankimport', icon: 'swap', permission: 'bank.import',
+        description: 'Bankumsätze aus CSV oder camt.053 abgleichen und gesammelt buchen.' },
       { to: '/budget/budgetverwaltung', label: 'Budgets verwalten', icon: 'grid', permission: 'budget.manage',
         description: 'Vorjahresbudgets übertragen, in der Sammelbearbeitung planen und freigeben.' },
     ],

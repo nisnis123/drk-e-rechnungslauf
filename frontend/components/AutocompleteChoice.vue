@@ -113,7 +113,9 @@ onBeforeUnmount(cancel);
         :aria-controls="open ? id + '-list' : undefined"
         :aria-activedescendant="open && active >= 0 ? id + '-option-' + active : undefined"
         :aria-describedby="id + '-status'" @input="search" @focus="focus" @click="!open && focus()" @keydown="key">
-      <button v-if="text" type="button" :disabled="disabled" :aria-label="label + ' leeren'" @click="clear">×</button>
+      <button v-if="text" type="button" :disabled="disabled" :aria-label="label + ' leeren'" @click="clear">
+        <AppIcon name="close" />
+      </button>
       <ul v-if="open" :id="id + '-list'" ref="list" role="listbox" :aria-busy="busy" :aria-label="label" class="suggestions">
         <li v-for="(item, index) in items" :id="id + '-option-' + index" :key="item.id" role="option" :aria-selected="index === active" @mousedown.prevent @click="choose(item)">
           <slot name="option" :item="item"><span>{{ item.name }}</span></slot>
@@ -130,8 +132,9 @@ onBeforeUnmount(cancel);
 .autocomplete{position:relative;min-width:0;display:grid;gap:6px;align-content:start}
 .choice-label{font-size:13px;font-weight:600}
 .choice-input{position:relative;min-width:0}
-.choice-input input{width:100%;min-width:0;min-height:44px;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 38px 10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.choice-input button{position:absolute;right:2px;top:2px;bottom:2px;width:36px;border:0;border-radius:6px;outline-offset:-3px;background:transparent;font-size:22px}
+.choice-input input{display:block;width:100%;min-width:0;min-height:44px;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 38px 10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.choice-input button{position:absolute;right:2px;top:2px;bottom:2px;width:36px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;outline-offset:-3px;background:transparent}
+.choice-input button svg{width:18px;height:18px;stroke-width:2.5}
 .suggestions{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:30;max-height:min(300px,42dvh);overflow:auto;background:var(--surface);box-shadow:0 8px 24px #10182822;border:1px solid var(--line);border-radius:8px;padding:4px;margin:0;list-style:none}
 .suggestions li{padding:10px 12px;cursor:pointer;overflow-wrap:anywhere;min-height:44px}
 .suggestions li[aria-selected=true],.suggestions li:hover{background:var(--surface-subtle)}
