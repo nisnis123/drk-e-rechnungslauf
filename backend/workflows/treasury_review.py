@@ -62,9 +62,9 @@ def leadership_unit(invoice, *, db=None):
 
 
 def require_other_leader(db, invoice, actor_id):
-    from core.org_memberships import responsible_users
+    from core.org_memberships import elected_units, responsible_users
     unit = leadership_unit(invoice, db=db)
-    if not unit or not any(u.id != actor_id for u in responsible_users(db, unit.id)):
+    if not any(u.id != actor_id for body in elected_units(unit) for u in responsible_users(db, body.id)):
         raise HTTPException(422, 'Als einziger Kassier benötigen Sie eine weitere verantwortliche Leitungsperson. Bitte zuerst eine andere Person in der übergeordneten Leitung bzw. im Vorstand zuordnen.')
 
 

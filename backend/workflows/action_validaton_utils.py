@@ -11,7 +11,7 @@ from models.user import User as UserModel
 from models.invoice import Invoice as InvoiceModel
 from models.budget import Budget as BudgetModel
 from models.organizational_unit import OrganizationalUnit as OrgUnitModel
-from core.org_memberships import responsible_in
+from core.org_memberships import elected_units, responsible_in
 from models.workflows import Workflows as WorkflowModel
 from workflows.approval_policy import independent_review_permission, payment_permission
 
@@ -105,6 +105,15 @@ class ActionValidationUtils:
         # Prüfe ob der Benutzer in einer dieser OEs verantwortlich ist
         return responsible_in(self.db, self.user_id, org_unit_ids)
     
+    def _leadership_permission(self, unit, *, direct_only, direct_org_ids=None):
+        """Only the nearest body owns the task. Higher elected bodies may act on the invoice."""
+        if not unit:
+            return False
+        ids = {unit.id} if direct_only else {body.id for body in elected_units(unit)}
+        if direct_org_ids is not None:
+            return bool(ids & direct_org_ids)
+        return responsible_in(self.db, self.user_id, ids)
+
     def is_responsible_in_voted_org_unit(self, *, direct_only=False) -> bool:
         """
         Prüft, ob der Benutzer in einer höheren Organisationseinheit verantwortlich ist,
@@ -119,7 +128,8 @@ class ActionValidationUtils:
         if direct_only or modern(self.db, self.invoice):
             from core.org_memberships import responsibility_unit
             unit = responsibility_unit(self.db, self.budget.org_unit.parent, elected_only=True)
-            return bool(unit and responsible_in(self.db, self.user_id, [unit.id]))
+            leadership = self.workflow_step and self.workflow_step.step_id == 'LEAD_APPROVAL'
+            return self._leadership_permission(unit, direct_only=direct_only or not leadership)
         
         # Hole alle übergeordneten Organisationseinheiten (ohne die Budget-OE selbst)
         parent_org_units = self._get_parent_org_units(self.budget.org_unit_id)
@@ -129,9 +139,6 @@ class ActionValidationUtils:
         for org_unit in parent_org_units:
             if org_unit.voted:
                 voted_org_unit_ids.append(org_unit.id)
-                from workflows.approval_policy import modern
-                if modern(self.db, self.invoice):
-                    break
         
         if not voted_org_unit_ids:
             return False
@@ -258,6 +265,13 @@ class ActionValidationUtils:
         auth_rules = self.workflow_step.auth_rules if self.workflow_step else None
         if not auth_rules:
             return False, "Keine gültige Freigaberegel für diesen Schritt vorhanden."
+        reason = 'Zuständigkeit gemäß signierter Prozessversion.'
+        denied = 'Keine der verknüpften Rollen oder Zuständigkeiten ist erfüllt.'
+        if self.invoice.treasury_review_required and self.workflow_step.step_id == 'LEAD_APPROVAL':
+            from workflows.treasury_review import leadership_unit
+            allowed = self._leadership_permission(leadership_unit(self.invoice, db=self.db),
+                direct_only=direct_responsibility, direct_org_ids=direct_org_ids)
+            return allowed, reason if allowed else denied
         from models.process import AppRole
         allowed_ids = role_ids if role_ids is not None else {r.id for r in self.db.query(AppRole).filter(AppRole.code.in_(self.roles))}
         relationships = {'creator': self.is_invoice_creator,
@@ -273,14 +287,7 @@ class ActionValidationUtils:
                 elected_owner=lambda: bool(unit and unit.id in direct_org_ids))
         allowed = bool(allowed_ids & set(auth_rules.get('role_ids', []))) or any(
             relationships[name]() for name in auth_rules.get('relations', []) if name in relationships)
-        if self.invoice.treasury_review_required and self.workflow_step.step_id == 'LEAD_APPROVAL':
-            from workflows.treasury_review import leadership_unit
-            from core.org_memberships import responsible_in
-            unit = leadership_unit(self.invoice, db=self.db)
-            allowed = bool(unit and (unit.id in direct_org_ids if direct_org_ids is not None
-                                    else responsible_in(self.db, self.user_id, [unit.id])))
-        reason = 'Zuständigkeit gemäß signierter Prozessversion.' if allowed else 'Keine der verknüpften Rollen oder Zuständigkeiten ist erfüllt.'
-        return allowed, reason
+        return allowed, reason if allowed else denied
     
     def get_all_permissions(self) -> dict:
         """

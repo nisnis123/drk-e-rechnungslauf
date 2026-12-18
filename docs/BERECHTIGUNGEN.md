@@ -41,6 +41,10 @@ Gremium“ beeinflusst zusätzliche Freigaben.
 
 Unter **Aktuelle Zuständigkeit** zeigt die Rechnung an, wer den nächsten offenen Schritt übernehmen kann. Welche Aktionen tatsächlich zur Verfügung stehen, hängt von der Zuordnung zum Budget, der [signierten Prozessversion](PROZESSVERWALTUNG.md) und den bisherigen Entscheidungen ab. So kann die Kasse eine Zahlung erst bestätigen, wenn die nötigen unabhängigen Prüfungen vorliegen.
 
+Für eine **Leitungsfreigabe in Ersatzvornahme** öffnest du die Rechnung direkt und wählst die Leitungsfreigabe. Dazu musst du in einem übergeordneten gewählten Gremium derselben Organisationslinie als verantwortlich hinterlegt sein. Das gilt bei Eingangs- und Ausgangsrechnungen. Im Verlauf steht die Person, die tatsächlich freigegeben hat. Das Vier-Augen-Prinzip gilt auch bei der Ersatzvornahme.
+
+Ist beispielsweise zwischen der Budget-OE und dem Vorstand ein weiteres gewähltes Gremium zuständig, erscheinen die Aufgabe und die Aufgabenmail nur bei diesem Gremium. Der Vorstand kann bei Bedarf eingreifen. Fehlen im zuständigen Gremium aktive Verantwortliche, erhält das nächste besetzte gewählte Gremium die Aufgabe.
+
 Die Rollen stammen je nach Anmeldedienst aus den Clientrollen in [Keycloak](KEYCLOAK.md) oder den Zuordnungen zu [SCIM-Gruppen](SCIM.md). Prüfe bei fehlenden Rechten sowohl die Rollen als auch die Mitgliedschaft in der zuständigen Organisationseinheit.
 
 ## Ausgangsvorlagen und Empfänger

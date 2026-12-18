@@ -187,28 +187,19 @@ def expected_steps(invoice, steps):
 
 def covered(db, invoice, user_id, *, direct_only=False, direct_org_ids=None, leadership=False, staffed=None):
     from core.access import responsible_org_ids
-    from core.org_memberships import assignments_for
+    from core.org_memberships import assignments_for, elected_units, responsibility_unit
     direct = direct_org_ids if direct_org_ids is not None else {a.org_unit_id for a in assignments_for(db, user_id) if a.responsible}
-    org_ids = direct if direct_only else set(responsible_org_ids(db, user_id))
     if not leadership:
-        from core.org_memberships import responsibility_unit
         if not direct_only:
+            org_ids = set(responsible_org_ids(db, user_id))
             return [a for a in invoice.budget_allocations if a.approved_by is None and a.budget.org_unit_id in org_ids]
         return [a for a in invoice.budget_allocations if a.approved_by is None
                 and (unit := responsibility_unit(db, a.budget.org_unit, staffed=staffed)) and unit.id in direct]
-    result = []
-    for allocation in invoice.budget_allocations:
-        from core.org_memberships import responsibility_unit
-        owner = responsibility_unit(db, allocation.budget.org_unit, elected_only=True, staffed=staffed)
-        unit, seen, candidates = allocation.budget.org_unit, set(), []
-        while unit and unit.id not in seen:
-            seen.add(unit.id)
-            if unit.voted and not unit.is_archived:
-                candidates.append(unit.id)
-            unit = unit.parent
-        if allocation.lead_approved_by is None and set(([owner.id] if owner else []) if direct_only else candidates) & direct:
-            result.append(allocation)
-    return result
+    pending = [a for a in invoice.budget_allocations if a.lead_approved_by is None]
+    if direct_only:
+        return [a for a in pending if (unit := responsibility_unit(db, a.budget.org_unit, elected_only=True,
+                                                                  staffed=staffed)) and unit.id in direct]
+    return [a for a in pending if any(unit.id in direct for unit in elected_units(a.budget.org_unit))]
 
 
 def is_budget_step(invoice, step):

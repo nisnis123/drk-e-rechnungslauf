@@ -180,18 +180,68 @@ class NotificationResponsibilityTests(unittest.TestCase):
         self.assertEqual(len(self.messages('task', 'member@example.org')), 1)
         self.assertEqual(len(self.messages('task', 'outsider@example.org')), 1)
 
-    def test_required_leadership_step_still_notifies_nearest_leadership(self):
+    def add_board(self):
         with database.SessionLocal() as db:
             db.add(OrganizationalUnit(id=5, name='Übergeordneter Vorstand', voted=True))
             db.flush()
             db.get(OrganizationalUnit, 3).parent_id = 5
             db.add(UserOrgUnit(user_id=4, org_unit_id=5, responsible=True))
             db.commit()
+
+    def task_ids(self, username):
+        response = self.client.get('/api/v1/workspace', headers=self.headers(username, roles=[]))
+        self.assertEqual(response.status_code, 200, response.text)
+        return {row['id'] for row in response.json()['tasks']['items']}
+
+    def test_board_can_cover_incoming_lead_but_only_nearest_lead_gets_task(self):
+        self.add_board()
         invoice_id = self.make_invoice('1001')
         self.assertEqual(self.execute(invoice_id).status_code, 200)
         self.run_at()
         self.assertIn(f'id={invoice_id}', self.body(self.messages('task', 'admin@example.org')[0]))
         self.assertEqual(self.messages('task', 'outsider@example.org'), [])
+        self.assertIn(invoice_id, self.task_ids('admin'))
+        self.assertNotIn(invoice_id, self.task_ids('outsider'))
+        url = f'/api/v1/workflows/invoice/{invoice_id}/actionrequired/'
+        actions = self.client.get(url, headers=self.headers('outsider', roles=[]))
+        self.assertEqual(actions.status_code, 200, actions.text)
+        self.assertTrue(actions.json()['action'], actions.text)
+        approved = self.execute(invoice_id, username='outsider', roles=[])
+        self.assertEqual(approved.status_code, 200, approved.text)
+        with database.SessionLocal() as db:
+            bill = db.get(Invoice, invoice_id)
+            self.assertEqual(next(s.completed_by for s in bill.workflows if s.step_id == 'LEAD_APPROVAL'), 4)
+            self.assertEqual([s.step_id for s in bill.workflows if not s.completed], ['MARK_AS_PAID'])
+        self.assertNotIn(invoice_id, self.task_ids('admin'))
+
+    def test_intervention_requires_active_elected_ancestor_and_independence(self):
+        self.add_board()
+        invoice_id = self.make_invoice('1001')
+        self.assertEqual(self.execute(invoice_id).status_code, 200)
+        with database.SessionLocal() as db:
+            db.add(UserOrgUnit(user_id=1, org_unit_id=5, responsible=True))
+            db.get(OrganizationalUnit, 5).voted = False
+            db.commit()
+        self.assertEqual(self.execute(invoice_id, username='outsider', roles=[]).status_code, 403)
+        with database.SessionLocal() as db:
+            board = db.get(OrganizationalUnit, 5)
+            board.voted, board.is_archived = True, True
+            db.commit()
+        self.assertEqual(self.execute(invoice_id, username='outsider', roles=[]).status_code, 403)
+        with database.SessionLocal() as db:
+            db.get(OrganizationalUnit, 5).is_archived = False
+            db.query(UserOrgUnit).filter_by(user_id=4, org_unit_id=5).one().responsible = False
+            db.commit()
+        self.assertEqual(self.execute(invoice_id, username='outsider', roles=['treasurer']).status_code, 403)
+        self.assertEqual(self.execute(invoice_id).status_code, 403)
+
+    def test_outgoing_leadership_has_the_same_intervention_scope(self):
+        self.add_board()
+        invoice_id = self.make_invoice('3000', outgoing=True)
+        self.assertIn(invoice_id, self.task_ids('admin'))
+        self.assertNotIn(invoice_id, self.task_ids('outsider'))
+        result = self.execute(invoice_id, username='outsider', roles=[])
+        self.assertEqual(result.status_code, 200, result.text)
 
     def test_own_reminder_does_not_pull_in_young_subordinate_work_before_escalation(self):
         self.now = self.now.replace(hour=16)

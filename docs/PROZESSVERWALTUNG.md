@@ -21,7 +21,7 @@ Die Standardgrenzen gelten für EUR. Ab **500 Euro einschließlich** wird die Le
 | EUR-Ausgang aus Wahlamtsbudget oder von der Kasse erstellt | Direkter Versand nach den jeweiligen Rollenregeln. Bei Wahlamtsbudgets bleibt die Information einer vorhandenen übergeordneten Leitung ab der unteren Grenze erforderlich. |
 | Fremdwährung | Zwei verschiedene Personen prüfen und bestätigen die Zahlung bzw. den Versand. Die EUR-Grenzen werden nicht auf den Nominalbetrag angewendet. |
 
-Maßgeblich ist die nächste besetzte, als gewähltes Gremium gekennzeichnete Leitung. Hinterlege aktive Verantwortliche mit E-Mail-Adresse. Eine Mitgliedschaft allein genügt nicht. Beim eigenen EUR-Eingang des obersten gewählten Gremiums entfällt die höhere Leitungsstufe ab Regelversion 2.
+Die Aufgabe erhält die nächste besetzte, als gewähltes Gremium gekennzeichnete Leitung. Verantwortliche höherer gewählter Gremien derselben Organisationslinie können die [Leitungsfreigabe in Ersatzvornahme](BERECHTIGUNGEN.md#zuständigkeiten-und-freigaben) direkt am Beleg erteilen. Hinterlege aktive Verantwortliche mit E-Mail-Adresse. Eine Mitgliedschaft allein genügt nicht. Beim eigenen EUR-Eingang des obersten gewählten Gremiums entfällt die höhere Leitungsstufe ab Regelversion 2.
 
 Bei Eingängen müssen mindestens zwei Personen beteiligt sein. Übernimmt der einzige aktive Kassier selbst die Budgetfreigabe, muss eine andere zuständige Leitungsperson vor der Zahlung freigeben. Fehlt diese Person, kläre zunächst die Zuordnung. Wenn eine Rechnung mehrere Budgets betrifft, prüfe die Zuständigkeiten und die [Budgetampel](BUDGETAMPEL.md) für jeden Anteil.
 

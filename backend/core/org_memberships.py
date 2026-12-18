@@ -67,6 +67,16 @@ def responsibility_unit(db, unit, *, elected_only=False, staffed=None):
     return None
 
 
+def elected_units(unit):
+    """Active elected bodies on this branch, starting at the specified unit."""
+    seen = set()
+    while unit and unit.id not in seen:
+        seen.add(unit.id)
+        if unit.voted and not unit.is_archived:
+            yield unit
+        unit = unit.parent
+
+
 def effective_responsible_users(db, unit, *, elected_only=False):
     target = responsibility_unit(db, unit, elected_only=elected_only)
     return responsible_users(db, target.id) if target else []
