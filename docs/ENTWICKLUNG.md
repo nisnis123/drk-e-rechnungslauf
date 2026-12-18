@@ -40,6 +40,18 @@ Der erste Befehl ergänzt die drei Demorechnungen. Du kannst ihn wiederholen, oh
 
 In der Demo gibt der einzige Kassier (`treasurer`) das Budget frei. Die zweite Freigabe übernimmt `admin` als Mitglied der gewählten Leitung. Falls du die Demo mit einer früheren Version eingerichtet hast, prüfe, ob „Lokaler Testverein“ als gewählte Einheit gekennzeichnet ist.
 
+### Bankimport ausprobieren
+
+Nach Aktivierung des Standardprozesses und Einrichtung der Demobelege erzeugt dieser Befehl zwei Budgets und zwölf Rechnungen. Er simuliert den Versand und die nötigen Freigaben bis auf eine noch offene Freigabe. Mit dem zweiten Befehl kommen acht unabhängige Belege für die Nachprüfung hinzu. Der dritte Befehl setzt das Demo-Spendenbudget als Standard, wenn noch kein Standard vorhanden ist. Eine Wiederholung setzt keine Buchungen zurück.
+
+```sh
+./scripts/local.sh exec -T backend python -m app.seed_bank_demo
+./scripts/local.sh exec -T backend python -m app.seed_bank_demo --review
+./scripts/local.sh exec -T backend python -m app.seed_bank_demo --donations
+```
+
+Melde dich als `treasurer` an und öffne den [lokalen Bankimport](http://localhost:3000/budget/bankimport). Du kannst die drei Dateien herunterladen oder direkt als Beispiel laden. Die [Testanleitung](BANKIMPORT.md#testfälle-im-lokalen-verein) nennt die erwarteten Ergebnisse.
+
 ### Skonto im Rechnungseingang testen
 
 Nach Aktivierung des Standardprozesses mit laufendem Dokumentendienst richtet dieser Befehl ein separates Jahresbudget mit synthetischen Rechnungen ein. Wiederholte Aufrufe lassen das vorhandene Demobudget unverändert.
