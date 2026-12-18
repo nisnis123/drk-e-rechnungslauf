@@ -97,6 +97,17 @@ async function renderProcess(actions, props = {}, steps = [step], corrections) {
   }
   return renderToString(app);
 }
+test('only an allowed payment method change opens the menu and a restored transfer warns the cashier', async () => {
+  const payment = [{ ...step, step_id:'MARK_AS_PAID' }];
+  const permission = { action:true, payment_method_target:'transfer' };
+  assert.match(await renderProcess(permission, { paymentMethod:'direct_debit' }, payment), /Weitere Vorgangsaktionen/);
+  assert.doesNotMatch(await renderProcess(permission, { closed:true }, payment), /Weitere Vorgangsaktionen/);
+  assert.doesNotMatch(await renderProcess(permission, { outgoing:true }, payment), /Weitere Vorgangsaktionen/);
+  const restored = await renderProcess({ action:true, transfer_restored:true }, {}, payment);
+  assert.match(restored, /Von Lastschrift auf Überweisung umgestellt/);
+  assert.doesNotMatch(restored, /Weitere Vorgangsaktionen/);
+});
+
 test('an incoming rule alone makes the workflow menu available even for a closed invoice', async () => {
   const props = { closed: true, canCreateRule: true };
   assert.match(await renderProcess({}, props), /Weitere Vorgangsaktionen/);

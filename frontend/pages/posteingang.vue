@@ -135,7 +135,8 @@
                 :metadata="preview.metadata ? { ...preview.metadata } : null" @update:model-value="distributionChanged"
               />
             </div>
-            <RechnungenIncomingPaymentChoice v-if="kind !== 'credit'" v-model="paymentMethod" class="wide" :hint="preview.direct_debit_hint" @update:model-value="reviewed = false" />
+            <RechnungenIncomingPaymentChoice v-if="canUseDebit" v-model="paymentMethod" class="wide" :hint="preview.direct_debit_hint" @update:model-value="reviewed = false" />
+            <p v-else-if="kind === 'invoice'" class="wide subtle" role="status">Bei Skonto erhält die Kasse nach Freigabe den Auftrag zur Überweisung.</p>
             <label v-if="!preview.structured" class="form-field wide">Grundlage der manuellen Prüfung *<textarea id="mail-review_reason" v-model="reviewReason" :aria-invalid="!!fieldErrors.review_reason" required minlength="10" maxlength="2000" rows="3" @input="delete fieldErrors.review_reason" /></label>
             <h3 id="mail-confirm" class="wide" tabindex="-1">3. Zur Freigabe erfassen</h3>
             <label class="check wide"><input id="mail-reviewed" v-model="reviewed" :aria-invalid="!!fieldErrors.reviewed" type="checkbox" required @change="delete fieldErrors.reviewed"> Ich habe die Angaben mit dem Original abgeglichen und auf eine doppelte Erfassung geprüft.</label>
@@ -195,7 +196,7 @@ import { ibanError, intakeLabels } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
 import type { DocumentValidationReport } from '~/types/documentValidation';
 import { duplicateInput, suggestedDuplicateReason } from '~/utils/invoiceDuplicates';
-import { discountDrafts, discountSchedule } from '~/utils/manualDiscount';
+import { discountDrafts, discountSchedule, hasPaymentDiscount } from '~/utils/manualDiscount';
 import type { IntakeHeaderHandle, IntakeStatus } from '~/utils/intakeMessages';
 import { originalLabel, type InboxDocument as Document, type InboxBundle } from '~/types/inboxBundle';
 definePageMeta({ middleware: ['auth'] });
@@ -263,6 +264,11 @@ const sourceCorrections = computed(() => incomingCorrections(preview.value?.sugg
 const kind = ref<IncomingKind>('invoice');
 const canEnterDiscount = computed(() => kind.value === 'invoice' && !!preview.value?.plain_pdf);
 const discount = ref(discountDrafts());
+const canUseDebit = computed(() => kind.value === 'invoice' && !hasPaymentDiscount(preview.value?.metadata,
+  canEnterDiscount.value ? discount.value : [], preview.value?.suggested.discount_percentage));
+watch([canUseDebit, paymentMethod], ([allowed]) => {
+  if (!allowed) paymentMethod.value = 'transfer';
+});
 const kindRules = computed(() => incomingKind(preview.value));
 const correction = computed(() => kind.value === 'correction');
 const xmlOnly = computed(() => !!originalUrl.value && !!preview.value && !correction.value && !selected.value?.incoming_cancellation_id &&
@@ -488,7 +494,7 @@ async function convert() {
     body: { version: selected.value!.version, manual_discount: terms?.value ?? null, duplicate_decision: duplicates.decision, is_supplier_credit: kind.value === 'credit', reviewed: reviewed.value, review_reason: reviewReason.value || null, invoice: { ...preview.value?.suggested, ...invoice,
     amount: invoice.amount.replace(',', '.'), currency: invoice.currency.toUpperCase(), iban: invoice.iban || null, vat_id: invoice.vat_id.trim() || null, payment_amount: invoice.payment_amount ? invoice.payment_amount.replace(',', '.') : null, notes: invoice.notes || null,
     invoice_date: invoice.invoice_date ? invoice.invoice_date + 'T00:00:00' : null, due_date: invoice.due_date ? invoice.due_date + 'T00:00:00' : null,
-    budget_id: budgetId.value, is_outgoing: false, payment_method: kind.value === 'credit' ? 'transfer' : paymentMethod.value, extraction_source: 'mailbox_reviewed',
+    budget_id: budgetId.value, is_outgoing: false, payment_method: canUseDebit.value ? paymentMethod.value : 'transfer', extraction_source: 'mailbox_reviewed',
     budget_distribution: multipleBudgets.value ? distributionPayload(budgetDistribution.value) : null } } });
   menu.refresh();
   setProgress('Rechnung gespeichert. Ansicht wird geöffnet …');

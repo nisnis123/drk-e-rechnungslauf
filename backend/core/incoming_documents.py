@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from core.document_client import process_document
-from core.invoice_discounts import resolve_manual_terms
+from core.invoice_discounts import resolve_manual_terms, with_discounts
 from schema.e_invoice import DokumentPruefbericht, ERechnungVerarbeitungAntwort
 from schema.invoice import InvoiceCreate
 from core.audit import serializable
@@ -95,7 +95,7 @@ class IncomingDocument:
                 "pdf_hints": self.pdf_hints,
                 "direct_debit_hint": direct_debit_hint(self.metadata),
                 "document_type": self.metadata.get("dokumenttyp"),
-                "metadata": self.metadata,
+                "metadata": with_discounts(self.metadata),
                 "format": self.kind}
 
     def persistence(self, review_reason, record=None):

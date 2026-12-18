@@ -75,12 +75,16 @@ def withdraw_snapshot(db, mail):
 
 def discard_progress(db, invoice, *, returning_to_draft=False):
     """A closed or withdrawn invoice supersedes unattempted progress messages."""
-    from core.mailbox_state import transport
-    from models.mail_outbox import MailOutbox
-    transport(db, locked=True)
     kinds = ['status', 'approval', 'direct_debit_info']
     if returning_to_draft:
         kinds.extend(['leadership_info', 'sent_copy'])
+    discard_events(db, invoice, kinds)
+
+
+def discard_events(db, invoice, kinds):
+    from core.mailbox_state import transport
+    from models.mail_outbox import MailOutbox
+    transport(db, locked=True)
     obsolete = db.query(NotificationEvent).filter(NotificationEvent.invoice_id == invoice.id,
         NotificationEvent.kind.in_(kinds)).all()
     for mail_id in {e.mail_id for e in obsolete if e.mail_id}:

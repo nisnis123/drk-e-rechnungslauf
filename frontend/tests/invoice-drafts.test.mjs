@@ -516,6 +516,29 @@ test('standalone credit keeps the document, entered data and issuer when switchi
   next.close();
 });
 
+test('adding PDF or XML discounts clears a previous debit and removing terms never restores it', async () => {
+  const h = harness({ kind: 'incoming' });
+  const p = await h.editor();
+  p.preview.value = { plain_pdf: true, suggested: {} };
+  p.paymentMethod.value = 'direct_debit';
+  assert.equal(p.canUseDebit.value, true);
+  p.discount.value[0].percent = '2,5';
+  await vue.nextTick();
+  assert.equal(p.canUseDebit.value, false);
+  assert.equal(p.paymentMethod.value, 'transfer');
+  p.discount.value = manualDiscount.discountDrafts();
+  await vue.nextTick();
+  assert.equal(p.canUseDebit.value, true);
+  assert.equal(p.paymentMethod.value, 'transfer');
+  p.preview.value = { structured: true, suggested: {} };
+  p.metadata.value = { skontostaffeln: [{ prozent: '2.50' }, { prozent: '1.50' }] };
+  p.paymentMethod.value = 'direct_debit';
+  await vue.nextTick();
+  assert.equal(p.canUseDebit.value, false);
+  assert.equal(p.paymentMethod.value, 'transfer');
+  h.close();
+});
+
 test('incoming form restores manual review, OCR, notes and original even when session/network requests fail', async () => {
   const h = harness({ kind: 'incoming' }); const p = await h.editor();
   p.file.value = new File(['original'], 'rechnung.xml', { type: 'application/xml' });

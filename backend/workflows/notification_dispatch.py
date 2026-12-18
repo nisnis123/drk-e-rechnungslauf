@@ -5,7 +5,8 @@ delivery; the existing outbox handles confirmed and ambiguous delivery separatel
 """
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 
 from sqlalchemy.orm import defer
@@ -13,7 +14,7 @@ from sqlalchemy import and_, or_
 
 from core.browser_sessions import get_configuration, utcnow
 from core.config import settings
-from core.notification_policy import KINDS, delivery_interval, effective_interval, hourly_cutoff, is_due
+from core.notification_policy import BERLIN, KINDS, delivery_interval, effective_interval, hourly_cutoff, is_due
 from core.access import FINANCE_ROLES
 from models.budget import Budget
 from core.mailbox_state import transport
@@ -29,7 +30,7 @@ from models.user import User
 from models.workflows import Workflows
 from workflows.action_validaton_utils import ActionValidationUtils
 from workflows.notifications import internal_mail
-from core.payment_detection import block_pending, collection_step
+from core.payment_detection import block_pending, collection_step, invoice_has_discount, restored_transfer
 
 CLOSED = {InvoiceStatus.PAID, InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED,
           InvoiceStatus.OUT_PROCESS_CLOSED, InvoiceStatus.OUT_PAYMENT_RECEIVED_BOOKED}
@@ -43,13 +44,17 @@ def queue_completion(db, invoice, action, *, actor_id=None):
     if invoice.status in CLOSED:
         from workflows.notification_events import discard_progress
         discard_progress(db, invoice)
-    elif action.startswith('workflow.'):
+    elif action == 'payment.method_changed' and invoice.payment_method == 'transfer':
+        from workflows.notification_events import discard_events
+        discard_events(db, invoice, ['direct_debit_info'])
+    elif action.startswith('workflow.') or action == 'payment.method_changed':
         step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
         if collection_step(invoice, step):
             from core.role_recipients import treasury_bcc
+            change = 'Zahlungsart von Überweisung auf Lastschrift geändert. ' if action == 'payment.method_changed' else ''
             mail = internal_mail(db=db, invoice=invoice, kind='direct_debit_info', actor_id=actor_id,
                 subject='Lastschrift zur Kenntnis: ' + invoice.invoice_number,
-                text_body='Die Rechnung ist freigegeben und wird automatisch eingezogen. Keine Überweisung tätigen. '
+                text_body=change + 'Die Rechnung ist freigegeben und wird automatisch eingezogen. Keine Überweisung tätigen. '
                           'Den tatsächlichen Einzug können Sie nach Abgleich mit dem Konto bestätigen.')
             mail.add_address('to', treasury_bcc(db))
             mail.send()
@@ -76,6 +81,8 @@ class Task:
     last_activity: datetime
     assigned_at: datetime
     actor_id: int | None = None
+    payment_change: str | None = None
+    discount_options: tuple[dict, ...] = ()
 
     @property
     def outgoing_send(self):
@@ -105,7 +112,24 @@ class Task:
         days = max(0, (now - self.last_activity).days)
         age = f' · {days} T. offen' if days else ''
         action = failed_delivery.LABEL if failed_delivery.pending(self.invoice) else self.step.action
-        return f'Nächster Schritt: {action}{age}'
+        lines = [f'Nächster Schritt: {action}{age}']
+        if self.payment_change:
+            reason = ' wegen Skonto automatisch' if self.payment_change == 'payment.method_migrated' else ''
+            lines.append(f'Zahlungsart{reason} von Lastschrift auf Überweisung geändert. '
+                         'Vor der Überweisung prüfen, ob der Lieferant bereits eingezogen hat oder noch einziehen wird.')
+        if self.discount_options:
+            today = now.replace(tzinfo=timezone.utc).astimezone(BERLIN).date()
+            valid = [o for o in self.discount_options if date.fromisoformat(o['deadline']) >= today]
+            for option in valid[:3]:
+                rate = format(Decimal(option['percent']).normalize(), 'f').replace('.', ',')
+                day = date.fromisoformat(option['deadline']).strftime('%d.%m.%Y')
+                amount = f"{Decimal(option['amount']):.2f}".replace('.', ',')
+                lines.append(f'{rate} % Skonto bis {day} · Zahlbetrag {amount} {self.invoice.currency}')
+            if len(valid) > 3:
+                lines.append('Weitere Skontostufen in der Rechnung.')
+            if not valid:
+                lines.append('Skontofrist abgelaufen. Bitte den regulären Zahlbetrag prüfen.')
+        return '\n'.join(lines)
 
 
 def open_tasks(db):
@@ -169,7 +193,20 @@ def open_tasks(db):
         actor_id = latest.actor_id if latest else next((s.completed_by for s in reversed(steps) if s.completed), invoice.creator_id)
         if step.step_id == 'BUDGET_LIMIT_APPROVAL':
             actor_id = None
-        tasks.append(Task(invoice, step, sha256(repr(identity).encode()).hexdigest(), last_activity, assigned_at, actor_id))
+        change, options = None, ()
+        if (step.step_id in PAYMENT_STEPS and not invoice.is_outgoing
+                and invoice.payment_method == 'transfer' and not invoice.is_supplier_credit):
+            change = restored_transfer(db, invoice)
+            if change:
+                identity += (change.id,)
+                # The restored payment task must reach treasury even when the cashier made the change.
+                actor_id = None
+            if invoice_has_discount(invoice):
+                from core.invoice_balance import balance
+                from core.payment_discount import payment_options
+                options = tuple(sorted(payment_options(invoice, balance(db, invoice)), key=lambda o: o['deadline']))
+        tasks.append(Task(invoice, step, sha256(repr(identity).encode()).hexdigest(), last_activity, assigned_at,
+                          actor_id, change.action if change else None, options))
     return tasks
 
 

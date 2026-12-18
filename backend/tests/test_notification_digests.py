@@ -156,6 +156,46 @@ class NotificationDigestTests(TestCase):
         self.run_at(slot + timedelta(hours=1))
         self.assertEqual(self.queued(email), [])
 
+    def test_migration_replaces_queued_debit_information_with_discounted_payment_task(self):
+        from hashlib import sha256
+        from test_direct_debit import repair_discounts
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 10, 9)
+        id = self.make_invoice()
+        with database.SessionLocal() as db:
+            bill = db.get(Invoice, id)
+            bill.payment_method = 'direct_debit'
+            bill.document_format = 'incoming'
+            bill.xml_blob = b'<synthetic/>'
+            digest = sha256(bill.xml_blob).hexdigest()
+            bill.validation_report = {'input_sha256': digest}
+            bill.invoice_date = self.now
+            bill.document_data = {'_artifacts': {'xml_sha256': digest}, 'metadata': {'rechnungsdatum': '2026-12-10', 'waehrung': 'EUR',
+                'zahlbetrag': '100.00', 'gesamtbetrag_brutto': '100.00',
+                'zahlungsbedingung_text': '#SKONTO#TAGE=7#PROZENT=2.50#\n#SKONTO#TAGE=14#PROZENT=1.50#'}}
+            db.commit()
+        with patch('workflows.notification_events.utcnow', return_value=self.now):
+            approved = self.execute(id)
+            self.assertEqual(approved.status_code, 200, approved.text)
+        slot = self.now.replace(hour=16)
+        self.run_at(slot)
+        first, = self.queued(email)
+        self.assertIn('Keine Überweisung', self.body(first, 'plain'))
+        repair_discounts()
+        self.run_at(slot + timedelta(minutes=5))
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(MailOutbox, first.id).state, 'cancelled')
+        self.assertEqual(self.queued(email), [])
+        self.run_at(slot + timedelta(days=1))  # next treasury slot, 17:00 Europe/Berlin
+        replacement, = self.queued(email)
+        for subtype in ('plain', 'html'):
+            body = self.body(replacement, subtype)
+            self.assertIn('Handlungsbedarf', body)
+            self.assertIn('automatisch von Lastschrift auf Überweisung', body)
+            self.assertIn('2,5 % Skonto bis 17.12.2026 · Zahlbetrag 97,50 EUR', body)
+            self.assertIn('1,5 % Skonto bis 24.12.2026 · Zahlbetrag 98,50 EUR', body)
+            self.assertNotIn('Keine Überweisung', body)
+
     def test_worker_holds_old_hourly_treasury_mail_and_rebuilds_it_at_17(self):
         from app.mail_worker import deliver_one
         from workflows.notification_dispatch import open_tasks, receipt, send

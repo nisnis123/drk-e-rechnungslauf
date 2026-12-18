@@ -181,7 +181,14 @@ class DeliveryFailure(BaseModel):
     actor_name: str | None = None
 
 
+class PaymentMethodChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    payment_method: Literal['transfer', 'direct_debit']
+
+
 class AllowedActions(BaseModel):
+    payment_method_target: Literal['transfer', 'direct_debit'] | None = None
+    transfer_restored: bool = False
     discount_options: list[dict] = Field(default_factory=list)
     delivery_failures: list[DeliveryFailure] = Field(default_factory=list)
     return_to_draft: bool = False

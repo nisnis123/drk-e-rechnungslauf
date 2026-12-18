@@ -65,5 +65,5 @@ def record_invoice_change(db, invoice, actor_id, action, *, increment=True, rout
     queue_completion(db, invoice, action, actor_id=actor_id)
     from core.budget_monitoring import schedule
     from core.budget_distribution import amounts
-    if not invoice.is_outgoing:
+    if not invoice.is_outgoing and action != 'payment.method_changed':
         schedule(db, *amounts(invoice), actor_id=actor_id)

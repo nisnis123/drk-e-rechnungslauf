@@ -51,6 +51,8 @@ export interface PaymentDiscount {
 }
 
 export interface ActionRequiredResponse {
+  payment_method_target?: 'transfer' | 'direct_debit' | null;
+  transfer_restored?: boolean;
   discount_options?: PaymentDiscount[];
   delivery_failures?: DeliveryFailure[];
   informational?: boolean;

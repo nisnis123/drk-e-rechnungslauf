@@ -3,6 +3,8 @@ export const auditLabels: Record<string, string> = {
   'mail.diagnostics_enabled': 'Versanddiagnose für 15 Minuten aktiviert',
   'mail.diagnostics_viewed': 'Versanddiagnose eingesehen',
   'workflow.direct_debit_blocked': 'Lastschriftsperre bestätigt',
+  'payment.method_changed': 'Zahlungsart geändert',
+  'payment.method_migrated': 'Zahlungsart wegen Skonto automatisch korrigiert',
   'invoice.returned_to_draft': 'Rechnung in den Entwurf zurückgesetzt',
   'invoice.dispatch_prepared': 'Versandvorschau erstellt', 'invoice.dispatch_dates_refreshed': 'Versanddaten nach Tageswechsel aktualisiert',
   'invoice.delivery_confirmed': 'Versand bestätigt', 'workflow.SENT2CUSTOMER.MANUAL': 'Rechnung anderweitig versandt',

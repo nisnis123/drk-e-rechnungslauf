@@ -66,7 +66,8 @@
             <small v-if="supplierCredit">Für Verrechnungen müssen USt-IdNr. oder vollständige Anschrift der Gegenpartei übereinstimmen.</small>
           </label>
           <RechnungenIncomingCorrections :corrections="corrections" />
-          <RechnungenIncomingPaymentChoice v-if="!supplierCredit" v-model="paymentMethod" :hint="preview.direct_debit_hint" @update:model-value="reviewed = false" />
+          <RechnungenIncomingPaymentChoice v-if="canUseDebit" v-model="paymentMethod" :hint="preview.direct_debit_hint" @update:model-value="reviewed = false" />
+          <p v-else-if="kind === 'invoice'" class="subtle" role="status">Bei Skonto erhält die Kasse nach Freigabe den Auftrag zur Überweisung.</p>
           <p class="subtle">Kontoverbindung mit bekannten Lieferantendaten abgleichen. Eine technische Konformitätsprüfung bestätigt weder den Absender noch die Berechtigung einer Forderung.</p>
           <RechnungenInvoiceDocumentPreview v-if="metadata && Object.keys(metadata).length" :metadata="metadata" :report="preview.pruefbericht" :hide-positions="xmlOnly" />
           <details v-if="preview.structured && metadata">
@@ -124,7 +125,7 @@ import type { DocumentValidationReport } from '~/types/documentValidation';
 import type { IntakeHeaderHandle, IntakeStatus } from '~/utils/intakeMessages';
 import { ibanError } from '~/utils/incomingValidation';
 import { incomingCorrections } from '~/utils/incomingCorrections';
-import { discountDrafts, discountSchedule } from '~/utils/manualDiscount';
+import { discountDrafts, discountSchedule, hasPaymentDiscount } from '~/utils/manualDiscount';
 import type { Invoice } from '~/services/invoiceService';
 import { distributionDraft, distributionPayload, distributionError, type DistributionDraft } from '~/utils/budgetDistribution';
 interface Preview {
@@ -202,6 +203,11 @@ const kindRules = computed(() => incomingKind(preview.value));
 const supplierCredit = computed(() => kind.value === 'credit');
 const canEnterDiscount = computed(() => kind.value === 'invoice' && !!preview.value?.plain_pdf);
 const discount = ref(discountDrafts());
+const canUseDebit = computed(() => kind.value === 'invoice' && !hasPaymentDiscount(metadata.value,
+  canEnterDiscount.value ? discount.value : [], canEnterDiscount.value ? null : baseValues.value.discount_percentage));
+watch([canUseDebit, paymentMethod], ([allowed]) => {
+  if (!allowed) paymentMethod.value = 'transfer';
+});
 function changeKind(next: IncomingKind) {
   const auto = form.description === intakeDescription(form.supplier_name, supplierCredit.value) || form.description === intakeDescription('', supplierCredit.value);
   kind.value = next;
@@ -394,7 +400,7 @@ async function save() {
       payment_amount: form.payment_amount ? form.payment_amount.replace(',', '.') : null,
       currency: form.currency.toUpperCase(), iban: form.iban || null,
       invoice_date: form.invoice_date || null, due_date: form.due_date || null,
-      budget_id: budgetId.value, is_outgoing: false, notes: notes.value || null, payment_method: supplierCredit.value ? 'transfer' : paymentMethod.value,
+      budget_id: budgetId.value, is_outgoing: false, notes: notes.value || null, payment_method: canUseDebit.value ? paymentMethod.value : 'transfer',
       vat_id: issuerVat.value.trim() || null,
       budget_distribution: multipleBudgets.value ? distributionPayload(budgetDistribution.value) : null };
     const data = { invoice: values, manual_discount: terms?.value ?? null, duplicate_decision: duplicates.decision, is_supplier_credit: supplierCredit.value, reviewed: true, review_reason: reviewReason.value || null };

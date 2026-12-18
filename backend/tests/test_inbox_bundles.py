@@ -159,11 +159,17 @@ class BundleTests(TestCase):
         key = self.ids['extra0.pdf']
         self.assertEqual(self.resolve({key: key}).status_code, 200)
         doc = self.bundle('extra0.pdf')['document']
-        result = self.client.post(BASE + f'/documents/{key}/invoice', headers=self.origin, json={
+        payload = {
             'version': doc['version'], 'reviewed': True, 'review_reason': 'Original reviewed for the PDF test',
             'manual_discount': {'percent': '2.5', 'deadline': '2026-10-30'},
             'invoice': {'invoice_number': 'PDF-INBOX', 'invoice_date': '2026-10-20', 'supplier_name': 'Test GmbH',
-                        'description': 'PDF test', 'currency': 'EUR', 'amount': '120', 'budget_id': 1, 'is_outgoing': False}})
+                        'description': 'PDF test', 'currency': 'EUR', 'amount': '120', 'budget_id': 1, 'is_outgoing': False}}
+        path = BASE + f'/documents/{key}/invoice'
+        blocked = self.client.post(path, headers=self.origin, json={**payload,
+            'invoice': {**payload['invoice'], 'payment_method': 'direct_debit'}})
+        self.assertEqual(blocked.status_code, 422, blocked.text)
+        self.assertIn('payment_method', blocked.json()['detail']['field_errors'])
+        result = self.client.post(path, headers=self.origin, json=payload)
         self.assertEqual(result.status_code, 201, result.text)
         with self.sessions() as db:
             invoice = db.get(Invoice, result.json()['invoice_id'])

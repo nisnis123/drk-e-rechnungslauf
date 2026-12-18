@@ -9,7 +9,7 @@ from database import get_db
 from models.workflows import Workflows as WorkflowModel #
 from models.invoice import Invoice as InvoiceModel, InvoiceStatus #
 from models.user import User as UserModel #
-from schema.workflows import Workflow as WorkflowSchema, AllowedActions, WorkflowOut #
+from schema.workflows import Workflow as WorkflowSchema, AllowedActions, WorkflowOut, PaymentMethodChange
 from core.security import valid_access_token, get_accessible_invoice, has_role, require_permission
 from core.operations import elapsed, emit, on_commit
 from time import monotonic
@@ -192,6 +192,7 @@ def check_action_required(
         completed=False
     ).order_by(WorkflowModel.step_position).first()
 
+    payable = None
     issue = failed_delivery.pending(invoice)
     if issue:
         next_step = failed_delivery.sending_step(db, invoice)
@@ -298,9 +299,52 @@ def check_action_required(
         if reference(invoice) and delivery(invoice):
             allowed_actions.decline = False
         if is_treasurer and allowed_actions.action and next_step and next_step.step_id in {'MARK_AS_PAID', 'PAID'}:
+            from core.payment_detection import restored_transfer
             from core.payment_discount import payment_options
+            allowed_actions.transfer_restored = restored_transfer(db, invoice) is not None
             allowed_actions.discount_options = payment_options(invoice, payable)
+    if next_step and (is_treasurer or allowed_actions.action):
+        allowed_actions.payment_method_target = payment_method_target(db, invoice, payable)
     return allowed_actions
+
+
+def payment_method_target(db, invoice, payable=None):
+    """Only change the payment instruction, never evidence of a past payment."""
+    from core.customer_refunds import reference
+    from core.payment_detection import invoice_has_discount
+    if (invoice.is_outgoing or invoice.is_self_billed or invoice.is_supplier_credit or reference(invoice)
+            or invoice.is_archived or invoice.is_paid or not invoice.budget_id
+            or invoice.status in {InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED}
+            or invoice.direct_debit_blocked_at
+            or invoice.payment_date or invoice.cash_paid_amount is not None):
+        return None
+    if invoice.payment_method == 'transfer' and invoice_has_discount(invoice):
+        return None
+    value = payable or balance(db, invoice)
+    if value.tracked or value.outstanding <= 0:
+        return None
+    return 'transfer' if invoice.payment_method == 'direct_debit' else 'direct_debit'
+
+
+@router.put('/invoice/{invoice_id}/payment-method', dependencies=[Depends(require_permission('invoice.write'))])
+def change_payment_method(command: PaymentMethodChange, request: Request,
+                          invoice: InvoiceModel = Depends(get_accessible_invoice),
+                          db: Session = Depends(get_db), token: dict = Depends(valid_access_token)):
+    # get_accessible_invoice locks the parent and refreshes the caller's roles on writes.
+    check_revision(invoice, request.headers.get('if-match'))
+    actor = UserModel.get_internal_id_by_keycloak_id(db, token['sub'])
+    treasury = 'treasurer' in roles_for(token)
+    actions = check_action_required(db, token, invoice, treasury)
+    if not treasury and not actions.action:
+        raise HTTPException(403, 'Nur die Kasse oder die zuständige Bearbeitung darf die Zahlungsart ändern.')
+    if command.payment_method != actions.payment_method_target:
+        raise HTTPException(409, 'Diese Zahlungsart ist für die Rechnung nicht verfügbar. Bitte den Vorgang neu laden.')
+    invoice.payment_method = command.payment_method
+    comment = ('Von Lastschrift auf Überweisung geändert.' if command.payment_method == 'transfer'
+               else 'Von Überweisung auf Lastschrift geändert.')
+    record_invoice_change(db, invoice, actor, 'payment.method_changed', comment=comment)
+    db.commit()
+    return {'version': invoice.version, 'payment_method': invoice.payment_method}
 
 
 @router.post('/invoice/{invoice_id}/return-to-draft', dependencies=[Depends(require_permission('invoice.write'))])

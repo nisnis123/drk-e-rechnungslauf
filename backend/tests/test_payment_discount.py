@@ -125,6 +125,15 @@ class ManualPdfDiscountTests(PaymentSetup):
 
 
 class ManualTierTests(PaymentSetup):
+    def test_multiple_terms_cannot_be_edited_to_direct_debit(self):
+        self.value['invoice']['payment_method'] = 'direct_debit'
+        response = self.client.put(self.path + '/invoice/' + self.id, headers={**self.headers(),
+            'If-Match': str(self.approve['expected_invoice_version'])}, json=self.value)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('payment_method', response.json()['detail']['field_errors'])
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(Invoice, self.id).payment_method, 'transfer')
+
     def create_discount_invoice(self):
         self.value.update(review_reason='Beide Stufen am PDF geprüft.', manual_discount=[
             dict(percent='1.5', deadline='2026-11-03'), dict(percent='2.5', days=7)])

@@ -7,6 +7,7 @@
         <button type="button" class="workflow-menu-trigger" aria-label="Weitere Vorgangsaktionen" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><AppIcon name="more" /></button>
         <div v-if="menuOpen" class="workflow-menu-items">
           <NuxtLink v-if="incomingEditLink" :to="incomingEditLink" @click="closeWorkflowMenu()">{{ supplierCredit ? 'Gutschrift überarbeiten' : 'Rechnung überarbeiten' }}</NuxtLink>
+          <button v-if="paymentMethodTarget" type="button" @click="openAction('payment-method')">Zahlungsart ändern</button>
           <button v-if="!outgoing && canCreateRule" type="button" @click="closeWorkflowMenu(true); emit('create-rule')">Regel aus Rechnung erstellen</button>
           <button v-if="remainderLabel" type="button" @click="openAction('remainder')">{{ remainderLabel }}</button>
           <button v-if="corrections?.can_create_credit" type="button" @click="openAction('credit')">Teilgutschrift erstellen</button>
@@ -127,6 +128,9 @@
                   :document-date="documentDate" :budget-start-date="budgetStartDate"
                   payment review-payment supplier-credit :expense-reduction="expenseReduction" :booking-locked="corrections.balance.tracked"
                   :budget-label="budgetLabel" @busy="paymentBusy = $event" @saved="correctionChanged" />
+                <p v-if="transferRestored && showPaymentDate && shouldShowActionButtons" class="workflow-action-notice" role="status">
+                  <AppIcon name="info" />Von Lastschrift auf Überweisung umgestellt. Bitte vor der Überweisung prüfen, ob der Lieferant bereits eingezogen hat oder noch einziehen wird.
+                </p>
                 <label v-if="shouldShowActionButtons && showPaymentDate" class="form-field">Bezahldatum
                   <input
                     v-model="paymentDate" type="date" required :min="(Number(todayBerlin.slice(0,4))-1) + '-01-01'" :max="todayBerlin"
@@ -187,6 +191,20 @@
       <button type="button" class="secondary-button" :disabled="returning" @click="draftVersion = undefined">Abbrechen</button>
     </div>
   </RechnungenInvoiceWorkflowDialog>
+  <RechnungenInvoiceWorkflowDialog
+    v-if="activeAction === 'payment-method' && paymentMethodTarget"
+    title="Zahlungsart ändern" :invoice-number="invoiceNumber" :busy="paymentBusy" @close="closeAction">
+    <div class="draft-confirmation">
+      <p v-if="paymentMethodTarget === 'transfer'">Statt den Lastschrifteinzug zu bestätigen, erhält die Kasse bei freigegebener Rechnung den Auftrag zur Überweisung. Bitte vorher prüfen, ob der Lieferant bereits eingezogen hat oder noch einziehen wird.</p>
+      <p v-else>Der Lieferant zieht den Betrag ein. Die Kasse prüft den Einzug auf dem Konto. Ein offener Überweisungsauftrag in der App entfällt.</p>
+      <p class="draft-tip"><AppIcon name="info" />Bestehende Freigaben bleiben erhalten. Die Änderung löst keine Bankzahlung aus und storniert keine bereits beauftragte Zahlung.</p>
+      <p v-if="methodError" class="error-box" role="alert">{{ methodError }}</p>
+      <button type="button" class="primary-button" :disabled="paymentBusy" @click="changePaymentMethod">
+        {{ paymentBusy ? 'Wird geändert …' : paymentMethodTarget === 'transfer' ? 'Auf Überweisung umstellen' : 'Auf Lastschrift umstellen' }}
+      </button>
+      <button type="button" class="secondary-button" :disabled="paymentBusy" @click="closeAction">Abbrechen</button>
+    </div>
+  </RechnungenInvoiceWorkflowDialog>
   <InvoiceCancellationDialog v-if="!closed && activeAction === 'cancel'" :invoice-id="invoiceId" @close="closeAction" @cancelled="correctionChanged" />
   <RechnungenInvoicePreviewDialog
     v-if="cancellationPreview" :title="`Stornorechnung ${nextStepInfo.cancellationNumber}`"
@@ -233,9 +251,28 @@ import {
 } from "~/services/workflowService";
 const mailOpen = ref(false);
 const manualMail = ref(false);
-type WorkflowAction = 'credit' | 'full-refund' | 'payment' | 'remainder' | 'history' | 'cancel';
+type WorkflowAction = 'credit' | 'full-refund' | 'payment' | 'remainder' | 'history' | 'cancel' | 'payment-method';
 const activeAction = ref<WorkflowAction>();
 const paymentBusy = ref(false);
+const paymentMethodTarget = ref<'transfer' | 'direct_debit' | null>(null);
+const transferRestored = ref(false);
+const methodError = ref('');
+async function changePaymentMethod() {
+  if (paymentBusy.value || !paymentMethodTarget.value) return;
+  paymentBusy.value = true;
+  methodError.value = '';
+  try {
+    await $fetch(`/api/v1/workflows/invoice/${props.invoiceId}/payment-method`, {
+      method: 'PUT', retry: 0, headers: { 'If-Match': String(props.version) },
+      body: { payment_method: paymentMethodTarget.value },
+    });
+    await correctionChanged();
+    showNotification('Zahlungsart geändert.');
+  } catch (e) {
+    const detail = (e as { data?: { detail?: unknown } }).data?.detail;
+    methodError.value = typeof detail === 'string' ? detail : 'Zahlungsart konnte nicht geändert werden. Bitte Rechnung aktualisieren.';
+  } finally { paymentBusy.value = false; }
+}
 const workflowMenu = ref<HTMLElement>();
 const menuOpen = ref(false);
 function closeWorkflowMenu(restoreFocus = false) {
@@ -244,6 +281,7 @@ function closeWorkflowMenu(restoreFocus = false) {
 }
 function openAction(action: WorkflowAction) {
   closeWorkflowMenu();
+  methodError.value = '';
   activeAction.value = action;
 }
 async function closeAction() {
@@ -363,6 +401,7 @@ const remainderLabel = computed(() => props.outgoing && !props.closed && !props.
 const correctionError = ref(false);
 const correctionBase = computed(() => `/api/v1/invoice-corrections/invoice/${props.invoiceId}`);
 const menuAvailable = computed(() => !isLoading.value && !error.value && (
+  paymentMethodTarget.value ||
   (!props.outgoing && props.canCreateRule) || remainderLabel.value ||
   props.incomingEditLink || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
   corrections.value?.balance.tracked || corrections.value?.balance.correction_pending));
@@ -730,6 +769,8 @@ const loadWorkflowData = async () => {
     );
 
     deliveryFailures.value = actionRequiredResponse.delivery_failures || [];
+    paymentMethodTarget.value = props.closed || props.outgoing ? null : actionRequiredResponse.payment_method_target ?? null;
+    transferRestored.value = !!actionRequiredResponse.transfer_restored;
     discountOptions.value = actionRequiredResponse.discount_options || [];
     discountIndex.value = null;
     if (openFailure.value?.retry_id) {

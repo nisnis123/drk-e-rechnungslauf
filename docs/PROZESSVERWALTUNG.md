@@ -25,6 +25,14 @@ Maßgeblich ist die nächste besetzte, als gewähltes Gremium gekennzeichnete Le
 
 Bei Eingängen müssen mindestens zwei Personen beteiligt sein. Übernimmt der einzige aktive Kassier selbst die Budgetfreigabe, muss eine andere zuständige Leitungsperson vor der Zahlung freigeben. Fehlt diese Person, kläre zunächst die Zuordnung. Wenn eine Rechnung mehrere Budgets betrifft, prüfe die Zuständigkeiten und die [Budgetampel](BUDGETAMPEL.md) für jeden Anteil.
 
+## Zahlungsart bei Eingangsrechnungen
+
+Bei Skonto ist die Überweisung vorgegeben. Das gilt auch bei mehreren Skontostufen und bei manuell erfassten PDF-Rechnungen. Bei der Erfassung im Upload oder im Posteingang entfällt die Lastschriftoption.
+
+Die Kasse und die für den aktuellen Schritt zuständige Person können bei offenen Rechnungen unter **Prüfung und Freigabe → ⋯ → Zahlungsart ändern** einen Erfassungsfehler korrigieren. Bereits erteilte Freigaben bleiben erhalten. Die Änderung erscheint mit Name und Zeitpunkt im Änderungsverlauf. Sie löst keine Bankzahlung aus und widerruft keinen Bankauftrag.
+
+Bei der Umstellung korrigiert das System offene Skontorechnungen mit irrtümlich erfasster Lastschrift und protokolliert die Änderung. Bereits bezahlte, abgelehnte, archivierte oder in der Zahlungsprüfung befindliche Vorgänge bleiben unberührt. Nach der Freigabe erscheint der Zahlungsauftrag in der Aufgabenliste und in der nächsten Kassenmail um 17 Uhr. Prüfe vor der Überweisung, ob ein Einzug erfolgt oder angekündigt ist. Kläre widersprüchliche Angaben mit dem Lieferanten, um eine Doppelzahlung zu vermeiden.
+
 ## Korrekturen und Stornos
 
 - **Vor dem Ausgangsversand** kann ein offener Vorgang mit **Zurück zum Entwurf** neu bearbeitet werden. Die Nummer bleibt erhalten, die Freigabe beginnt erneut. Ab gespeichertem Versandauftrag ist dieser Weg gesperrt.
