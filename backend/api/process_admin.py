@@ -138,6 +138,8 @@ def create(value: NewDraft, context=Depends(editor)):
     if value.fresh_standard and current.active_id:
         active = db.get(ProcessVersion, current.active_id)
         document = {**version.document, 'incoming_required_fields':active.document.get('incoming_required_fields', [])}
+        if 'bank_require_allocation' in active.document:
+            document['bank_require_allocation'] = active.document['bank_require_allocation']
         store.save_draft(db, version, document, claims['_user_id'])
     security_event(db, 'process.draft_created', actor_id=claims['_user_id'], target_id=version.id,
                    details={'number': version.number})
@@ -156,6 +158,10 @@ def reset_standard(version_id: str, value: Signature, context=Depends(admin)):
     document['incoming_required_fields'] = version.document.get('incoming_required_fields', [])
     if version.document.get('policy_version') == 3 and 'thresholds' in version.document:
         document['thresholds'] = version.document['thresholds']
+    if 'bank_statement_closure' in version.document:
+        document['bank_statement_closure'] = version.document['bank_statement_closure']
+    if 'bank_require_allocation' in version.document:
+        document['bank_require_allocation'] = version.document['bank_require_allocation']
     if 'waiver_limit_eur' in version.document:
         document['waiver_limit_eur'] = version.document['waiver_limit_eur']
     store.save_draft(db, version, document, claims['_user_id'])
