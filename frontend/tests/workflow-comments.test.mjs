@@ -168,7 +168,7 @@ test('the payment form also defaults to today for direct recording, outgoing inv
   }
 });
 
-test('outgoing discount is opt-in and goodwill requires an explanation and final confirmation', async () => {
+function settlementHarness() {
   const file = '../components/rechnungen/InvoiceSettlementForm.vue';
   const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
   const module = {}, requests = [];
@@ -178,25 +178,76 @@ test('outgoing discount is opt-in and goodwill requires an explanation and final
     transpile(compileScript(descriptor, { id:file }).content))(resolve, module, vue.ref, vue.computed, vue.watch,
     () => 'date', async (_, request) => requests.push(request.body));
   const scope = vue.effectScope();
-  const form = (already = false, discount = true, limit = '50.00') => scope.run(() => module.default.setup({
+  const form = (already = false, discount = true, limit = '50.00', overrides = {}) => scope.run(() => module.default.setup({
     invoiceId:'7', version:2, currency:'EUR', maximum:already ? '2.38' : '119.00', payment:true, reviewPayment:true,
     remainderOnly:already, alreadyPaid:already ? '116.62' : '0.00',
     remainderLabel:already ? 'Restbetrag erlassen' : '',
     receiptWaiver:{ limit, last_payment:already ? '2026-12-31' : null },
     receiptDiscount:discount && { percent:'2.00', deadline:'2026-12-30', amount:already ? '0.00' : '116.62',
       deduction:'2.38', last_payment:already ? '2026-12-31' : null },
+    ...overrides,
   }, { expose() {}, emit() {} }));
+  return { scope, form, requests };
+}
+
+test('the discount shortcut respects booking dates, explicit choices and the full amount', async () => {
+  const { scope, form, requests } = settlementHarness();
+  try {
+    const example = form(false, true, '0.00', {
+      maximum: '1234.00', documentDate: '2026-12-18',
+      receiptDiscount: { amount: '1209.32', deduction: '24.68', deadline: '2026-12-28', percent: '2', last_payment: null },
+    });
+    example.date.value = '2026-12-18';
+    example.fillAmount('1209.32');
+    assert.equal(example.amount.value, '1209,32');
+    assert.equal(example.useReduction.value, true);
+    example.fillAmount('1234.00');
+    assert.equal(example.useReduction.value, false);
+    example.fillAmount('1209.32');
+    example.useReduction.value = false;
+    await example.submit();
+    assert.equal(example.remaining.value, 24.68);
+    example.editPayment();
+    assert.equal(example.useReduction.value, false);
+    await example.submit();
+    await example.submit();
+    assert.equal(requests[0].close_with, undefined);
+    for (const day of ['', '2026-12-17', '2026-12-29']) {
+      example.date.value = day;
+      example.fillAmount('1209.32');
+      assert.equal(example.useReduction.value, false, day);
+      assert.equal(example.requesting.value, false);
+    }
+    const partial = form(false, true, '50.00', { receiptWaiver: { limit: '50.00', last_payment: '2026-12-22' } });
+    partial.date.value = '2026-12-21';
+    partial.fillAmount('116.62');
+    assert.equal(partial.useReduction.value, false);
+    const previousYear = form(false, true, '50.00', { budgetStartDate: '2025-01-01' });
+    previousYear.date.value = '2025-12-30';
+    previousYear.fillAmount('116.62');
+    assert.equal(previousYear.useReduction.value, true);
+    assert.equal(previousYear.dateError.value, '');
+  } finally { scope.stop(); }
+});
+
+test('taking the discount confirms it only on submission and goodwill still requires confirmation', async () => {
+  const { scope, form, requests } = settlementHarness();
   try {
     const regular = form();
     assert.equal(regular.useReduction.value, false);
+    regular.date.value = '2026-12-30';
     regular.amount.value = '116,62';
     await regular.submit(); await regular.submit();
     assert.equal(requests[0].close_with, undefined);
     const onTime = form();
     onTime.date.value = '2026-12-30';
     onTime.fillAmount('116.62');
-    onTime.useReduction.value = true;
-    await onTime.submit(); await onTime.submit();
+    assert.equal(onTime.useReduction.value, true);
+    assert.equal(onTime.remaining.value, 0);
+    await onTime.submit();
+    assert.equal(onTime.submitLabel.value, 'Skonto gewähren');
+    assert.equal(requests.length, 1);
+    await onTime.submit();
     assert.equal(requests[1].amount, '116.62');
     assert.equal(requests[1].close_with, 'discount');
     for (const prior of [false, true]) {
