@@ -7,6 +7,7 @@ import * as vue from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import ts from 'typescript';
 import * as display from '../utils/invoiceDisplay.ts';
+import * as paymentDates from '../utils/paymentDates.ts';
 
 const require = createRequire(import.meta.url);
 function compile(file, resolve, globals = {}, template = false) {
@@ -69,6 +70,60 @@ test('the incoming table renders the whole server page including a discount on r
   assert.equal((html.match(/Nur noch heute/g) || []).length, 1);
 });
 
+async function renderOutgoingRows(data, innerWidth, workflows = {}, externalFilters = []) {
+  const component = compile('../components/rechnungen/RechnungsausgangTabelle.vue', name => {
+    if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => {
+      callback();
+      await new Promise(setImmediate);
+    }) };
+    if (name === './utils') return { formatDate: () => '' };
+    if (name.endsWith('paymentDates')) return { ...paymentDates, berlinDay: () => '2026-12-18', observeBerlinDay: () => () => {} };
+    if (name.endsWith('invoiceDisplay')) return display;
+    if (name.endsWith('.vue')) return { __esModule: true, default: () => null };
+    if (name.endsWith('invoiceService')) return { useInvoiceService: () => ({}) };
+    if (name.endsWith('budgetService')) return { useBudgetService: () => ({}) };
+    if (name.endsWith('workflowService')) return { useWorkflowService: () => workflows };
+    return require(name);
+  }, { window: { innerWidth, addEventListener() {} } }, true).default;
+  return renderToString(vue.createSSRApp(component, { data, externalFilters }));
+}
+
+test('outgoing workflow labels use the due date and preserve delivery failures on desktop and mobile', async () => {
+  const data = ['2026-12-22', '2026-12-21', '2026-12-24'].map((due_date, id) => ({
+    id:String(id), amount:10, is_paid:false, is_outgoing:true, due_date,
+  }));
+  const workflows = {
+    checkActionRequired:async id => ({action:true, delivery_failures:id === '2' ? [{resolution:null}] : []}),
+    getCurrentAction:async id => id === '2' ? 'Zustellung prüfen' : '1. Zahlungserinnerung senden',
+    getWorkflowsForInvoice:async () => [{step_id:'SENT2CUSTOMER',completed:true}, {step_id:'REMINDER_1_SENT',completed:false}],
+  };
+  for (const width of [1280, 390]) {
+    const html = await renderOutgoingRows(data, width, workflows);
+    assert.match(html, /Zahlungseingang bestätigen.*Erste Erinnerung versenden.*Zustellung prüfen/s);
+    assert.doesNotMatch(html, /1\. Zahlungserinnerung senden/);
+  }
+  const filtered = await renderOutgoingRows(data, 1280, workflows, [{id:'workflow', value:'Erste Erinnerung versenden'}]);
+  assert.match(filtered, /Erste Erinnerung versenden/);
+  assert.doesNotMatch(filtered, /Zahlungseingang bestätigen|Zustellung prüfen/);
+});
+
+test('outgoing list and filters distinguish blocked and available second reminders', async () => {
+  const data = ['0','1','2'].map(id => ({id,amount:10,is_outgoing:true,is_paid:false}));
+  const workflows = {
+    checkActionRequired:async id => ({action:id !== '0', reminder_wait:id === '0' ? 'delivery' : null,
+      delivery_failures:id === '2' ? [{resolution:null}] : []}),
+    getCurrentAction:async id => id === '2' ? 'Zustellung prüfen' : '2. Erinnerung senden',
+    getWorkflowsForInvoice:async () => [{step_id:'REMINDER_1_SENT',completed:true}, {step_id:'REMINDER_2_SENT',completed:false}],
+  };
+  for (const width of [1280,390]) {
+    const html = await renderOutgoingRows(data, width, workflows);
+    assert.match(html, /Zahlungseingang bestätigen.*Zweite Zahlungserinnerung versenden.*Zustellung prüfen/s);
+  }
+  const filtered = await renderOutgoingRows(data, 1280, workflows, [{id:'workflow',value:'Zweite Zahlungserinnerung versenden'}]);
+  assert.match(filtered, /Zweite Zahlungserinnerung versenden/);
+  assert.doesNotMatch(filtered, /Zahlungseingang bestätigen|Zustellung prüfen/);
+});
+
 test('outgoing rows and mobile cards show the customer once before the description', async () => {
   const customer = 'Stadtverwaltung Musterstadt';
   const description = 'Sanitätsdienst Weihnachtsmarkt';
@@ -79,17 +134,7 @@ test('outgoing rows and mobile cards show the customer once before the descripti
     { customer_name: 'Musikverein', description: '' },
   ].map((row, id) => ({ ...row, id: String(id), amount: 10, is_paid: true }));
   for (const innerWidth of [1280, 390]) {
-    const component = compile('../components/rechnungen/RechnungsausgangTabelle.vue', name => {
-      if (name === 'vue') return { ...vue, onMounted: vue.onServerPrefetch };
-      if (name === './utils') return { formatDate: () => '' };
-      if (name.endsWith('invoiceDisplay')) return display;
-      if (name.endsWith('.vue')) return { __esModule: true, default: () => null };
-      if (name.endsWith('invoiceService')) return { useInvoiceService: () => ({}) };
-      if (name.endsWith('budgetService')) return { useBudgetService: () => ({}) };
-      if (name.endsWith('workflowService')) return { useWorkflowService: () => ({}) };
-      return require(name);
-    }, { window: { innerWidth, addEventListener() {} } }, true).default;
-    const html = await renderToString(vue.createSSRApp(component, { data }));
+    const html = await renderOutgoingRows(data, innerWidth);
     assert.equal(html.includes('<table'), innerWidth >= 768);
     assert.ok(html.includes(`${customer}: ${description}`));
     assert.match(html, />Raummiete</);

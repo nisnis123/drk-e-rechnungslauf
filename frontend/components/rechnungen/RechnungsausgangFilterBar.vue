@@ -192,8 +192,9 @@ const filterValues = ref({
 const statusOptions = [
   "Bestätigen",
   "An Kunde senden",
-  "1. Erinnerung senden",
-  "2. Erinnerung senden",
+  "Zahlungseingang bestätigen",
+  "Erste Erinnerung versenden",
+  "Zweite Zahlungserinnerung versenden",
   "Mahnverfahren einleiten",
   "Abgeschlossen",
 ];

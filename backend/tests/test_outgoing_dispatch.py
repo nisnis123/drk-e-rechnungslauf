@@ -181,6 +181,52 @@ class OutgoingDispatchTests(unittest.TestCase):
             self.assertIn('insgesamt 30,50 EUR erhalten', body)
             self.assertIn('88,50 EUR offen', body)
 
+    def test_second_reminder_exposes_actual_delivery_and_calendar_holds(self):
+        from app.mail_worker import accepted
+        from core.browser_sessions import utcnow
+        self.enable_mailbox()
+        invoice_id, day = self.create(), today()
+        self.prepare(invoice_id, day)
+        self.assertEqual(self.manual(invoice_id, day).status_code, 200)
+        url = f'/api/v1/workflows/invoice/{invoice_id}'
+        headers = self.headers('treasurer')
+
+        def actions():
+            response = self.client.get(url + '/actionrequired/', headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        self.assertEqual(self.client.post(url + '/execute', headers=headers, json=self.command(invoice_id)).status_code, 200)
+        for state, wait in [('queued', 'delivery'), ('sending', 'delivery'), ('uncertain', 'outbox')]:
+            with fixture.database.SessionLocal() as db:
+                db.query(MailOutbox).filter_by(invoice_id=invoice_id, purpose='REMINDER_1_SENT').one().state = state
+                db.commit()
+            waiting = actions()
+            self.assertFalse(waiting['action'])
+            self.assertEqual(waiting['reminder_wait'], wait)
+            self.assertIsNone(waiting['reminder_available_from'])
+        with fixture.database.SessionLocal() as db:
+            mail = db.query(MailOutbox).filter_by(invoice_id=invoice_id, purpose='REMINDER_1_SENT').one()
+            mail.state, mail.sent_at = 'sent', utcnow()
+            accepted(db, mail)
+            db.commit()
+        ready = actions()
+        self.assertTrue(ready['action'])
+        self.assertIsNone(ready['reminder_wait'])
+        self.assertGreater(ready['invoice_version'], waiting['invoice_version'])
+        self.assertEqual(self.command(invoice_id)['expected_step_id'], 'REMINDER_2_SENT')
+        until = day + timedelta(days=7)
+        with fixture.database.SessionLocal() as db:
+            db.get(Invoice, invoice_id).return_review = {'pending':False, 'pause_until':until.isoformat()}
+            db.commit()
+        paused = actions()
+        self.assertFalse(paused['action'])
+        self.assertEqual(paused['reminder_wait'], 'hold')
+        self.assertEqual(paused['reminder_available_from'], until.isoformat())
+        with patch('core.invoice_balance.today', return_value=until):
+            self.assertTrue(actions()['action'])
+            self.assertIsNone(actions()['reminder_wait'])
+
     def test_recorded_payments_withdraw_queued_reminders_before_delivery(self):
         self.enable_mailbox()
         invoice_id = self.create()

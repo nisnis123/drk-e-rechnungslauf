@@ -37,7 +37,7 @@ export function correctionEvidence(event: CorrectionEvent): WorkflowEvidence[] {
 const titles: Record<string,string> = {
   BUDGET_APPROVAL:'Rechnung freigeben', LEAD_APPROVAL:'Leitungsfreigabe erteilen',
   SENT2CUSTOMER:'Rechnung versenden', REMINDER_1_SENT:'Erste Erinnerung versenden',
-  REMINDER_2_SENT:'Zweite Erinnerung versenden', DUNNING:'Mahnverfahren dokumentieren',
+  REMINDER_2_SENT:'Zweite Zahlungserinnerung versenden', DUNNING:'Mahnverfahren dokumentieren',
   DECLINED:'Rechnung abgelehnt', CANCELLED:'Workflow abgebrochen', PROCESS_CLOSED:'Zahlungseingang bestätigen',
 };
 const defaultDescriptions: Record<string,string[]> = {

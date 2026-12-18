@@ -188,6 +188,9 @@ class PaymentMethodChange(BaseModel):
 
 
 class AllowedActions(BaseModel):
+    # A temporary hold differs from not being assigned the reminder step.
+    reminder_wait: Literal['delivery', 'outbox', 'hold'] | None = None
+    reminder_available_from: date | None = None
     payment_method_target: Literal['transfer', 'direct_debit'] | None = None
     transfer_restored: bool = False
     discount_options: list[dict] = Field(default_factory=list)

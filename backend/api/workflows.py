@@ -25,7 +25,7 @@ from workflows.labels import action_label
 from core.access import roles_for
 from core.invoice_duplicates import require_cleared
 from core import budget_distribution as distribution
-from core.invoice_balance import balance, finalize_legacy_payment, reminder_balance, REMINDERS
+from core.invoice_balance import balance, finalize_legacy_payment, reminder_balance, reminder_pause_until, REMINDERS
 
 from workflows.workflow_executor import WorkflowExecutor # Prüfe diesen Importpfad!
 
@@ -252,9 +252,12 @@ def check_action_required(
     )
 
     allowed_actions.paid = invoice.is_outgoing and temp_validator.is_treasurer() and payment_permission(db, invoice, user_id)[0]
-    if db.query(MailOutbox).filter(
+    pending_mail = db.query(MailOutbox.purpose, MailOutbox.state).filter(
         MailOutbox.invoice_id == invoice.id, MailOutbox.state.notin_(["sent", "cancelled"])
-    ).first():
+    ).first()
+    if pending_mail:
+        if next_step and next_step.step_id == 'REMINDER_2_SENT' and pending_mail.purpose == 'REMINDER_1_SENT':
+            allowed_actions.reminder_wait = 'delivery' if pending_mail.state in {'queued', 'sending'} else 'outbox'
         allowed_actions.action = allowed_actions.decline = allowed_actions.paid = False
         allowed_actions.permission_reason = "Der Versand ist noch nicht bestätigt. Bitte den Postausgang prüfen."
     if next_step and next_step.step_id in REMINDERS | {'DUNNING'}:
@@ -263,6 +266,10 @@ def check_action_required(
         except HTTPException as exc:
             allowed_actions.action = False
             allowed_actions.permission_reason = exc.detail
+            if next_step.step_id == 'REMINDER_2_SENT':
+                allowed_actions.reminder_wait = allowed_actions.reminder_wait or 'hold'
+                if not (invoice.return_review or {}).get('pending'):
+                    allowed_actions.reminder_available_from = reminder_pause_until(invoice)
 
     # 3. Zusätzliche Prüfungen für spezielle Fälle
     # Rechnung ist bereits bezahlt - keine weiteren Aktionen möglich

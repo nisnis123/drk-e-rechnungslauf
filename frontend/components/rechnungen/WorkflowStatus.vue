@@ -140,15 +140,18 @@
             </div>
           </li>
           <li v-else-if="row.step" class="workflow-step" :data-state="stepState(row.step)" :class="{ 'budget-exception-step':row.step.budget_control && isCurrentStep(row.step), 'budget-rejected-step':row.step.rejected }" :aria-current="isCurrentStep(row.step) ? 'step' : undefined">
-            <span class="workflow-step-icon" aria-hidden="true"><AppIcon v-if="stepState(row.step) === 'rejected' || stepState(row.step) === 'cancelled'" name="close" /><AppIcon v-else-if="row.step.completed" name="check" /><AppIcon v-else-if="row.step.budget_control" name="lock" /><AppIcon v-else-if="isCurrentStep(row.step)" name="arrow" /><template v-else>{{ row.step.step_position }}</template></span>
+            <span class="workflow-step-icon" aria-hidden="true"><AppIcon v-if="stepState(row.step) === 'rejected' || stepState(row.step) === 'cancelled'" name="close" /><AppIcon v-else-if="row.step.completed" name="check" /><AppIcon v-else-if="row.step.budget_control" name="lock" /><AppIcon v-else-if="isCurrentStep(row.step)" name="arrow" /><template v-else>{{ row.position }}</template></span>
             <div class="workflow-step-main">
-              <div class="workflow-step-heading"><h4 :title="reviewingPayment(row.step) || row.step.statement_closure ? undefined : row.step.description">{{ stepTitle(row.step) }}</h4><span class="workflow-step-status">{{ stateLabel(row.step) }}</span></div>
+              <div class="workflow-step-heading"><h4 :title="showPayment(row.step) || reviewingPayment(row.step) || row.step.statement_closure ? undefined : row.step.description">{{ stepTitle(row.step) }}</h4><span class="workflow-step-status">{{ stateLabel(row.step) }}</span></div>
               <p class="workflow-responsibility">{{ automaticClose(row.step) ? 'System' : workflowRole(row.step) }}</p>
-              <p v-if="!reviewingPayment(row.step) && !row.step.statement_closure && workflowDetail(row.step) && !(supplierCredit && ['MARK_AS_PAID','PAID'].includes(row.step.step_id))" class="workflow-step-detail">{{ workflowDetail(row.step) }}</p>
+              <p v-if="!showPayment(row.step) && !reviewingPayment(row.step) && !row.step.statement_closure && workflowDetail(row.step) && !(supplierCredit && ['MARK_AS_PAID','PAID'].includes(row.step.step_id))" class="workflow-step-detail">{{ workflowDetail(row.step) }}</p>
               <WorkflowStepEvidence :entries="evidence(row.step)" />
               <p v-if="isCurrentStep(row.step) && !row.step.budget_control && actionCopy(row.step)" class="workflow-action-copy">{{ actionCopy(row.step) }}</p>
               <template v-if="isCurrentStep(row.step) && !row.step.budget_control">
-                <p v-if="blockedActionReason && !reviewingPayment(row.step)" class="workflow-action-notice" role="status"><AppIcon name="clock" />{{ blockedHint }}</p>
+                <p v-if="secondReminderNotice" class="workflow-action-notice reminder-notice" role="status">
+                  <AppIcon name="info" /><span>{{ secondReminderNotice }}</span>
+                </p>
+                <p v-else-if="blockedActionReason && !reviewingPayment(row.step)" class="workflow-action-notice" role="status"><AppIcon name="clock" />{{ blockedHint }}</p>
                 <RechnungenInvoiceSettlementForm
                   v-if="creditPayment && corrections?.can_record_payment && !budgetControlError && !closed && !duplicateBlocked"
                   :key="invoiceId + ':' + version + ':' + corrections.balance.outstanding"
@@ -271,7 +274,7 @@ import HelpHint from '../HelpHint.vue';
 import { workflowTitle, workflowRole, workflowDetail, workflowStepState, workflowStateLabel, workflowActionCopy, workflowEvidence, workflowHelp, correctionEvidence, remainderActionLabel } from '~/utils/workflowPresentation';
 
 import { ref, reactive, onMounted, onBeforeUnmount, computed, watch, useId } from "vue";
-import { berlinDay, paymentDateError } from '~/utils/paymentDates';
+import { berlinDay, firstReminderInView, observeBerlinDay, paymentDateError } from '~/utils/paymentDates';
 import { projectBudgetWorkflow, type DisplayWorkflowStep } from '~/utils/budgetWorkflow';
 import type { InvoiceBudgetControl } from '~/types/budgetMonitoring';
 import type { CorrectionEvent, InvoiceCorrections, ReturnTask } from '~/types/invoiceCorrection';
@@ -366,6 +369,7 @@ const props = defineProps<{
   invoiceId: string;
   invoiceNumber: string;
   documentDate?: string;
+  dueDate?: string | null;
   budgetStartDate?: string;
   customerName?: string | null;
   draft?: boolean;
@@ -477,22 +481,7 @@ async function loadCorrections() {
 }
 
 // Enhanced state for better UX
-const nextStepInfo = ref({
-  permissionReason: "",
-  canExecute: false,
-  canDecline: false,
-  canComplete: false,
-  canReturn: false,
-  canCancel: false,
-  cancelled: false,
-  cancellationMode: '',
-  cancellationNumber: '',
-  cancellationDeliveryState: '',
-  nextStepLabel: "Nächsten Schritt ausführen",
-  declineLabel: "Workflow abbrechen",
-  completeLabel: "Als abgeschlossen markieren",
-  isOutgoing: false,
-});
+const nextStepInfo = ref(describeNextStep([], { action:false, decline:false }));
 
 // Notification
 const notification = ref({
@@ -708,14 +697,39 @@ const secondaryButtonActions = computed(() => {
   return actions;
 });
 
+// Keep the signed step and its actions intact. Only the timeline changes while waiting for payment.
+const pendingFirstReminder = computed(() => props.outgoing && !props.closed
+  ? workflowSteps.value.find(step => step.step_id === 'REMINDER_1_SENT' && !step.completed) : undefined);
+const firstDeliveryPending = computed(() => ['delivery','outbox'].includes(nextStepInfo.value.reminderWait || ''));
+const waitingForSecond = computed(() => props.outgoing && isSecondReminderStep.value && !nextStepInfo.value.canExecute &&
+  !!(nextStepInfo.value.reminderWait || canRecordPayment.value || nextStepInfo.value.canComplete || reminderPause.value || waiverPending.value));
+const secondReminderNotice = computed(() => {
+  if (!waitingForSecond.value) return '';
+  const info = nextStepInfo.value;
+  if (info.reminderWait === 'delivery') return 'Die zweite Zahlungserinnerung ist möglich, sobald der Mailserver den Versand der ersten bestätigt hat.';
+  if (info.reminderWait === 'outbox') return 'Der Versand der ersten Erinnerung ist ungeklärt. Bitte zuerst den Versand im Postausgang klären.';
+  if (corrections.value?.return_review?.pending) return 'Die zweite Zahlungserinnerung ist erst nach Klärung der Rückbuchung möglich.';
+  if (waiverPending.value) return 'Die zweite Zahlungserinnerung ist bis zur Entscheidung über den Restbetrag gesperrt.';
+  const date = info.reminderAvailableFrom || reminderPause.value;
+  if (date) return 'Die zweite Zahlungserinnerung kann ab dem ' + invoiceDate(date) + ' versendet werden.';
+  return info.permissionReason || 'Die zweite Zahlungserinnerung ist derzeit gesperrt.';
+});
+const paymentInFocus = computed(() => waitingForSecond.value || (pendingFirstReminder.value &&
+  (!isAwaitingPaymentStep.value || !firstReminderInView(props.dueDate, todayBerlin.value))));
+const showPayment = (step: DisplayWorkflowStep) => paymentInFocus.value &&
+  step === (waitingForSecond.value ? currentStep.value : pendingFirstReminder.value);
+
 const visibleWorkflowSteps = computed(() => {
   if (workflowSteps.value.length === 0) return [];
   if (props.closed) return workflowSteps.value.filter(step => step.completed);
-
-  return workflowSteps.value;
+  return workflowSteps.value.filter(step => {
+    if (step.completed) return true;
+    if (pendingFirstReminder.value && ['REMINDER_2_SENT','DUNNING'].includes(step.step_id)) return false;
+    return !paymentInFocus.value || step.step_id !== 'PROCESS_CLOSED';
+  });
 });
 
-type TimelineRow = { key: string; when: string; step?: DisplayWorkflowStep; event?: CorrectionEvent; failure?: DeliveryFailure };
+type TimelineRow = { key: string; when: string; position?: number; step?: DisplayWorkflowStep; event?: CorrectionEvent; failure?: DeliveryFailure };
 function instantKey(value: string) {
   const stamp = new Date(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : value + 'Z');
   return Number.isNaN(stamp.getTime()) ? '' : berlinDay(stamp) + '|' + stamp.toISOString();
@@ -725,7 +739,8 @@ function eventKey(event: CorrectionEvent) {
   return event.recorded_at ? instantKey(event.recorded_at) : event.date + '|~';
 }
 const timeline = computed(() => {
-  const steps: TimelineRow[] = visibleWorkflowSteps.value.map(step => ({
+  const steps: TimelineRow[] = visibleWorkflowSteps.value.map((step, index) => ({
+    position: pendingFirstReminder.value ? index + 1 : step.step_position,
     key: step.step_id + ':' + step.step_position, when: step.completed_at ? instantKey(step.completed_at) : '', step,
   }));
   const events = corrections.value?.timeline || [];
@@ -778,15 +793,18 @@ const bankStepCount = computed(() => corrections.value?.timeline?.filter(event =
 const progressLabel = computed(() => nextStepInfo.value.cancelled ? 'Beendet' : hasRejection.value ? 'Abgelehnt' :
   props.closed && !isWorkflowCompleted.value ? 'Abgeschlossen' : `${visibleWorkflowSteps.value.filter(step => step.completed).length + bankStepCount.value} / ${visibleWorkflowSteps.value.length + bankStepCount.value}`);
 const stepState = (step:DisplayWorkflowStep) => workflowStepState(step,isCurrentStep(step));
-const pausedReminder = (step:DisplayWorkflowStep) => props.outgoing && (corrections.value?.return_review?.pending || reminderPause.value)
+const pausedReminder = (step:DisplayWorkflowStep) => props.outgoing && !showPayment(step) && (corrections.value?.return_review?.pending || reminderPause.value)
   && ['REMINDER_1_SENT','REMINDER_2_SENT','DUNNING'].includes(step.step_id);
-const stateLabel = (step:DisplayWorkflowStep) =>
+const pendingFirstDelivery = (step:DisplayWorkflowStep) => firstDeliveryPending.value && step.step_id === 'REMINDER_1_SENT';
+const stateLabel = (step:DisplayWorkflowStep) => pendingFirstDelivery(step) ? 'Versand offen' :
   (waiverPending.value || pausedReminder(step)) && isCurrentStep(step) ? 'Pausiert' :
+  showPayment(step) && !isCurrentStep(step) ? 'Ausstehend' :
   props.awaitingDelivery && step.step_id === 'SENT2CUSTOMER' ? 'Vorgemerkt' : workflowStateLabel(step,isCurrentStep(step));
 const reviewingPayment = (step:DisplayWorkflowStep) => step.step_id === 'MARK_AS_PAID' && !step.completed && !!corrections.value?.bank_review;
 const automaticClose = (step:DisplayWorkflowStep) => reviewingPayment(step) && !Number(corrections.value?.balance.outstanding)
   && !corrections.value?.bank_review?.independent && !isCurrentStep(step);
 const stepTitle = (step:DisplayWorkflowStep) =>
+  showPayment(step) ? 'Zahlungseingang bestätigen' :
   bankStepCount.value && step.completed && step.step_id === 'BUDGET_APPROVAL' ? 'Rechnung freigegeben' :
   bankStepCount.value && step.completed && step.step_id === 'LEAD_APPROVAL' ? 'Leitungsfreigabe erteilt' :
   automaticClose(step) ? 'Automatischer Abschluss nach Freigabe' :
@@ -795,11 +813,13 @@ const stepTitle = (step:DisplayWorkflowStep) =>
   props.supplierCredit && step.step_id === 'BUDGET_APPROVAL' ? 'Gutschrift freigeben' :
   props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? 'Ausgleich durch die Kasse' : workflowTitle(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
 const actionCopy = (step:DisplayWorkflowStep) => pausedReminder(step) || waiverPending.value || reviewingPayment(step) ? '' :
+  waitingForSecond.value ? '' :
+  showPayment(step) ? 'Zahlungseingang im Konto prüfen und bestätigen.' :
   corrections.value?.bank_review && step.step_id === 'LEAD_APPROVAL' ? 'Bitte die Rechnung und den erfassten Zahlungsausgang als Leitung prüfen und freigeben.' :
   props.supplierCredit && ['PAID', 'MARK_AS_PAID'].includes(step.step_id) ? '' : workflowDetail(step) && props.paymentMethod !== 'direct_debit' ? '' : workflowActionCopy(step,nextStepInfo.value.isOutgoing,props.paymentMethod === 'direct_debit');
 const evidence = (step:DisplayWorkflowStep) => {
   const entries = workflowEvidence(step,props.budgetControl);
-  return (props.awaitingDelivery || deliveryFailures.value.length > 0) && step.step_id === 'SENT2CUSTOMER'
+  return pendingFirstDelivery(step) || ((props.awaitingDelivery || deliveryFailures.value.length > 0) && step.step_id === 'SENT2CUSTOMER')
     ? entries.map(entry => ({ ...entry, label:'Versand beauftragt' })) : entries;
 };
 const blockedHint = computed(() => /^Keine der verknüpften|^Keine Berechtigung/.test(blockedActionReason.value || '')
@@ -819,24 +839,32 @@ const closeSecondaryActions = () => {
   showSecondaryActions.value = false;
 };
 
-// Check for server acknowledgement of either an initial or repeat delivery.
+// A queued reminder advances the signed step before the mail server acknowledges it.
 let deliveryPoll: ReturnType<typeof setTimeout> | undefined;
+let checkingDelivery = false;
+function waitingForDelivery() {
+  return props.awaitingDelivery || openFailure.value?.retry_id || nextStepInfo.value.reminderWait === 'delivery';
+}
 async function checkDelivery(remaining = 6) {
-  if (disposed || (!props.awaitingDelivery && !openFailure.value?.retry_id)) return;
-  if (!activeAction.value) {
-    try {
+  if (disposed || checkingDelivery || (!waitingForDelivery() && !waitingForSecond.value)) return;
+  checkingDelivery = true;
+  try {
+    if (!activeAction.value && !mailOpen.value && !document.hidden) {
       const actions = await workflowService.checkActionRequired(props.invoiceId);
-      if (disposed) return;
-      if (!activeAction.value) {
-        if (actions.invoice_version && actions.invoice_version !== props.version) {
-          emit('status-changed');
-          return;
-        }
-        nextStepInfo.value = describeNextStep(nativeSteps.value, actions);
+      if (disposed || activeAction.value || mailOpen.value) return;
+      if (actions.invoice_version && actions.invoice_version !== props.version) {
+        emit('status-changed');
+        return;
       }
-    } catch { /* Keep the last known state until the next check. */ }
+      const previous = nextStepInfo.value;
+      nextStepInfo.value = describeNextStep(nativeSteps.value, actions);
+      if (previous.reminderWait !== nextStepInfo.value.reminderWait) await loadCorrections();
+    }
+  } catch { /* Keep the last known state until the next check. */ }
+  finally { checkingDelivery = false; }
+  if (remaining > 1 && !disposed && waitingForDelivery()) {
+    deliveryPoll = setTimeout(() => checkDelivery(remaining - 1), 5000);
   }
-  if (remaining > 1 && !disposed) deliveryPoll = setTimeout(() => checkDelivery(remaining - 1), 5000);
 }
 
 const loadWorkflowData = async () => {
@@ -859,11 +887,15 @@ const loadWorkflowData = async () => {
     transferRestored.value = !!actionRequiredResponse.transfer_restored;
     discountOptions.value = actionRequiredResponse.discount_options || [];
     discountIndex.value = null;
-    if (openFailure.value?.retry_id) {
+    nextStepInfo.value = describeNextStep(steps, actionRequiredResponse);
+    if (isSecondReminderStep.value && actionRequiredResponse.invoice_version && actionRequiredResponse.invoice_version > props.version) {
+      emit('status-changed');
+      return;
+    }
+    if (waitingForDelivery()) {
       clearTimeout(deliveryPoll);
       deliveryPoll = setTimeout(checkDelivery, 2500);
     }
-    nextStepInfo.value = describeNextStep(steps, actionRequiredResponse);
 
   } catch (e) {
     error.value =
@@ -939,14 +971,19 @@ const handleDeclineWorkflow = async () => {
   }
 };
 
+let stopDayObserver: (() => void) | undefined;
 onMounted(() => {
+  if (typeof window !== 'undefined') stopDayObserver = observeBerlinDay(day => {
+    todayBerlin.value = day;
+    if (waitingForSecond.value || waitingForDelivery()) void checkDelivery(1);
+  });
   document.addEventListener('pointerdown', menuPointerDown, true);
   document.addEventListener('focusin', menuFocusIn);
   if (props.awaitingBudget) return;
-  if (props.awaitingDelivery) deliveryPoll = setTimeout(checkDelivery, 2500);
   return loadWorkflowData();
 });
 onBeforeUnmount(() => {
+  stopDayObserver?.();
   disposed = true;
   clearTimeout(deliveryPoll);
   clearTimeout(correctionPoll);
@@ -966,6 +1003,7 @@ onBeforeUnmount(() => {
 .discount-choice small { display:block; font-size:12px; color:var(--muted); }
 .discount-choice label.expired { color:var(--muted); cursor:default; }
 .discount-choice p { margin:2px 0; color:var(--success-text); }
+.workflow-action-notice.reminder-notice{background:var(--info-bg);color:var(--info-text);padding:10px 12px;border-radius:8px}
 .delivery-issue {font-size:13px;line-height:1.55}
 .delivery-reason {margin:10px 0 6px;white-space:pre-wrap}
 .delivery-result {margin:12px 0 0;color:var(--success-text);font-weight:600}

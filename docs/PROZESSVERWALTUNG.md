@@ -47,6 +47,14 @@ Bei der Umstellung korrigiert das System offene Skontorechnungen mit irrtümlich
 
 Unter **Zahlung erfassen** trägst du den tatsächlich eingegangenen Betrag ein. Bei einer Teilzahlung bleibt der Rest offen, ein bestätigter Mehrbetrag erscheint als Guthaben. Unter **Korrekturen und Rückzahlungen → Kasse** kannst du eine Rückzahlung mit Datum und Nachweis bestätigen oder das Guthaben mit einer offenen Rechnung derselben Partei in derselben Währung verrechnen. Die Überweisung selbst erfolgt außerhalb der App.
 
+### Zahlungseingang und Erinnerungen bei Ausgangsrechnungen
+
+Nach dem Versand steht **Zahlungseingang bestätigen** im Vordergrund. Drei Kalendertage vor Fälligkeit wechselt die Anzeige zu **Erste Erinnerung versenden**. Du kannst in beiden Phasen **Zahlung erfassen** oder über **Weitere Optionen** selbst eine Erinnerung versenden. Nach der ersten regulären Erinnerung wird auch **Mahnverfahren dokumentieren** sichtbar.
+
+Solange die zweite Erinnerung gesperrt ist, steht **Zahlungseingang bestätigen** im Vordergrund. Ein Hinweis nennt bei einer Mahnpause den ersten möglichen Versandtag. Steht die Bestätigung des ersten Versands durch den Mailserver noch aus, zeigt die Ansicht diese Bedingung an. Sobald der Versand möglich ist, wechselt die Anzeige automatisch zu **Zweite Zahlungserinnerung versenden**. Den Versand löst du weiterhin selbst über **Weitere Optionen** aus.
+
+Ist die Rechnung am 15. Januar fällig, wechselt die Anzeige am 12. Januar. Ist am 16. Januar noch ein Betrag offen, erscheint die Aufgabe in der Kassenmail um 17 Uhr deutscher Zeit. Eine Mahnpause verschiebt die Aufgabe. Die App verschickt keine automatische Zahlungserinnerung an den Kunden.
+
 ### Skonto und Restverzicht bei Ausgangsrechnungen
 
 Unter **Administration → Rechnungsprozesse → Verzicht auf Restbeträge** legt die Administration die Kassengrenze je EUR-Rechnung fest. Sie beträgt standardmäßig **50,00 EUR**. Dieser Wert gilt auch für bestehende Prozessversionen ohne eigenes Feld. Änderungen wirken nach der Signatur auf neue Rechnungen. Bei 0,00 EUR braucht jeder Verzicht eine Leitungsfreigabe.

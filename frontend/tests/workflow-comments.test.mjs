@@ -82,22 +82,39 @@ const returnDecision = component('../components/rechnungen/ReturnDecision.vue', 
   return require(name);
 }, { ref:vue.ref, computed:vue.computed, useId:vue.useId });
 
-async function renderProcess(actions, props = {}, steps = [step], corrections) {
+const workflowActions = component('../components/rechnungen/WorkflowActions.vue');
+
+async function renderProcess(actions, props = {}, steps = [step], corrections, { today, openMenu, refreshActions } = {}) {
+  const scheduled = [];
   const componentFile = '../components/rechnungen/WorkflowStatus.vue';
   const view = component(componentFile, name => {
-    if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => { callback(); await new Promise(setImmediate); }) };
+    if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => { callback();
+      await new Promise(setImmediate);
+      if (refreshActions) {
+        actions = refreshActions;
+        assert.equal(scheduled.length, 1);
+        await scheduled[0]();
+      }
+    }) };
     if (name === '~/services/workflowService') return { ...serviceModule, useWorkflowService:() => ({
       getWorkflowsForInvoice:async () => steps.map(item => ({...item})), checkActionRequired:async () => actions, getCurrentAction:async () => 'Freigeben',
     }) };
     if (name === '~/utils/budgetWorkflow') return budgetWorkflow;
-    if (name === '~/utils/paymentDates') return paymentDates;
+    if (name === '~/utils/paymentDates') return today
+      ? { ...paymentDates, berlinDay:date => date ? paymentDates.berlinDay(date) : today } : paymentDates;
+    if (openMenu && name.endsWith('WorkflowActions.vue')) return {
+      __esModule:true, default:props => vue.h(workflowActions, {...props, open:true}),
+    };
     if (name === '~/utils/workflowPresentation') return presentation;
     if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
     if (name.endsWith('ActionCommentField.vue')) return { __esModule:true, default:commentField };
     if (name.endsWith('WorkflowStepEvidence.vue')) return { __esModule:true, default:stepEvidence };
     if (name.endsWith('.vue')) return { __esModule:true, default:{ render:() => vue.h('div') } };
     return require(name);
-  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:() => 0, $fetch:async () => corrections });
+  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:(fn, delay) => {
+    if (delay === 2500) scheduled.push(fn);
+    return 0;
+  }, $fetch:async () => corrections });
   const app = vue.createSSRApp(view, { invoiceId:'7', invoiceNumber:'TEST', version:1, currency:'EUR', outgoing:false, ...props });
   app.component('AppIcon', { render:() => vue.h('svg') });
   app.component('RechnungenReturnDecision', returnDecision);
@@ -107,6 +124,85 @@ async function renderProcess(actions, props = {}, steps = [step], corrections) {
   }
   return renderToString(app);
 }
+function outgoingTimeline(today, { dueDate = '2027-01-02T00:00:00', reminded = false, pause, wait, closed = false, refreshActions, onStatusChanged } = {}) {
+  const steps = ['SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT', 'DUNNING', 'PROCESS_CLOSED']
+    .map((id, index) => ({...step, step_id:id, step_position:index + 1, responsible:'Kasse',
+      completed:index === 0 || (index === 1 && reminded) || (index === 4 && closed),
+      description:index === 1 ? 'Rechnung versandt; Zahlung noch offen' : ''}));
+  return renderProcess({ is_outgoing:true, action:!wait && !pause && !closed, paid:!wait && !closed,
+    reminder_wait:wait, reminder_available_from:pause }, { outgoing:true, dueDate, closed, onStatusChanged }, steps, {
+    can_record_payment:!closed, balance:{tracked:true,outstanding:closed ? '0' : '119.00',refundable:'0'},
+    timeline:[], credits:[], return_review:pause ? {pending:false, pause_until:pause, tasks:[], allowed:[], day:'2026-12-28', fee:'0'} : null,
+  }, { today, openMenu:true, refreshActions });
+}
+
+test('payment comes first until three calendar days before the deadline, with the same menu', async () => {
+  for (const [today, expected] of [['2026-12-29', 'Zahlungseingang bestätigen'],
+    ['2026-12-30', 'Erste Erinnerung versenden'], ['2027-01-02', 'Erste Erinnerung versenden'],
+    ['2027-01-03', 'Erste Erinnerung versenden']]) {
+    const html = await outgoingTimeline(today);
+    assert.equal(html.match(/aria-current="step".*?<h4[^>]*>(.*?)<\/h4>/s)?.[1], expected, today);
+    assert.equal((html.match(/>Zahlungseingang bestätigen<\/h4>/g) || []).length, 1);
+    assert.doesNotMatch(html, /Zweite Zahlungserinnerung versenden|Mahnverfahren dokumentieren/);
+    assert.match(html, /Zahlung erfassen.*Weitere Optionen.*Zahlungserinnerung anderweitig versenden.*1\. Erinnerung senden/s);
+    if (today === '2026-12-29') {
+      assert.match(html, /1 \/ 2/);
+      assert.doesNotMatch(html, /Erste Erinnerung versenden/);
+    } else {
+      assert.match(html, /1 \/ 3/);
+    }
+  }
+});
+
+test('first customer reminder restores later steps even when sent early, closed cases stay closed', async () => {
+  const html = await outgoingTimeline('2026-12-29', {reminded:true});
+  assert.match(html, /2 \/ 5/);
+  assert.match(html, /Erste Erinnerung versenden.*aria-current="step".*Zweite Zahlungserinnerung versenden.*2\. Erinnerung senden.*Mahnverfahren dokumentieren.*Zahlungseingang bestätigen/s);
+  assert.doesNotMatch(html, /1\. Erinnerung senden/);
+  const closed = await outgoingTimeline('2026-12-29', {closed:true});
+  assert.doesNotMatch(closed, /aria-current="step"|Erinnerung versenden|Mahnverfahren dokumentieren|Zahlung erfassen/);
+});
+
+test('blocked second reminders focus payment once and show the actual release condition', async () => {
+  for (const [options, notice] of [
+    [{wait:'delivery'}, /Versand offen.*Mailserver den Versand der ersten bestätigt/s],
+    [{wait:'outbox'}, /im Postausgang klären/],
+    [{wait:'hold',pause:'2027-01-05'}, /ab dem 05\.01\.2027/],
+  ]) {
+    const html = await outgoingTimeline('2027-01-04', {reminded:true, ...options});
+    assert.match(html, /2 \/ 4/);
+    assert.match(html, /aria-current="step".*?<h4[^>]*>Zahlungseingang bestätigen<.*Aktuell.*reminder-notice.*name="info".*Zahlung erfassen/s);
+    assert.equal((html.match(/>Zahlungseingang bestätigen<\/h4>/g) || []).length, 1);
+    assert.match(html, notice);
+    assert.doesNotMatch(html, /Zweite Zahlungserinnerung versenden|2\. Erinnerung senden|weitere Erinnerung versenden|anderweitig versenden/);
+  }
+});
+
+test('delivery acknowledgement unlocks the second reminder automatically and reloads a changed invoice version', async () => {
+  const refreshActions = {is_outgoing:true, action:true, paid:true, invoice_version:1};
+  const html = await outgoingTimeline('2026-12-29', {reminded:true, wait:'delivery', refreshActions});
+  assert.match(html, /aria-current="step".*?<h4[^>]*>Zweite Zahlungserinnerung versenden<.*2\. Erinnerung senden/s);
+  assert.doesNotMatch(html, /reminder-notice|Versand offen/);
+  let reloads = 0;
+  await outgoingTimeline('2026-12-29', {reminded:true, wait:'delivery', refreshActions:{...refreshActions,invoice_version:2},
+    onStatusChanged:() => { reloads++; }});
+  assert.equal(reloads, 1);
+});
+
+test('missing due dates and reminder pauses preserve payment recording, Berlin calendar includes DST', async () => {
+  const missing = await outgoingTimeline('2027-01-15', {dueDate:null});
+  assert.match(missing, /Zahlungseingang bestätigen/);
+  assert.doesNotMatch(missing, /Erste Erinnerung versenden/);
+  const pause = '2027-01-05';
+  const early = await outgoingTimeline('2026-12-29', {pause});
+  assert.match(early, /Zahlungseingang bestätigen.*Aktuell.*Zahlung erfassen/s);
+  const paused = await outgoingTimeline('2027-01-02', {pause});
+  assert.match(paused, /Erste Erinnerung versenden.*Pausiert.*Zahlung erfassen/s);
+  assert.doesNotMatch(paused, /1\. Erinnerung senden/);
+  assert.equal(paymentDates.firstReminderInView('2026-10-27', paymentDates.berlinDay(new Date('2026-10-23T21:59:59Z'))), false);
+  assert.equal(paymentDates.firstReminderInView('2026-10-27', paymentDates.berlinDay(new Date('2026-10-23T22:00:00Z'))), true);
+});
+
 test('outgoing return decisions replace free text tasks, require a fee choice and respect read-only access', async () => {
   const view = (review, outstanding = '154.70') => renderProcess({ is_outgoing:true }, {outgoing:true},
     [{...step,step_id:'REMINDER_1_SENT'}], {

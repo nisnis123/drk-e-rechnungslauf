@@ -11,11 +11,12 @@ import {
   type ColumnFiltersState,
   type SortingState,
 } from "@tanstack/vue-table";
-import { ref, onMounted, computed, watch, h } from "vue";
+import { ref, onMounted, onBeforeUnmount, computed, watch, h } from "vue";
 import type { Invoice } from "./types";
 import InvoiceStatusIndicator from './InvoiceStatusIndicator.vue';
 import { formatDate } from "./utils";
 import { invoiceMoney } from '~/utils/invoiceDisplay';
+import { berlinDay, firstReminderInView, observeBerlinDay } from '~/utils/paymentDates';
 import { useInvoiceService } from "../../services/invoiceService";
 import {
   useWorkflowService,
@@ -56,9 +57,11 @@ interface WorkflowState {
   actionRequired: boolean;
   currentAction?: string;
   isCompleted?: boolean;
+  waitingForReminder?: boolean;
 }
 
 const workflowStates = ref<Record<string, WorkflowState>>({});
+const todayBerlin = ref(berlinDay());
 
 // Caches for budget names
 const budgetNames = ref<Record<number, string>>({});
@@ -155,11 +158,22 @@ async function loadWorkflowStates(invoices: Invoice[]) {
         ? false
         : actionRequired.action;
 
+      const next = workflowSteps.find(step => !step.completed)?.step_id;
+      const deliveryIssue = actionRequired.delivery_failures?.some(failure => !failure.resolution);
+      const waitingForPayment = next === 'REMINDER_1_SENT' && !deliveryIssue;
+      const secondReminder = next === 'REMINDER_2_SENT' && !deliveryIssue;
+      const waitingForReminder = secondReminder && !finalActionRequired && !!actionRequired.reminder_wait;
       workflowStates.value[invoice.id] = {
         actionRequired: finalActionRequired,
-        currentAction: finalActionRequired
-          ? currentAction || undefined
-          : undefined,
+        waitingForReminder,
+        get currentAction() {
+          if (waitingForReminder || (secondReminder && !finalActionRequired && actionRequired.paid)) return 'Zahlungseingang bestätigen';
+          if (!finalActionRequired) return undefined;
+          if (secondReminder) return 'Zweite Zahlungserinnerung versenden';
+          if (!waitingForPayment) return currentAction || undefined;
+          return firstReminderInView(invoice.due_date, todayBerlin.value)
+            ? 'Erste Erinnerung versenden' : 'Zahlungseingang bestätigen';
+        },
         isCompleted: allStepsCompleted,
       };
     } catch {
@@ -333,7 +347,7 @@ const renderWorkflowStatus = (invoice: Invoice) => {
     );
   }
 
-  return h("span", { class: "text-mittelgrau text-xs" }, "Kein Workflow");
+  return h("span", { class: "text-mittelgrau text-xs" }, workflowState.currentAction || "Kein Workflow");
 };
 
 // Render actions (similar to RechnungseingangTabelle)
@@ -629,7 +643,14 @@ const table = useVueTable({
 });
 
 // ----- LIFECYCLE HOOKS -----
+let stopDayObserver: (() => void) | undefined;
 onMounted(() => {
+  stopDayObserver = observeBerlinDay(day => {
+    todayBerlin.value = day;
+    if (!document.hidden) {
+      void loadWorkflowStates(currentData.value.filter(invoice => workflowStates.value[invoice.id]?.waitingForReminder));
+    }
+  });
   checkIfMobile();
   window.addEventListener("resize", checkIfMobile);
 
@@ -638,6 +659,11 @@ onMounted(() => {
     totalPages.value = Math.max(1, Math.ceil(props.data.length / pageSize.value));
   }
   void loadInvoiceData();
+});
+
+onBeforeUnmount(() => {
+  stopDayObserver?.();
+  window.removeEventListener("resize", checkIfMobile);
 });
 
 watch(
