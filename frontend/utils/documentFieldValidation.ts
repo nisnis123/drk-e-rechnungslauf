@@ -11,6 +11,9 @@ export function documentLineIssues(lines: DocumentLine[]): InvoiceFieldIssue[] {
     const rate = numeric(line.umsatzsteuersatz);
     const discount = numeric(line.rabatt_betrag);
     if (quantity <= 0) issues.push({ position, field: 'menge', message: 'Die Menge muss größer als null sein.' });
+    if (['E', 'AE', 'K', 'G', 'O'].includes(line.steuerkategorie) && !line.steuerbefreiungsgrund?.trim()) {
+      issues.push({ position, field: 'steuerbefreiungsgrund', message: 'Bitte eine Begründung der Steuerbehandlung auswählen oder unter „Sonstiges“ eingeben.' });
+    }
     if (line.steuerkategorie === 'S' && (rate <= 0 || rate > 100)) {
       issues.push({ position, field: 'umsatzsteuersatz', message: 'Bitte einen Steuersatz über 0 bis einschließlich 100 % angeben.' });
     }

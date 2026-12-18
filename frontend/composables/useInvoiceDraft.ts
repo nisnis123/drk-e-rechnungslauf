@@ -102,8 +102,13 @@ export function useInvoiceDraft<T extends { form: Record<string, string> }>(opti
       const raw = await readDraft(key);
       if (!raw) return false;
       const draft = JSON.parse(raw) as StoredDraft<T>;
-      if (draft.schema !== 1 || !draft.state?.form || typeof draft.state.form !== 'object'
-        || Object.values(draft.state.form).some(value => typeof value !== 'string')) throw new Error('Ungültiger Entwurf');
+      const form = draft.state?.form;
+      // Older outgoing drafts used v-model on a number input for the discount period.
+      if (options.kind === 'outgoing' && typeof form?.skonto_tage === 'number') {
+        form.skonto_tage = String(form.skonto_tage);
+      }
+      if (draft.schema !== 1 || !form || typeof form !== 'object'
+        || Object.values(form).some(value => typeof value !== 'string')) throw new Error('Ungültiger Entwurf');
       options.restore(draft.state);
       restored.value = true;
       attachmentId = draft.attachmentId;

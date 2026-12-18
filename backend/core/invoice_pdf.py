@@ -409,7 +409,7 @@ def invoice_pdf(doc: InvoiceDocument, letterhead=None):
         elements += [KeepTogether([para("Offener Betrag der Originalrechnung · Stand zum Belegdatum", strong),
                                   account_table]), Spacer(1, 4 * mm)]
     tax_and_payment_notes = [para(note) for note in _tax_notes(doc)]
-    if terms := doc.terms:
+    if terms := doc.display_terms:
         tax_and_payment_notes.append(para(terms))
     if len(tax_and_payment_notes) > 1:
         elements.append(KeepTogether(tax_and_payment_notes))

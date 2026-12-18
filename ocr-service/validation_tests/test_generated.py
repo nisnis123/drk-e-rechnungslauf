@@ -42,6 +42,26 @@ class GeneratedInvoiceTests(unittest.TestCase):
                     self.assertIn(label, text)
                     self.assertNotIn(code, text)
 
+    def test_discount_is_readable_once_in_pdf_and_structured_in_both_xml_formats(self):
+        import subprocess
+        from core.invoice_pdf import invoice_pdf
+
+        net_terms = "Bitte überweisen Sie den Rechnungsbetrag innerhalb von 30 Tagen auf unser Vereinskonto."
+        discount = "Bei Zahlung innerhalb von 10 Tagen nach Rechnungsdatum können Sie 2 % Skonto abziehen."
+        for terms in (net_terms + "\n" + discount, net_terms, None):
+            with self.subTest(terms=terms):
+                doc = InvoiceDocument(**invoice_data(zahlungsbedingung_text=terms, skonto_prozent="2.00", skonto_tage=10))
+                raw = subprocess.check_output(["pdftotext", "-", "-"], input=invoice_pdf(doc))
+                text = " ".join(raw.decode().split())
+                self.assertEqual(text.count(discount), 1)
+                self.assertEqual(text.count("Mit Skonto überweisen Sie 116,62 €."), 1)
+                self.assertNotIn("#SKONTO#", text)
+                if terms:
+                    self.assertIn(net_terms, text)
+                for xml in (ubl(doc), cii(doc)):
+                    self.assertEqual(xml.count(b"#SKONTO#TAGE=10#PROZENT=2.00#"), 1)
+                    self.assertEqual(xml.count("Mit Skonto überweisen Sie 116,62 €.".encode()), 1)
+
     def test_pdf_groups_tax_reasons_before_payment_terms(self):
         import base64
         import json

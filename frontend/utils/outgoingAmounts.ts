@@ -36,6 +36,23 @@ export function standardPaymentTerms(days: number, manualInvoiceDate = false): s
   return `Bitte überweisen Sie den Rechnungsbetrag innerhalb von ${days} Tagen ${reference} unter Angabe der Rechnungsnummer.`;
 }
 
+export function discountPaymentTerms(rate: number, days: number): string {
+  if (!(rate > 0 && rate <= 100) || !Number.isInteger(days) || days < 1 || days > 365) return '';
+  const period = days === 1 ? '1 Tag' : `${days} Tagen`;
+  return `Bei Zahlung innerhalb von ${period} nach Rechnungsdatum können Sie ${String(rate).replace('.', ',')} % Skonto abziehen.`;
+}
+
+/** Round the deduction to cents first, just as the payment matching code does. */
+export function discountTransfer(gross: bigint, rate: string, prepaid: string, rounding: string, currency: string): string {
+  const basisPoints = scaled(rate, 2);
+  const adjustment = rounding.startsWith('-') ? -scaled(rounding.slice(1), 2) : scaled(rounding, 2);
+  const payable = gross - scaled(prepaid, 2) + adjustment;
+  if (payable <= 0n || adjustment < -99n || adjustment > 99n || basisPoints <= 0n || basisPoints > 10000n || !/^[A-Z]{3}$/.test(currency)) return '';
+  const transfer = payable - (payable * basisPoints + 5000n) / 10000n;
+  const amount = `${(transfer / 100n).toLocaleString('de-DE')},${String(transfer % 100n).padStart(2, '0')}`;
+  return `Mit Skonto überweisen Sie ${amount} ${currency === 'EUR' ? '€' : currency}.`;
+}
+
 export function isStandardPaymentTerms(text: string): boolean {
   const days = Number(/innerhalb von (\d+) Tagen/.exec(text)?.[1]);
   return Number.isInteger(days) && (text === standardPaymentTerms(days) || text === standardPaymentTerms(days, true));

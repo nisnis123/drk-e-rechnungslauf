@@ -13,9 +13,9 @@ import {
   type InvoiceTemplate,
 } from "~/services/outgoingDocument";
 import type { DocumentValidationReport } from "~/types/documentValidation";
-import { dueDate, isStandardPaymentTerms, MIN_PAYMENT_DAYS, paymentDaysError, standardPaymentTerms } from '~/utils/outgoingAmounts';
+import { discountPaymentTerms, discountTransfer, dueDate, isStandardPaymentTerms, MIN_PAYMENT_DAYS, paymentDaysError, standardPaymentTerms } from '~/utils/outgoingAmounts';
 import type { Choice } from '~/components/AutocompleteChoice.vue';
-import { documentBudgetAllocation, type DistributionLine } from '~/utils/budgetDistribution';
+import { cents, documentBudgetAllocation, documentGrossAmounts, type DistributionLine } from '~/utils/budgetDistribution';
 import { documentLineIssues } from '~/utils/documentFieldValidation';
 import { invoiceApiIssues, useInvoiceFormValidation, type InvoiceFieldIssue } from '~/composables/useInvoiceFormValidation';
 defineProps<{ showSelfBilling?: boolean }>();
@@ -66,16 +66,45 @@ const paymentDays = ref(30);
 const deadlineError = computed(() => paymentDaysError(paymentDays.value));
 const customPaymentTerms = ref(false);
 const paymentTermsInput = ref<HTMLTextAreaElement | null>(null);
+const decimalText = (value: string | number | undefined) => String(value ?? '').trim().replace(',', '.');
+const discountRate = computed(() => decimalText(form.skonto_prozent) || '0');
+const discountDays = computed(() => Number(discountRate.value) > 0 ? Number(form.skonto_tage) || null : null);
 const automaticPaymentTerms = computed(() => deadlineError.value ? '' : standardPaymentTerms(paymentDays.value, manualInvoiceDate.value));
+const automaticDiscount = computed(() => discountPaymentTerms(Number(discountRate.value), discountDays.value ?? 0));
+const transferTerms = computed(() => {
+  if (!automaticDiscount.value || lines.value.some(line => !String(line.menge ?? '').trim() || !String(line.einzelpreis_netto ?? '').trim())) return '';
+  try {
+    const gross = documentGrossAmounts(lines.value).reduce((sum, amount) => sum + cents(amount), 0n);
+    return discountTransfer(gross, discountRate.value, decimalText(form.vorausgezahlt),
+      decimalText(form.rundungsbetrag), form.waehrung || '');
+  } catch {
+    // Do not show a stale amount while a price or decimal input is incomplete.
+    return '';
+  }
+});
+const discountTerms = computed(() => {
+  const custom = customPaymentTerms.value ? form.zahlungsbedingung_text || '' : '';
+  return [/\bskonto/i.test(custom) ? '' : automaticDiscount.value,
+    custom.includes(transferTerms.value) ? '' : transferTerms.value].filter(Boolean).join('\n');
+});
+const documentTerms = computed(() => {
+  const base = customPaymentTerms.value ? form.zahlungsbedingung_text?.trim() : automaticPaymentTerms.value;
+  return [base, discountTerms.value].filter(Boolean).join('\n');
+});
 const paymentTerms = computed({
-  get: () => customPaymentTerms.value ? form.zahlungsbedingung_text || '' : automaticPaymentTerms.value,
+  get: () => customPaymentTerms.value ? form.zahlungsbedingung_text || '' : documentTerms.value,
   set: value => { form.zahlungsbedingung_text = value; },
 });
 
 function restorePaymentTerms(text: string, custom?: boolean) {
-  const trimmed = text.trim();
-  customPaymentTerms.value = custom ?? (!!trimmed && !isStandardPaymentTerms(trimmed));
-  form.zahlungsbedingung_text = customPaymentTerms.value ? text : '';
+  // Saved documents include the generated sentence. Keep it separate while editing.
+  const discount = automaticDiscount.value;
+  let base = discount ? text.replace(/(?:^|\n)Mit Skonto überweisen Sie [\d.]+,\d{2} (?:€|[A-Z]{3})\.$/, '') : text;
+  if (discount && (base === discount || base.endsWith('\n' + discount))) {
+    base = base.slice(0, -discount.length).trimEnd();
+  }
+  customPaymentTerms.value = custom ?? (!!base.trim() && !isStandardPaymentTerms(base.trim()));
+  form.zahlungsbedingung_text = customPaymentTerms.value ? base : '';
 }
 
 function changePaymentTermsMode(custom: boolean) {
@@ -157,6 +186,15 @@ const previewTrigger = ref<HTMLButtonElement>();
 const formElement = ref<HTMLFormElement | null>(null);
 const validation = useInvoiceFormValidation(formElement, () => {
   const issues = documentLineIssues(lines.value);
+  if (Number(discountRate.value) > 100) {
+    issues.push({ field: 'skonto_prozent', message: 'Bitte einen Skontosatz bis höchstens 100 % angeben.' });
+  }
+  if (Number(discountRate.value) > 0 && !discountDays.value) {
+    issues.push({ field: 'skonto_tage', message: 'Bitte die Skontofrist in Tagen angeben.' });
+  }
+  if (documentTerms.value.length > 500) {
+    issues.push({ field: 'zahlungsbedingung_text', message: 'Bitte die Zahlungsbedingungen auf höchstens 500 Zeichen inklusive Skonto kürzen.' });
+  }
   if (format.value === 'xrechnung' && !form.kunde_email?.trim() && !form.kunde_endpoint?.trim()) {
     issues.push({ field: 'kunde_email', message: 'Für XRechnung eine E-Mail oder elektronische Empfängeradresse angeben.' });
   }
@@ -196,21 +234,15 @@ const draft = useInvoiceDraft({
 async function discardDraft() {
   if (await draft.discard()) await navigateTo('/rechnungen/Rechnungsausgang');
 }
-const decimalText = (value: string | undefined) => (value || "").trim().replace(",", ".");
-const decimalFields = new Set([
-  "skonto_prozent",
-  "vorausgezahlt",
-  "rundungsbetrag",
-]);
+
 const document = computed(() => ({
   ...issuer.value?.profile,
-  ...Object.fromEntries(
-    Object.entries(form).map(([k, v]) => [
-      k,
-      (decimalFields.has(k) ? decimalText(v) : v.trim()) || null,
-    ]),
-  ),
-  zahlungsbedingung_text: paymentTerms.value.trim() || null,
+  ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, String(value ?? '').trim() || null])),
+  skonto_prozent: discountRate.value,
+  skonto_tage: discountDays.value,
+  vorausgezahlt: decimalText(form.vorausgezahlt) || '0',
+  rundungsbetrag: decimalText(form.rundungsbetrag) || '0',
+  zahlungsbedingung_text: documentTerms.value || null,
   lieferant_id: form.lieferant_id?.trim() || issuer.value?.profile?.lieferant_id || null,
   dokumenttyp: "380",
   zahlungsart: "58",
@@ -662,9 +694,10 @@ onMounted(async () => {
                 v-model="paymentTerms" name="zahlungsbedingung_text"
                 :readonly="!customPaymentTerms"
                 :placeholder="!customPaymentTerms ? 'Bitte oben eine gültige Zahlungsfrist eingeben.' : undefined"
-                rows="2"
+                :rows="discountTerms && !customPaymentTerms ? 4 : 2"
                 maxlength="500"
               />
+              <span v-if="customPaymentTerms && discountTerms" class="subtle discount-terms">{{ discountTerms }}</span>
             </label>
             <button
               v-if="!customPaymentTerms" type="button" class="secondary-button"
@@ -684,13 +717,12 @@ onMounted(async () => {
                   inputmode="decimal" pattern="[0-9]{1,3}([.,][0-9]{1,2})?" ></label
               ><label class="form-field"
                 >Skontofrist in Tagen<input
-                  v-model="form.skonto_tage" name="skonto_tage"
+                  :value="form.skonto_tage" name="skonto_tage"
                   type="number"
                   min="1"
                   max="365"
-                  :required="
-                    Number(decimalText(form.skonto_prozent)) > 0
-                  " ></label
+                  :required="Number(discountRate) > 0"
+                  @input="form.skonto_tage = ($event.target as HTMLInputElement).value" ></label
               ><label class="form-field"
                 >Bereits gezahlter Betrag<input
                   v-model="form.vorausgezahlt" name="vorausgezahlt"
@@ -808,6 +840,9 @@ onMounted(async () => {
 .payment-terms {
   display: grid;
   gap: 10px;
+}
+.discount-terms {
+  white-space: pre-line;
 }
 .payment-terms button {
   justify-self: start;
