@@ -52,7 +52,7 @@ sudo /opt/drk-rechnungen/rechnungen update
 | Zugang einrichten | [Anmeldung](docs/ANMELDUNG.md) · [Keycloak](docs/KEYCLOAK.md) · [Microsoft SCIM](docs/SCIM.md) · [Rollen](docs/BERECHTIGUNGEN.md) |
 | Verein einrichten | [Prozesse signieren](docs/PROZESSVERWALTUNG.md) · [Erscheinungsbild](docs/ERSCHEINUNGSBILD.md) · [Briefpapier](docs/PDF-BRIEFPAPIER.md) · [Aufbewahrung](docs/AUFBEWAHRUNG.md) |
 | Rechnungen bearbeiten | [Dokumente und Formate](docs/DOKUMENTVERARBEITUNG.md) · [Postfach](docs/POSTFACH.md) · [Anhänge](docs/POSTFACH-ANHAENGE.md) · [Adressbuch](docs/ADRESSBUCH.md) · [Lokale KI (experimentell)](docs/LOKALE-KI.md) |
-| Finanzen überblicken | [Dashboard](docs/DASHBOARD.md) · [Budgetbuchungen](docs/BUDGETBUCHUNGEN.md) · [Budgetampel](docs/BUDGETAMPEL.md) |
+| Finanzen überblicken | [Dashboard](docs/DASHBOARD.md) · [Bankimport](docs/BANKIMPORT.md) · [Budgetbuchungen](docs/BUDGETBUCHUNGEN.md) · [Budgetampel](docs/BUDGETAMPEL.md) |
 | Mitentwickeln | [Entwicklungsumgebung](docs/ENTWICKLUNG.md) · [Architektur](docs/ARCHITEKTUR.md) · [Releases](docs/RELEASES.md) · [Sicherheit](SECURITY.md) |
 
 ## Wer dahintersteht

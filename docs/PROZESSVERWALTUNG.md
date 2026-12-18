@@ -9,6 +9,18 @@
 
 Da eine signierte Version unveränderlich ist, legst du für Änderungen eine neue Version an. Laufende Rechnungen behalten ihre bisherige Version. Bei zulässigen Korrekturen wird der Pfad innerhalb dieser Version neu ermittelt. Frühere Freigaben bleiben im Verlauf erhalten.
 
+## Vollständige Zuordnung beim Bankimport
+
+Im aktuellen Standard kann ein Admin im Entwurf **Alle buchbaren Umsätze zuordnen** einschalten. Speichere und signiere die neue Version. Die aktive Regel gilt beim [Bankimport](BANKIMPORT.md#prüfliste-und-zuordnungspflicht) für das gewählte Konto, unabhängig von der Prozessversion der zugeordneten Rechnungen. Bereits erfasste und ausgeschlossene Umsätze sowie ausdrücklich bestätigte Dopplungen blockieren die Prüfung nicht. Standardmäßig kann die Kasse einzelne Umsätze offen lassen.
+
+## Zahlungsabschluss per Kontoauszug
+
+Im aktuellen Standard kann ein Admin im Entwurf **Abschluss durch Kontoauszug erlauben** aktivieren. Damit darf die Person aus der Kasse, die die Rechnung freigegeben hat, auch den [Bankimport](BANKIMPORT.md) bestätigen. Der Verlauf zeigt das System mit dem Nachweis „Kontoauszug“ und dokumentiert, wer die Datei bestätigt hat. Wer die Überweisung bei der Bank ausgelöst hat, lässt sich daraus nicht ableiten.
+
+Die Ausnahme ist standardmäßig ausgeschaltet und gilt ausschließlich für eingelesene Umsätze. Wird die Option deaktiviert und die Version signiert, muss auch bei einer manuellen Zahlung eine andere Person aus der Kasse bestätigen. Das gilt selbst bei zusätzlicher Leitungsfreigabe. Bestehende signierte Prozesse behalten ihre bisherigen Regeln für manuelle Zahlungen. Offene Sachprüfungen, Budgetfreigaben und zusätzliche Freigaben bleiben bei jeder Einstellung erforderlich.
+
+Bei bereits vor der Freigabe verbuchten Zahlungen zeigt **Zahlungsausgang bestätigt** den Kontonachweis. Wird nach der sachlichen Prüfung eine Leitungsfreigabe erforderlich, prüft die Leitung die Rechnung in einem eigenen Schritt. Der Systemabschluss erfolgt erst nach der letzten erforderlichen Freigabe und nur bei vollständigem Ausgleich. In älteren Prozessversionen ohne den Schalter reicht dafür der bereits vorliegende Kontoauszug auch bei Personenidentität. Ist die Option ausdrücklich deaktiviert, prüft bei Personenidentität weiterhin eine zweite Person aus der Kasse den Nachweis.
+
 ## Welche Freigaben sind nötig?
 
 Die Standardgrenzen gelten für EUR. Ab **500 Euro einschließlich** wird die Leitung informiert, erst **über 1.000 Euro** ist eine zusätzliche Freigabe vorgesehen. Admins und bei einem bereits aktiven Prozess mit Regelversion 3 auch Kassiere können die Grenzen ändern. Die untere muss positiv und kleiner als die obere sein. Die Kasse kann ausschließlich diese beiden Wertgrenzen bearbeiten und signieren. Die Kassengrenze für den Verzicht auf Restbeträge legt die Administration separat fest.
@@ -35,6 +47,7 @@ Bei der Umstellung korrigiert das System offene Skontorechnungen mit irrtümlich
 
 ## Korrekturen und Stornos
 
+- **Bei einer Zahlungsrückgabe** öffnet die Kasse die betroffene Zahlung über den [Bankimport](BANKIMPORT.md#rücklastschriften-und-zurückgeholte-überweisungen) oder am Beleg über **⋯ → Wegen Rückbuchung wieder öffnen** wieder. Beleg, bisherige Freigaben und Zahlungsnachweis bleiben erhalten. Bei Ausgangsrechnungen können anschließend die zuständigen Budgetverantwortlichen oder die Kasse die Gebühr zuordnen und das weitere Vorgehen festlegen.
 - **Vor dem Ausgangsversand** kann ein offener Vorgang mit **Zurück zum Entwurf** neu bearbeitet werden. Die Nummer bleibt erhalten, die Freigabe beginnt erneut. Ab gespeichertem Versandauftrag ist dieser Weg gesperrt.
 - **Nach dem Versand** unterscheidet **Weitere Optionen → Workflow abbrechen** den internen Abschluss vom Versand einer Stornorechnung. Ein Abbruch ruft laufende E-Mails nicht zurück und erfasst keine Rückzahlung. Prüfe Beleg, Empfänger und [Versandstatus](POSTFACH.md#ungeklärter-versand).
 - **Bei einem Lieferantenstorno** prüfst du zuerst, zu welchem Original der Beleg gehört. Die automatische Zuordnung setzt ein eindeutiges, vollständiges und strukturiertes Storno voraus. Bei offenen Vorgängen wird die Reservierung aufgehoben. Wurde die Rechnung bereits bezahlt, bestätigt die Kasse zunächst den Eingang der Rückzahlung mit Datum und Nachweis. Erfasse einen unklaren Stornobeleg keinesfalls als neue Ausgabe.

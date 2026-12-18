@@ -15,6 +15,8 @@ die wichtigsten Unterschiede.
 | Auditprüfung (`auditor`) | Nur durch zusätzliche Zuordnung | Nein | Nein | Nur Auditdaten, keine Rechnungsaktionen | Nur Auditdaten |
 | Mitglied ohne zusätzliche Rolle | Zugeordnete Einheiten | Nein | Nein | In zugeordneten Einheiten | Dort lesen |
 
+Nur die Kasse hat Zugriff auf den [Bankimport](BANKIMPORT.md) einschließlich Vorschau und Rechnungssuche im Kontoauszug. Eine Budgetverantwortung allein berechtigt nicht dazu. Nur die Kasse kann eine Zahlung nach einer Rückbuchung auch manuell wieder öffnen. Bei einer offenen Rückbuchung einer Ausgangsrechnung dürfen die zuständigen Budgetverantwortlichen und die Kasse über die Bankgebühr entscheiden, die Rechnung mit einer Zahlungserinnerung erneut senden, eine Ersatzrechnung vorbereiten oder den Vorgang einstellen.
+
 Eine verantwortliche Zuordnung erweitert den Finanzzugriff auf Untereinheiten
 und ermöglicht die für Budgetverantwortliche vorgesehenen Prüfschritte.
 Eine einfache Mitgliedschaft erweitert den Zugriff nicht auf Untereinheiten.
