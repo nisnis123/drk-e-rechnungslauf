@@ -124,7 +124,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             or_(open_condition, recent_condition, block_condition))
     invoices = invoices.filter(
         invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement)).options(
-        load_only(Invoice.id, Invoice.version, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
+        load_only(Invoice.id, Invoice.version, Invoice.return_review, Invoice.bank_review, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
                   Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date,
                   Invoice.status, Invoice.is_archived, Invoice.is_outgoing, Invoice.is_supplier_credit, Invoice.expense_reduction, Invoice.creator_id, Invoice.dispatch_data,
                   Invoice.budget_id, Invoice.process_version_id, Invoice.process_branch,
@@ -201,6 +201,16 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             next_action = 'Budget gesperrt · Vorstandfreigabe erforderlich'
             category = 'approval'
             row.update(category=category, next_action=next_action, action_label='Ausgabe prüfen')
+        if invoice.bank_review and not needs_board:
+            if category == 'payment':
+                from workflows.approval_policy import statement_conflict
+                from core.bank_review import admission
+                if 'treasurer' in roles and not statement_conflict(invoice, steps, user_id) and admission(db, invoice, user_id) == (True, '', False):
+                    tasks.append({**row, 'next_action':'Kontoauszug bestätigen · bereits bezahlt',
+                                  'action_label':'Nachweis prüfen', 'overdue':False})
+                continue
+            next_action = 'Nachprüfung · Zahlung bereits erfasst · ' + next_action
+            row.update(next_action=next_action, overdue=False)
         collecting = collection_step(invoice, step) and not needs_board
         if collecting:
             next_action = 'Automatischer Einzug – keine Überweisung tätigen'

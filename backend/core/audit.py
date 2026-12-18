@@ -16,7 +16,7 @@ def serializable(value):
 def record_invoice_change(db, invoice, actor_id, action, *, increment=True, routing=None, cancellation=None, incoming_cancellation=None, budget_control=None, comment=None, workflow_step=None, correction=None, sent_mail=None):
     if increment:
         invoice.version += 1
-        if (action.startswith('invoice.') and action not in {'invoice.settlement_payment', 'invoice.settlement_offset_received'}
+        if (action.startswith('invoice.') and action not in {'invoice.settlement_payment', 'invoice.settlement_offset_received', 'invoice.balance_settled'}
                 and not (invoice.is_supplier_credit and action == 'invoice.settlement_offset')):
             invoice.budget_control_revision += 1
     db.flush()

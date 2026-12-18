@@ -303,6 +303,10 @@ def check_action_required(
             from core.payment_discount import payment_options
             allowed_actions.transfer_restored = restored_transfer(db, invoice) is not None
             allowed_actions.discount_options = payment_options(invoice, payable)
+    if invoice.bank_review:
+        allowed_actions.decline = allowed_actions.paid = False
+        if next_step and next_step.step_id in {'MARK_AS_PAID', 'PAID'}:
+            allowed_actions.action = False
     if next_step and (is_treasurer or allowed_actions.action):
         allowed_actions.payment_method_target = payment_method_target(db, invoice, payable)
     return allowed_actions
@@ -315,7 +319,7 @@ def payment_method_target(db, invoice, payable=None):
     if (invoice.is_outgoing or invoice.is_self_billed or invoice.is_supplier_credit or reference(invoice)
             or invoice.is_archived or invoice.is_paid or not invoice.budget_id
             or invoice.status in {InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED}
-            or invoice.direct_debit_blocked_at
+            or invoice.bank_review or invoice.return_review or invoice.direct_debit_blocked_at
             or invoice.payment_date or invoice.cash_paid_amount is not None):
         return None
     if invoice.payment_method == 'transfer' and invoice_has_discount(invoice):
@@ -400,6 +404,16 @@ def get_workflows_for_invoice(
         comments = comments_for_steps(db, accessible_invoice_check, workflows)
         for workflow in workflows:
             workflow.completed_by_name = UserModel.get_user_pretty_format(db, workflow.completed_by) if workflow.completed_by else None
+            if workflow.step_id == 'MARK_AS_PAID' and workflow.completed and workflow.completed_at:
+                from models.audit import AuditEvent
+                statement = db.query(AuditEvent.id).filter_by(
+                    entity_type='invoice', entity_id=str(invoice_id), action='invoice.balance_settled',
+                    actor_id=None).filter(AuditEvent.created_at >= workflow.completed_at,
+                                          AuditEvent.data['action_comment'].as_string() == 'Kontoauszug').first()
+                if statement:
+                    workflow.statement_closure = True
+                    person = workflow.completed_by_name
+                    workflow.completed_by_name = 'System · Kontoauszug' + (f' (bestätigt von {person})' if person else '')
             workflow.comments = comments.get((workflow.step_id, workflow.step_position), [])
 
     return workflows
@@ -492,6 +506,9 @@ def process_next_step(
 
         record_invoice_change(db, invoice, user_id, "workflow." + next_step.step_id + ('.MANUAL' if command.manual_delivery else ''),
                               comment=command.comment, workflow_step=next_step, correction=executor.payment_discount)
+        if invoice.bank_review:
+            from core.bank_review import finish
+            finish(db, invoice, token_data)
         on_commit(db, "workflow.step", step=step_id, state="completed" if next_step.completed else "partial",
                   duration_ms=elapsed(start))
         db.commit()

@@ -145,6 +145,7 @@ class WorkflowComment(BaseModel):
 
 
 class WorkflowOut(WorkflowBase):
+    statement_closure: bool = False
     comments: list[WorkflowComment] = Field(default_factory=list)
     completed: bool = Field(..., description="Ob der Schritt abgeschlossen ist")
     completed_by: Optional[int] = Field(default=None, description="ID des Benutzers, der den Schritt abgeschlossen hat")

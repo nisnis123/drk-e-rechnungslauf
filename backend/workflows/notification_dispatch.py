@@ -49,7 +49,7 @@ def queue_completion(db, invoice, action, *, actor_id=None):
         discard_events(db, invoice, ['direct_debit_info'])
     elif action.startswith('workflow.') or action == 'payment.method_changed':
         step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
-        if collection_step(invoice, step):
+        if collection_step(invoice, step) and not invoice.bank_review:
             from core.role_recipients import treasury_bcc
             change = 'Zahlungsart von Überweisung auf Lastschrift geändert. ' if action == 'payment.method_changed' else ''
             mail = internal_mail(db=db, invoice=invoice, kind='direct_debit_info', actor_id=actor_id,
@@ -106,6 +106,14 @@ class Task:
         return self.last_activity + timedelta(days=4)
 
     def detail(self, now):
+        if self.invoice.bank_review:
+            if self.step.step_id == 'MARK_AS_PAID':
+                return 'Kontoauszug bestätigen. Zahlung bereits erfolgt. Keine neue Zahlung veranlassen.'
+            if self.step.step_id == 'LEAD_APPROVAL':
+                return 'Leitungsfreigabe ausstehend · Zahlung bereits erfasst'
+            if self.step.step_id == 'BUDGET_APPROVAL':
+                return 'Sachliche Nachprüfung · Zahlung bereits erfasst'
+            return 'Sachliche Nachprüfung nach Zahlung · ' + self.step.action
         if self.awaiting_payment:
             return ('Zahlungsfrist abgelaufen am ' + self.invoice.due_date.strftime('%d.%m.%Y') +
                     '. Zahlungseingang prüfen.')
@@ -158,7 +166,7 @@ def open_tasks(db):
             # process. This virtual task is never persisted as an approval step.
             step = Workflows(step_id='BLOCK_DIRECT_DEBIT', step_position=0,
                              action='Lastschrift blockieren', description='Lastschrift blockieren')
-        elif collection_step(invoice, step):
+        elif collection_step(invoice, step) and not invoice.bank_review:
             continue
         from core.receipt_waiver import pending as pending_waiver
         if pending_waiver(invoice):
@@ -194,7 +202,7 @@ def open_tasks(db):
         if step.step_id == 'BUDGET_LIMIT_APPROVAL':
             actor_id = None
         change, options = None, ()
-        if (step.step_id in PAYMENT_STEPS and not invoice.is_outgoing
+        if (step.step_id in PAYMENT_STEPS and not invoice.is_outgoing and not invoice.bank_review
                 and invoice.payment_method == 'transfer' and not invoice.is_supplier_credit):
             change = restored_transfer(db, invoice)
             if change:
@@ -222,6 +230,11 @@ def task_recipients(db, task, people):
         if task.step.step_id == 'BUDGET_LIMIT_APPROVAL':
             from core.budget_monitoring import requirements
             if any(r['required'] and r['can_approve'] for r in requirements(db, task.invoice, person.user_id)):
+                result.append(person)
+            continue
+        if task.invoice.bank_review and task.step.step_id == 'MARK_AS_PAID':
+            from core.bank_review import admission
+            if 'treasurer' in person.roles and person.user_id and admission(db, task.invoice, person.user_id) == (True, '', False):
                 result.append(person)
             continue
         if task.step.step_id == 'BLOCK_DIRECT_DEBIT':
@@ -474,6 +487,9 @@ def current_invoice_event(db, event, invoice, assigned):
         return False
     if event.kind in {'status', 'approval', 'direct_debit_info'} and (invoice.is_archived or invoice.status in CLOSED):
         return False
+    if event.kind == 'bank_warning':
+        from core.bank_review import board_addresses
+        return event.recipient in board_addresses(db, invoice)
     if event.kind == 'approval':
         task = assigned.get(event.recipient, {}).get(invoice.id)
         return bool(task and task.step.step_id in {'LEAD_APPROVAL', 'PENDING_GL_APPROVAL'}
@@ -487,7 +503,7 @@ def current_invoice_event(db, event, invoice, assigned):
         return bool(case and (case.confirmed_at is None or case.confirmed_at <= event.created_at))
     if event.kind == 'direct_debit_info':
         step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
-        return collection_step(invoice, step)
+        return not invoice.bank_review and collection_step(invoice, step)
     return True
 
 
@@ -533,8 +549,8 @@ def dispatch_events(db, people, now, assigned, *, batch=None):
         if interval == 'immediate' or first_at <= hourly_cutoff(now):
             groups[(event.recipient, event.kind, interval)].append((event, invoice or budget, first_at))
     count = 0
-    for (email, kind, interval), entries in sorted(groups.items(), key=lambda item: item[0][1] == 'budget_warning'):
-        joining_digest = kind == 'budget_warning' and now.minute == 0 and batch is not None and email in batch.mails
+    for (email, kind, interval), entries in sorted(groups.items(), key=lambda item: item[0][1] in {'budget_warning','bank_warning'}):
+        joining_digest = kind in {'budget_warning','bank_warning'} and now.minute == 0 and batch is not None and email in batch.mails
         if not joining_digest and not available(db, email, kind, now, interval=interval, first_at=min(e[2] for e in entries)):
             continue
         # Repeated changes to a single transaction form one row, retaining all distinct information.

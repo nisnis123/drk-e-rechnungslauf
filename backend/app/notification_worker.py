@@ -28,6 +28,8 @@ def tick():
             reviews = 0
             if configuration.active_provider:
                 reviews = reconcile(db)
+                from core.bank_review import reconcile as reconcile_bank_reviews
+                reviews += reconcile_bank_reviews(db)
             db.commit()
             if images or reviews or top_level:
                 emit("notification.reconcile", state="updated")

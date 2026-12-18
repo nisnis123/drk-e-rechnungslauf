@@ -31,7 +31,7 @@ def restored_transfer(db, invoice):
     """Keep the former collection instruction visible until payment, including after approval."""
     from models.audit import AuditEvent
     if (invoice.payment_method != 'transfer' or invoice.is_outgoing or invoice.is_supplier_credit
-            or invoice.is_self_billed
+            or invoice.is_self_billed or invoice.bank_review or invoice.return_review
             or invoice.payment_date or invoice.cash_paid_amount is not None):
         return None
     change = (db.query(AuditEvent.id, AuditEvent.action, AuditEvent.data['payment_method'].as_string().label('method'))

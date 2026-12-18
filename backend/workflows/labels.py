@@ -21,6 +21,11 @@ ACTION_LABELS = {
 
 def action_label(step, invoice=None):
     from core.payment_detection import collection_step
+    if getattr(invoice, 'bank_review', None):
+        if step.step_id == 'BUDGET_APPROVAL':
+            return 'Rechnung sachlich freigeben'
+        if step.step_id == 'MARK_AS_PAID':
+            return 'Kontoauszug prüfen'
     if invoice is not None and collection_step(invoice, step):
         return 'Lastschrifteinzug bestätigen'
     if 'role_ids' in (getattr(step, 'auth_rules', None) or {}):

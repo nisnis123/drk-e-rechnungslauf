@@ -230,21 +230,33 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
         transactions = db.query(InvoiceSettlement).filter(or_(InvoiceSettlement.invoice_id == invoice.id,
             InvoiceSettlement.offset_invoice_id == invoice.id)).order_by(
             InvoiceSettlement.booking_date.desc(), InvoiceSettlement.created_at.desc(), InvoiceSettlement.id.desc())
-        if invoice.is_outgoing or invoice.is_supplier_credit:
-            for event in transactions:
+        history = transactions.all()
+        from core.bank_review import observed_methods
+        methods = {} if invoice.is_outgoing or invoice.is_supplier_credit else observed_methods(db, invoice, history)
+        for event in history:
+            if invoice.is_outgoing or invoice.is_supplier_credit or event.id in methods:
                 entry = dict(id=event.id, kind=event.kind, date=event.booking_date,
                     recorded_at=event.created_at, actor_id=event.created_by, amount=str(event.amount),
                     number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number) if treasury else None)
                 # Only a waiver's own evidence is a reason. Payment notes may contain bank references.
                 if treasury and event.kind == 'goodwill' and event.invoice_id == invoice.id:
                     entry['waiver_reason'] = event.evidence
+                if event.id in methods:
+                    entry['early_bank_method'] = methods[event.id]
                 timeline.append(entry)
         if treasury:
             events = [dict(id=event.id, kind=event.kind, amount=str(event.amount), date=event.booking_date,
                 evidence=event.evidence, other_number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number))
-                for event in transactions.limit(25)]
+                for event in history[:25]]
     add_timeline_actors(db, invoice, timeline, waiver_request, actor, treasury)
-    return dict(balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
+    review = None
+    if invoice.bank_review:
+        from core.bank_review import admission, needs_verifier
+        payments = invoice.bank_review['payments']
+        review = dict(debit=all(p['method'] == 'direct_debit' for p in payments),
+                      independent=needs_verifier(invoice),
+                      can_verify=treasury and admission(db, invoice, actor) == (True, '', False))
+    return dict(bank_review=review, balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
                 can_create_full_refund=paid and may_create and not any(item.state in {'queued', 'issued'} for item in credit_rows),
                 needs_refund_approval=bool(paid), manual_refundable=str(manual_refundable(db, invoice, value)),
                 receipt_discount=discount, receipt_waiver=waiver, waiver_request=waiver_request,
@@ -472,6 +484,18 @@ def decide_waiver(command: WaiverDecision, invoice: Invoice = Depends(get_access
     result = dict(balance=balance(db, invoice).payload(), version=invoice.version)
     db.commit()
     return result
+
+
+@router.post('/invoice/{invoice_id}/bank-review')
+def verify_statement(command: Revision, request: Request, invoice_id: InvoiceId, db: Session = Depends(get_db)):
+    from core.bank_review import finish
+    _, claims, actor = locked_financial_context(db, request, 'bank.import')
+    invoice = validate_invoice_access(db, invoice_id, actor, True, for_update=True)
+    check_revision(invoice, str(command.expected_invoice_version))
+    if not finish(db, invoice, claims, verifier=actor):
+        raise HTTPException(409, 'Keine offene Kontoauszugsprüfung.')
+    db.commit()
+    return dict(confirmed=True)
 
 
 @router.post('/invoice/{invoice_id}/settle')

@@ -34,6 +34,7 @@ def internal_mail(*, db, subject, text_body, invoice=None, budget=None, items=()
     label = ('Rechnung öffnen' if invoice is not None else 'Budget öffnen' if budget is not None else
              'Posteingang öffnen' if inbox_digest else 'Übersicht öffnen')
     body = '<br>'.join(escape(text_body).splitlines())
+    from core.bank_review import WARNING_TITLE
     for title, entries in [(None, items), *sections]:
         item_html, item_text = [], []
         for item, detail in entries:
@@ -52,6 +53,8 @@ def internal_mail(*, db, subject, text_body, invoice=None, budget=None, items=()
                 description = f'<span style="color:#4d5a65">{escape(context)}</span><br>{description}'
             button = 'Vorgang öffnen' if is_invoice or is_inbox else 'Budget öffnen'
             cell = 'padding:12px 10px;border-bottom:1px solid #dce3e8;vertical-align:top'
+            if title == WARNING_TITLE:
+                cell += ';color:#a41422;background:#fff0f1;font-weight:bold'
             amount_html = f'<br><span style="white-space:nowrap">{escape(amount)}</span>' if amount else ''
             item_html.append(
                 f'<tr><td style="{cell}"><strong>{escape(heading)}</strong>{amount_html}</td>'
@@ -65,7 +68,8 @@ def internal_mail(*, db, subject, text_body, invoice=None, budget=None, items=()
             ))))
         if item_html:
             if title:
-                body += f'<h2 style="font-size:19px;margin:28px 0 8px">{escape(title)}</h2>'
+                color = 'color:#a41422;' if title == WARNING_TITLE else ''
+                body += f'<h2 style="{color}font-size:19px;margin:28px 0 8px">{escape(title)}</h2>'
             body += (
                 '<table class="digest-table" aria-label="' + escape(title or 'Vorgänge', quote=True) +
                 '" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px">'

@@ -40,6 +40,19 @@ class NotificationDigestTests(TestCase):
                 budget.total_amount, budget.remaining_amount = 100, 100-used
                 db.flush(); reconcile(db, [1], actor_id=2); db.commit()
 
+    def test_bank_warning_is_red_and_first_in_next_board_digest(self):
+        target = 'admin@example.org'
+        self.event('leadership_info','Ein weiterer Vorgang zur Kenntnis',email=target,invoice_id=invoice_fixture_id(1))
+        self.event('bank_warning','Vorzeitiger Abfluss',email=target,invoice_id=invoice_fixture_id(1))
+        self.configure(leadership_info='immediate')
+        self.run_at(self.now)
+        mail, = self.queued(target)
+        self.assertIn('bank_warning', notification_kinds(mail))
+        html = self.body(mail, 'html')
+        self.assertIn('#a41422',html)
+        self.assertLess(html.index('Vorzeitiger Abfluss'),html.index('Ein weiterer Vorgang'))
+        self.assertIn('Zahlung ohne vollständige Freigabe',self.body(mail,'plain'))
+
     def test_budget_warning_joins_next_board_mail_even_outside_daily_slot(self):
         self.budget_stage(90)
         self.event('leadership_info', 'Ein weiterer Vorgang zur Kenntnis', email='admin@example.org', invoice_id=invoice_fixture_id(1))

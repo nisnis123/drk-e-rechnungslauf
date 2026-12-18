@@ -127,6 +127,12 @@ def has_partial_credit(db, invoice):
     return db.query(query.exists()).scalar()
 
 
+def unreversed():
+    """Keep the original evidence, excluding reversed entries from live totals."""
+    reversal = aliased(InvoiceSettlement)
+    return ~select(reversal.id).where(reversal.reverses_id == InvoiceSettlement.id).exists()
+
+
 def balance(db, invoice):
     original = original_payable(invoice)
     paid = invoice.cash_paid_amount
@@ -306,7 +312,7 @@ def finalize_legacy_payment(db, invoice, actor, payment_date=None, discount_inde
         invoice.cash_paid_amount = value.paid
 
 
-def for_receiving_payment(db, invoice, actor):
+def for_receiving_payment(db, invoice, actor, *, bank_statement=False):
     from core.customer_refunds import reference
     from workflows.approval_policy import payment_permission
     if reference(invoice):
@@ -316,21 +322,21 @@ def for_receiving_payment(db, invoice, actor):
         if not confirmed_original(db, invoice):
             return False, 'Der Versand der Originalrechnung muss bestätigt sein.'
     # Settlement withdraws queued reminders under the invoice lock before recording payment.
-    return payment_permission(db, invoice, actor, allow_queued_reminders=True)
+    return payment_permission(db, invoice, actor, allow_queued_reminders=True, bank_statement=bank_statement)
 
 
-def confirm_adjusted_closure(db, invoice, actor, booking_date, *, allow_refundable=False, receipt_reduction=None):
+def confirm_adjusted_closure(db, invoice, actor, booking_date, *, allow_refundable=False, receipt_reduction=None, bank_statement=False):
     from core.budget_year import confirm_payment
     value = balance(db, invoice)
     if invoice.is_archived or value.outstanding or (value.refundable and not allow_refundable) or not value.tracked:
         return
-    allowed, _ = for_receiving_payment(db, invoice, actor)
+    allowed, _ = for_receiving_payment(db, invoice, actor, bank_statement=bank_statement)
     if not allowed:
         raise HTTPException(409, 'Die Freigaben für den Zahlungsabschluss sind nicht mehr aktuell.')
     confirm_payment(db, invoice, actor, booking_date)
     if invoice.cash_paid_amount is None:
         invoice.cash_paid_amount = value.paid
-    if invoice.is_supplier_credit:
+    if invoice.is_supplier_credit or bank_statement:
         step = db.query(Workflows).filter(Workflows.invoice_id == invoice.id, Workflows.step_id.in_(['MARK_AS_PAID', 'PAID'])).one()
         step.completed, step.completed_by, step.completed_at = True, actor, utcnow()
     invoice.is_archived = True
@@ -338,4 +344,5 @@ def confirm_adjusted_closure(db, invoice, actor, booking_date, *, allow_refundab
     if receipt_reduction:
         from core.payment_discount import reduce_income
         receipt_reduction['budget_shares'] = reduce_income(db, invoice, receipt_reduction['kind'], receipt_reduction)
-    record_invoice_change(db, invoice, actor, 'invoice.balance_settled', correction=receipt_reduction)
+    record_invoice_change(db, invoice, None if bank_statement else actor, 'invoice.balance_settled',
+                          comment='Kontoauszug' if bank_statement else None, correction=receipt_reduction)
