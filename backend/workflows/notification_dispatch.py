@@ -5,7 +5,8 @@ delivery; the existing outbox handles confirmed and ambiguous delivery separatel
 """
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 
 from sqlalchemy.orm import defer
@@ -13,7 +14,7 @@ from sqlalchemy import and_, or_
 
 from core.browser_sessions import get_configuration, utcnow
 from core.config import settings
-from core.notification_policy import KINDS, delivery_interval, effective_interval, hourly_cutoff, is_due
+from core.notification_policy import BERLIN, KINDS, delivery_interval, effective_interval, hourly_cutoff, is_due
 from core.access import FINANCE_ROLES
 from models.budget import Budget
 from core.mailbox_state import transport
@@ -29,7 +30,7 @@ from models.user import User
 from models.workflows import Workflows
 from workflows.action_validaton_utils import ActionValidationUtils
 from workflows.notifications import internal_mail
-from core.payment_detection import block_pending, collection_step
+from core.payment_detection import block_pending, collection_step, invoice_has_discount, restored_transfer
 
 CLOSED = {InvoiceStatus.PAID, InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED,
           InvoiceStatus.OUT_PROCESS_CLOSED, InvoiceStatus.OUT_PAYMENT_RECEIVED_BOOKED}
@@ -43,13 +44,17 @@ def queue_completion(db, invoice, action, *, actor_id=None):
     if invoice.status in CLOSED:
         from workflows.notification_events import discard_progress
         discard_progress(db, invoice)
-    elif action.startswith('workflow.'):
+    elif action == 'payment.method_changed' and invoice.payment_method == 'transfer':
+        from workflows.notification_events import discard_events
+        discard_events(db, invoice, ['direct_debit_info'])
+    elif action.startswith('workflow.') or action == 'payment.method_changed':
         step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
-        if collection_step(invoice, step):
+        if collection_step(invoice, step) and not invoice.bank_review:
             from core.role_recipients import treasury_bcc
+            change = 'Zahlungsart von Überweisung auf Lastschrift geändert. ' if action == 'payment.method_changed' else ''
             mail = internal_mail(db=db, invoice=invoice, kind='direct_debit_info', actor_id=actor_id,
                 subject='Lastschrift zur Kenntnis: ' + invoice.invoice_number,
-                text_body='Die Rechnung ist freigegeben und wird automatisch eingezogen. Keine Überweisung tätigen. '
+                text_body=change + 'Die Rechnung ist freigegeben und wird automatisch eingezogen. Keine Überweisung tätigen. '
                           'Den tatsächlichen Einzug können Sie nach Abgleich mit dem Konto bestätigen.')
             mail.add_address('to', treasury_bcc(db))
             mail.send()
@@ -76,6 +81,8 @@ class Task:
     last_activity: datetime
     assigned_at: datetime
     actor_id: int | None = None
+    payment_change: str | None = None
+    discount_options: tuple[dict, ...] = ()
 
     @property
     def outgoing_send(self):
@@ -95,17 +102,50 @@ class Task:
             # A date-only payment term includes the whole due day. No guessed
             # deadline for legacy records without a due date.
             due = self.invoice.due_date
-            return due.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None) + timedelta(days=1) if due else None
+            if not due:
+                return None
+            earliest = due.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None) + timedelta(days=1)
+            if (self.invoice.return_review or {}).get('pending'):
+                return None
+            until = (self.invoice.return_review or {}).get('pause_until')
+            return max(earliest, datetime.fromisoformat(until)) if until else earliest
         return self.last_activity + timedelta(days=4)
 
     def detail(self, now):
+        if self.invoice.bank_review:
+            if self.step.step_id == 'MARK_AS_PAID':
+                return 'Kontoauszug bestätigen. Zahlung bereits erfolgt. Keine neue Zahlung veranlassen.'
+            if self.step.step_id == 'LEAD_APPROVAL':
+                return 'Leitungsfreigabe ausstehend · Zahlung bereits erfasst'
+            if self.step.step_id == 'BUDGET_APPROVAL':
+                return 'Sachliche Nachprüfung · Zahlung bereits erfasst'
+            return 'Sachliche Nachprüfung nach Zahlung · ' + self.step.action
         if self.awaiting_payment:
-            return ('Zahlungsfrist abgelaufen am ' + self.invoice.due_date.strftime('%d.%m.%Y') +
-                    '. Zahlungseingang prüfen.')
+            detail = 'Zahlungsfrist abgelaufen am ' + self.invoice.due_date.strftime('%d.%m.%Y') + '. Zahlungseingang prüfen.'
+            if self.step.step_id == 'REMINDER_1_SENT':
+                detail += ' Bei Bedarf die erste Erinnerung versenden.'
+            return detail
         days = max(0, (now - self.last_activity).days)
         age = f' · {days} T. offen' if days else ''
         action = failed_delivery.LABEL if failed_delivery.pending(self.invoice) else self.step.action
-        return f'Nächster Schritt: {action}{age}'
+        lines = [f'Nächster Schritt: {action}{age}']
+        if self.payment_change:
+            reason = ' wegen Skonto automatisch' if self.payment_change == 'payment.method_migrated' else ''
+            lines.append(f'Zahlungsart{reason} von Lastschrift auf Überweisung geändert. '
+                         'Vor der Überweisung prüfen, ob der Lieferant bereits eingezogen hat oder noch einziehen wird.')
+        if self.discount_options:
+            today = now.replace(tzinfo=timezone.utc).astimezone(BERLIN).date()
+            valid = [o for o in self.discount_options if date.fromisoformat(o['deadline']) >= today]
+            for option in valid[:3]:
+                rate = format(Decimal(option['percent']).normalize(), 'f').replace('.', ',')
+                day = date.fromisoformat(option['deadline']).strftime('%d.%m.%Y')
+                amount = f"{Decimal(option['amount']):.2f}".replace('.', ',')
+                lines.append(f'{rate} % Skonto bis {day} · Zahlbetrag {amount} {self.invoice.currency}')
+            if len(valid) > 3:
+                lines.append('Weitere Skontostufen in der Rechnung.')
+            if not valid:
+                lines.append('Skontofrist abgelaufen. Bitte den regulären Zahlbetrag prüfen.')
+        return '\n'.join(lines)
 
 
 def open_tasks(db):
@@ -134,7 +174,7 @@ def open_tasks(db):
             # process. This virtual task is never persisted as an approval step.
             step = Workflows(step_id='BLOCK_DIRECT_DEBIT', step_position=0,
                              action='Lastschrift blockieren', description='Lastschrift blockieren')
-        elif collection_step(invoice, step):
+        elif collection_step(invoice, step) and not invoice.bank_review:
             continue
         from core.receipt_waiver import pending as pending_waiver
         if pending_waiver(invoice):
@@ -152,6 +192,9 @@ def open_tasks(db):
         identity = (invoice.process_version_id, invoice.process_branch, invoice.budget_id,
                     step.step_id, step.step_position, max(completed).isoformat() if completed else '',
                     tuple(sorted((a.budget_id, a.approved_by or 0, a.lead_approved_by or 0) for a in invoice.budget_allocations)))
+        if invoice.is_outgoing and step.step_id == 'REMINDER_1_SENT':
+            # The treasury digest quotes this date, including when both dates are overdue.
+            identity += (invoice.due_date.date() if invoice.due_date else None,)
         if step.step_id == 'WAIVER_APPROVAL':
             identity += (invoice.version,)
             assigned_at = datetime.fromisoformat(invoice.waiver_request['requested_at'])
@@ -169,7 +212,20 @@ def open_tasks(db):
         actor_id = latest.actor_id if latest else next((s.completed_by for s in reversed(steps) if s.completed), invoice.creator_id)
         if step.step_id == 'BUDGET_LIMIT_APPROVAL':
             actor_id = None
-        tasks.append(Task(invoice, step, sha256(repr(identity).encode()).hexdigest(), last_activity, assigned_at, actor_id))
+        change, options = None, ()
+        if (step.step_id in PAYMENT_STEPS and not invoice.is_outgoing and not invoice.bank_review
+                and invoice.payment_method == 'transfer' and not invoice.is_supplier_credit):
+            change = restored_transfer(db, invoice)
+            if change:
+                identity += (change.id,)
+                # The restored payment task must reach treasury even when the cashier made the change.
+                actor_id = None
+            if invoice_has_discount(invoice):
+                from core.invoice_balance import balance
+                from core.payment_discount import payment_options
+                options = tuple(sorted(payment_options(invoice, balance(db, invoice)), key=lambda o: o['deadline']))
+        tasks.append(Task(invoice, step, sha256(repr(identity).encode()).hexdigest(), last_activity, assigned_at,
+                          actor_id, change.action if change else None, options))
     return tasks
 
 
@@ -185,6 +241,11 @@ def task_recipients(db, task, people):
         if task.step.step_id == 'BUDGET_LIMIT_APPROVAL':
             from core.budget_monitoring import requirements
             if any(r['required'] and r['can_approve'] for r in requirements(db, task.invoice, person.user_id)):
+                result.append(person)
+            continue
+        if task.invoice.bank_review and task.step.step_id == 'MARK_AS_PAID':
+            from core.bank_review import admission
+            if 'treasurer' in person.roles and person.user_id and admission(db, task.invoice, person.user_id) == (True, '', False):
                 result.append(person)
             continue
         if task.step.step_id == 'BLOCK_DIRECT_DEBIT':
@@ -207,10 +268,20 @@ def task_assignments(db, tasks, people):
     return assigned
 
 
-def actionable_assignments(db, assigned):
+def actionable_assignments(db, assigned, *, treasury=(), now=None):
     from workflows.notification_events import actor_address
-    return {email: {id: task for id, task in portfolio.items()
-                    if not task.awaiting_payment and email != actor_address(db, task.actor_id)}
+    cutoff = hourly_cutoff(now or utcnow())
+
+    def actionable(email, task):
+        if not task.awaiting_payment:
+            return email != actor_address(db, task.actor_id)
+        # The deadline creates a new task even for the cashier who sent the invoice.
+        if email not in treasury or task.step.step_id != 'REMINDER_1_SENT':
+            return False
+        earliest = task.reminder_at()
+        return earliest is not None and earliest <= cutoff
+
+    return {email: {id: task for id, task in portfolio.items() if actionable(email, task)}
             for email, portfolio in assigned.items()}
 
 
@@ -437,6 +508,9 @@ def current_invoice_event(db, event, invoice, assigned):
         return False
     if event.kind in {'status', 'approval', 'direct_debit_info'} and (invoice.is_archived or invoice.status in CLOSED):
         return False
+    if event.kind == 'bank_warning':
+        from core.bank_review import board_addresses
+        return event.recipient in board_addresses(db, invoice)
     if event.kind == 'approval':
         task = assigned.get(event.recipient, {}).get(invoice.id)
         return bool(task and task.step.step_id in {'LEAD_APPROVAL', 'PENDING_GL_APPROVAL'}
@@ -450,7 +524,7 @@ def current_invoice_event(db, event, invoice, assigned):
         return bool(case and (case.confirmed_at is None or case.confirmed_at <= event.created_at))
     if event.kind == 'direct_debit_info':
         step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
-        return collection_step(invoice, step)
+        return not invoice.bank_review and collection_step(invoice, step)
     return True
 
 
@@ -496,8 +570,8 @@ def dispatch_events(db, people, now, assigned, *, batch=None):
         if interval == 'immediate' or first_at <= hourly_cutoff(now):
             groups[(event.recipient, event.kind, interval)].append((event, invoice or budget, first_at))
     count = 0
-    for (email, kind, interval), entries in sorted(groups.items(), key=lambda item: item[0][1] == 'budget_warning'):
-        joining_digest = kind == 'budget_warning' and now.minute == 0 and batch is not None and email in batch.mails
+    for (email, kind, interval), entries in sorted(groups.items(), key=lambda item: item[0][1] in {'budget_warning','bank_warning'}):
+        joining_digest = kind in {'budget_warning','bank_warning'} and now.minute == 0 and batch is not None and email in batch.mails
         if not joining_digest and not available(db, email, kind, now, interval=interval, first_at=min(e[2] for e in entries)):
             continue
         # Repeated changes to a single transaction form one row, retaining all distinct information.
@@ -535,7 +609,7 @@ def run_notifications(db, *, now=None):
     tasks = open_tasks(db)
     assigned = task_assignments(db, tasks, people)
     treasury = {p.key for p in people if 'treasurer' in p.roles}
-    actionable = actionable_assignments(db, assigned)
+    actionable = actionable_assignments(db, assigned, treasury=treasury, now=now)
     from workflows.notification_batch import NotificationBatch, reconcile_digests, merge_pending_digests
     reconcile_digests(db, people, now)
     reconcile_task_snapshots(db, actionable)

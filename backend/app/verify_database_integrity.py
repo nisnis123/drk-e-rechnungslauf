@@ -70,9 +70,18 @@ def run():
         if restore and inspect(connection).has_table('invoice_budget_allocations'):
             originals = invoice_documents(connection)
             approval_times = allocation_times(connection)
+            last_event = connection.scalar(text("SELECT coalesce(max(id), 0) FROM audit_events"))
         migrate(connection, adopt_legacy=restore)
         if approval_times is not None:
             assert approval_times == allocation_times(connection), 'Freigabezeitpunkte wurden verändert.'
+            # Only the new, system-audited switch from debit to transfer advances a version.
+            for key, data, actor in connection.execute(text(
+                    "SELECT entity_id, data, actor_id FROM audit_events WHERE id > :previous "
+                    "AND entity_type = 'invoice' AND action = 'payment.method_migrated'"), {'previous': last_event}):
+                number, version, pdf, xml = originals[key]
+                assert actor is None and data['previous_payment_method'] == 'direct_debit'
+                assert data['payment_method'] == 'transfer' and data['version'] == version + 1
+                originals[key] = (number, version + 1, pdf, xml)
             assert originals == invoice_documents(connection), 'Rechnungsnummern, Versionen oder Originaldateien wurden verändert.'
         from core.invoice_identity import IDENTITY_FIELDS, number_identity
         rows = connection.execute(text('SELECT id, number_identity, ' + ', '.join(IDENTITY_FIELDS) + ' FROM invoices')).mappings()

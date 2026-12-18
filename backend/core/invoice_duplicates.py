@@ -232,8 +232,9 @@ def reports(db, token, sources, reviews=None):
     ids = {c.id for c in candidates} | {v['id'] for v in sources.values() if v['id']}
     domains = {key: domain(sender) for key, sender in db.query(InboxDocument.invoice_id, InboxMessage.sender)
                .join(InboxMessage, InboxDocument.message_id == InboxMessage.id).filter(InboxDocument.invoice_id.in_(ids))}
-    global_access = bool(roles_for(token) & FINANCE_ROLES)
-    visible = set() if global_access else {b for b, in db.query(Budget.id).filter(
+    # Background review checks the same fingerprint without disclosing any matches.
+    global_access = token is not None and bool(roles_for(token) & FINANCE_ROLES)
+    visible = set() if global_access or token is None else {b for b, in db.query(Budget.id).filter(
         Budget.org_unit_id.in_(finance_org_ids(db, token)))}
     accessible = {c.id for c in candidates if global_access or visible.intersection(amounts(c))}
     rejected = [c.id for c in candidates if c.id in accessible and state(c) == 'rejected']

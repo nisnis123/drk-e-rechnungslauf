@@ -13,6 +13,7 @@ from sqlalchemy.orm import joinedload, load_only, selectinload
 from core.access import roles_for, responsible_org_ids
 from core import failed_delivery
 from core.invoice_balance import balance
+from core.payment_returns import TASKS as RETURN_TASKS, permitted_tasks
 from core.org_memberships import assignments_for
 from models.budget import Budget
 from models.invoice import Invoice, InvoiceStatus, PAID_INVOICE_STATUSES
@@ -117,14 +118,15 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
                             paid_at.c.paid_at <= now)
     # Menu counts use the same assignment checks, without fetching payment history.
     invoices = db.query(Invoice, null() if tasks_only else paid_at.c.paid_at).join(Budget)
+    follow_up = Invoice.return_review['pending'].as_boolean().is_(True)
     if tasks_only:
-        invoices = invoices.filter(or_(open_condition, block_condition))
+        invoices = invoices.filter(or_(open_condition, block_condition, follow_up))
     else:
         invoices = invoices.outerjoin(paid_at, paid_at.c.invoice_id == Invoice.id).filter(
-            or_(open_condition, recent_condition, block_condition))
+            or_(open_condition, recent_condition, block_condition, follow_up))
     invoices = invoices.filter(
         invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement)).options(
-        load_only(Invoice.id, Invoice.version, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
+        load_only(Invoice.id, Invoice.version, Invoice.return_review, Invoice.bank_review, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
                   Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date,
                   Invoice.status, Invoice.is_archived, Invoice.is_outgoing, Invoice.is_supplier_credit, Invoice.expense_reduction, Invoice.creator_id, Invoice.dispatch_data,
                   Invoice.budget_id, Invoice.process_version_id, Invoice.process_branch,
@@ -174,6 +176,10 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
         row['scope_units'] = [{'id': id, 'name': units[id].name} for id in sorted(related_units & leadership_ids)]
         if len(invoice.budget_allocations) > 1:
             row['budget_name'] = f'Mehrere Budgets ({len(invoice.budget_allocations)})'
+        follow_ups = permitted_tasks(invoice, user_id, 'treasurer' in roles, direct, db=db, staffed=staffed)
+        if follow_ups:
+            tasks.append({**row, 'category':'payment', 'next_action':RETURN_TASKS['clarify'] if invoice.is_outgoing else ' · '.join(RETURN_TASKS[k] for k in follow_ups),
+                          'action_label':'Rückgabe prüfen', 'overdue':False})
         from core import receipt_waiver
         if request := receipt_waiver.pending(invoice):
             row.update(category='approval', next_action='Verzicht auf Restbetrag prüfen',
@@ -201,6 +207,16 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             next_action = 'Budget gesperrt · Vorstandfreigabe erforderlich'
             category = 'approval'
             row.update(category=category, next_action=next_action, action_label='Ausgabe prüfen')
+        if invoice.bank_review and not needs_board:
+            if category == 'payment':
+                from workflows.approval_policy import statement_conflict
+                from core.bank_review import admission
+                if 'treasurer' in roles and not statement_conflict(invoice, steps, user_id) and admission(db, invoice, user_id) == (True, '', False):
+                    tasks.append({**row, 'next_action':'Kontoauszug bestätigen · bereits bezahlt',
+                                  'action_label':'Nachweis prüfen', 'overdue':False})
+                continue
+            next_action = 'Nachprüfung · Zahlung bereits erfasst · ' + next_action
+            row.update(next_action=next_action, overdue=False)
         collecting = collection_step(invoice, step) and not needs_board
         if collecting:
             next_action = 'Automatischer Einzug – keine Überweisung tätigen'
@@ -209,7 +225,8 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             portfolio.append({**row, 'next_action': 'Versand ausstehend' if invoice.id in pending_mail else
                               'Zahlungseingang offen' if waiting else next_action,
                               'category': 'send' if invoice.id in pending_mail else 'payment' if waiting else category})
-        if not step or invoice.id in pending_mail:
+        if (not step or invoice.id in pending_mail or follow_ups or
+                (waiting and (invoice.return_review or {}).get('pause_until', '') > today.isoformat())):
             continue
         if collecting:
             if 'treasurer' in roles:

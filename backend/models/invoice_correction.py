@@ -52,6 +52,8 @@ class InvoiceSettlement(Base):
     )
 
     id = Column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    reverses_id = Column(Uuid(as_uuid=False), ForeignKey('invoice_settlements.id', ondelete='SET NULL'), unique=True)
+    return_details = Column(DocumentJSON)
     invoice_id = Column(ForeignKey('invoices.id', ondelete='SET NULL'), index=True)
     invoice_number = Column(String(100), nullable=False)
     offset_invoice_id = Column(ForeignKey('invoices.id', ondelete='SET NULL'), index=True)

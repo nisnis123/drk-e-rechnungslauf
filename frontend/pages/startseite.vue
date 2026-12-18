@@ -5,6 +5,7 @@
       <template #description><p class="page-description">Das steht als Nächstes an.</p></template>
       <template #actions>
         <div v-if="can('invoice.write')" class="dashboard-actions">
+          <NuxtLink v-if="can('bank.import')" to="/budget/bankimport" class="primary-button"><AppIcon name="upload" /> Kontoauszug hochladen</NuxtLink>
           <NuxtLink to="/rechnungen/NeueRechnung" class="secondary-button"><AppIcon name="send" /> Rechnung schreiben</NuxtLink>
           <NuxtLink to="/rechnungen/EingangErfassen" class="secondary-button"><AppIcon name="plus" /> Eingang erfassen</NuxtLink>
         </div>

@@ -18,7 +18,9 @@ def _eligible(invoice):
 
 
 def payment_options(invoice, value):
-    if value.tracked or not _eligible(invoice):
+    if (value.tracked and not (invoice.return_review and not value.paid and value.outstanding == value.original
+                               and not value.credit and not value.reduction and not value.offset_in and not value.settled)
+            or not _eligible(invoice)):
         return []
     data = invoice.document_data or {}
     return _options(invoice, value.original, data.get('metadata') or {}, data.get('manual_discount'))
@@ -92,13 +94,14 @@ def list_discount_deadlines(db, invoices):
     return result
 
 
-def book_discount(db, invoice, actor, value, index):
+def book_discount(db, invoice, actor, value, index, *, bank_day=None):
     from core.budget_monitoring import schedule
     from core.invoice_balance import adjust_budget, proportional, record_settlement
     option = next((item for item in payment_options(invoice, value) if item['index'] == index), None)
     if not option:
         raise HTTPException(422, 'Für diesen offenen Betrag ist die gewählte Skontostaffel nicht verfügbar.')
-    if invoice.payment_date > date.fromisoformat(option['deadline']):
+    paid = bank_day or invoice.payment_date
+    if paid > date.fromisoformat(option['deadline']):
         raise HTTPException(422, 'Das Bezahldatum liegt nach der gewählten Skontofrist.')
     deduction = Decimal(option['deduction'])
     shares = proportional(deduction, amounts(invoice))
@@ -108,10 +111,12 @@ def book_discount(db, invoice, actor, value, index):
         adjust_budget(db, invoice, key, share, REASON)
     schedule(db, *shares, actor_id=actor)
     invoice.cash_paid_amount = Decimal(option['amount'])
-    record_settlement(db, invoice, actor, 'discount', deduction, invoice.payment_date,
+    record_settlement(db, invoice, actor, 'discount', deduction, paid,
                       f"Skonto laut Zahlungsbedingungen ({option['percent'].replace('.', ',')} %).")
-    record_settlement(db, invoice, actor, 'payment', invoice.cash_paid_amount, invoice.payment_date,
-                      'Zahlung mit Skonto im Rechnungsprozess bestätigt.')
+    payment = record_settlement(db, invoice, actor, 'payment', invoice.cash_paid_amount, paid,
+                                'Zahlung mit Skonto im Rechnungsprozess bestätigt.')
+    if bank_day:
+        option = {**option, 'payment_id': payment.id}
     return {**option, 'kind': 'discount', 'budget_shares': {str(k): str(v) for k, v in shares.items()}}
 
 
@@ -162,8 +167,9 @@ def receipt_options(db, invoice, value):
         return None, None
     last = None
     if value.paid:
+        from core.invoice_balance import unreversed
         total, latest = db.query(func.sum(InvoiceSettlement.amount), func.max(InvoiceSettlement.booking_date)).filter_by(
-            invoice_id=invoice.id, kind='payment').one()
+            invoice_id=invoice.id, kind='payment').filter(unreversed()).one()
         if total != value.paid or not latest:
             return None, None
         last = latest.isoformat()

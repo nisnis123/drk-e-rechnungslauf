@@ -6,6 +6,12 @@ function scaled(value: string | undefined, places: number): bigint {
   const [whole, fraction = ''] = text.split('.');
   return BigInt(whole!) * 10n ** BigInt(places) + BigInt(fraction.padEnd(places, '0'));
 }
+/** Calculate a unit price from the gross bank charge using the editor's tax rate. */
+export function returnFeeNet(gross: string, rate: string): string {
+  const divisor = 10000n + scaled(rate, 2);
+  const net = (scaled(gross, 2) * 10000n + divisor / 2n) / divisor;
+  return `${net / 100n}.${String(net % 100n).padStart(2, '0')}`;
+}
 export function lineNet(line: { menge: string; einzelpreis_netto: string; rabatt_prozent: string; rabatt_betrag?: string }): string {
   try {
     const base = (scaled(line.menge, 6) * scaled(line.einzelpreis_netto, 6) + 5000000000n) / 10000000000n;
@@ -34,6 +40,23 @@ export function paymentDaysError(value: unknown): string {
 export function standardPaymentTerms(days: number, manualInvoiceDate = false): string {
   const reference = manualInvoiceDate ? 'nach Versand der Rechnung' : 'nach Rechnungsdatum';
   return `Bitte überweisen Sie den Rechnungsbetrag innerhalb von ${days} Tagen ${reference} unter Angabe der Rechnungsnummer.`;
+}
+
+export function discountPaymentTerms(rate: number, days: number): string {
+  if (!(rate > 0 && rate <= 100) || !Number.isInteger(days) || days < 1 || days > 365) return '';
+  const period = days === 1 ? '1 Tag' : `${days} Tagen`;
+  return `Bei Zahlung innerhalb von ${period} nach Rechnungsdatum können Sie ${String(rate).replace('.', ',')} % Skonto abziehen.`;
+}
+
+/** Round the deduction to cents first, just as the payment matching code does. */
+export function discountTransfer(gross: bigint, rate: string, prepaid: string, rounding: string, currency: string): string {
+  const basisPoints = scaled(rate, 2);
+  const adjustment = rounding.startsWith('-') ? -scaled(rounding.slice(1), 2) : scaled(rounding, 2);
+  const payable = gross - scaled(prepaid, 2) + adjustment;
+  if (payable <= 0n || adjustment < -99n || adjustment > 99n || basisPoints <= 0n || basisPoints > 10000n || !/^[A-Z]{3}$/.test(currency)) return '';
+  const transfer = payable - (payable * basisPoints + 5000n) / 10000n;
+  const amount = `${(transfer / 100n).toLocaleString('de-DE')},${String(transfer % 100n).padStart(2, '0')}`;
+  return `Mit Skonto überweisen Sie ${amount} ${currency === 'EUR' ? '€' : currency}.`;
 }
 
 export function isStandardPaymentTerms(text: string): boolean {

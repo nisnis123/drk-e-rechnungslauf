@@ -20,8 +20,14 @@ export function invoiceApiIssues(error: unknown): InvoiceFieldIssue[] {
     const index = issue.loc.findIndex((key: unknown) => key === 'posten' || key === 'lines');
     const last = issue.loc.at(-1);
     const field = typeof last === 'string' && !['body', 'document', 'supplier', 'lines', 'posten'].includes(last) ? last : undefined;
-    return [{ field, position: index >= 0 && typeof issue.loc[index + 1] === 'number' ? issue.loc[index + 1] : undefined,
-      message: issue.type === 'missing' || issue.type === 'string_too_short' ? 'Bitte ausfüllen.' : issue.msg.replace(/^Value error, /, '') }];
+    let message = issue.msg.replace(/^Value error, /, '');
+    if (issue.type === 'missing' || issue.type === 'string_too_short') message = 'Bitte ausfüllen.';
+    if (issue.type === 'string_type') {
+      message = field === 'rechnungsnummer'
+        ? 'Die Rechnungsnummer fehlt oder ist ungültig. Bitte die Dokumente erneut erzeugen und prüfen.'
+        : 'Bitte einen gültigen Text eingeben.';
+    }
+    return [{ field, position: index >= 0 && typeof issue.loc[index + 1] === 'number' ? issue.loc[index + 1] : undefined, message }];
   });
 }
 

@@ -34,7 +34,7 @@ const renderer = createRenderer({
 function openModal(t, budget, editMode = false) {
   const saved = [];
   const app = renderer.createApp({ ...BudgetModal, render: () => null }, {
-    budget, editMode, onSave: value => saved.push(value),
+    budget, editMode, currentYear: 2026, onSave: value => saved.push(value),
   });
   const vm = app.mount({});
   t.after(() => app.unmount());
@@ -44,6 +44,21 @@ function openModal(t, budget, editMode = false) {
 const newBudget = () => ({
   ...createEmptyFinancialReportBudget('2026'),
   organisationseinheitId: 1, organisationseinheit: 'Verein', beschreibung: 'Mitgliedsbeiträge',
+});
+
+test('the donation default can be set and removed without releasing a provisional budget', t => {
+  const { state, saved } = openModal(t, { ...newBudget(), tilgungsbetrag:'0,00' });
+  state.standard = true;
+  state.handleSubmit();
+  assert.equal(saved[0].is_donation_default,true);
+  const old = transformFinancialReportBudgetFromBackend({id: 5, name: 'Spenden', start_date: '2026-01-01',
+    plan_status:'provisional', is_donation_default:true });
+  const modal = openModal(t,old,true);
+  assert.equal(modal.state.standard,true);
+  modal.state.standard=false;
+  modal.state.handleSubmit();
+  assert.equal(modal.saved[0].is_donation_default,false);
+  assert.equal(modal.saved[0].plan_status,'provisional');
 });
 
 for (const income of ['1.250,50', '0,00', '']) {

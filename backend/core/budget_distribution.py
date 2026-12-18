@@ -154,8 +154,16 @@ def release(db, invoice):
     from api.invoices import lock_budgets, update_budget_remaining_amount, update_budget_outgoing_amount
     totals = amounts(invoice)
     if invoice.is_outgoing:
-        from core.invoice_balance import outgoing_credits
+        from core.invoice_balance import balance, outgoing_credits, proportional
         from models.invoice_correction import OutgoingCredit
+        if (invoice.return_review or {}).get('decision') == 'stop':
+            # A returned instalment doesn't invalidate the other receipts. A retained
+            # discount has already reduced the reservation in the budget journal.
+            from core.payment_discount import reduced_income_shares
+            value = balance(db, invoice)
+            totals = reduced_income_shares(invoice, value.reduction)
+            received = proportional(value.paid + value.offset_in, totals)
+            totals = {key: amount - received.get(key, 0) for key, amount in totals.items()}
         for inputs, in outgoing_credits(db, invoice).filter_by(state='issued').with_entities(OutgoingCredit.inputs):
             for key, value in inputs['budget_shares'].items():
                 totals[int(key)] -= Decimal(value)
@@ -187,28 +195,19 @@ def expected_steps(invoice, steps):
 
 def covered(db, invoice, user_id, *, direct_only=False, direct_org_ids=None, leadership=False, staffed=None):
     from core.access import responsible_org_ids
-    from core.org_memberships import assignments_for
+    from core.org_memberships import assignments_for, elected_units, responsibility_unit
     direct = direct_org_ids if direct_org_ids is not None else {a.org_unit_id for a in assignments_for(db, user_id) if a.responsible}
-    org_ids = direct if direct_only else set(responsible_org_ids(db, user_id))
     if not leadership:
-        from core.org_memberships import responsibility_unit
         if not direct_only:
+            org_ids = set(responsible_org_ids(db, user_id))
             return [a for a in invoice.budget_allocations if a.approved_by is None and a.budget.org_unit_id in org_ids]
         return [a for a in invoice.budget_allocations if a.approved_by is None
                 and (unit := responsibility_unit(db, a.budget.org_unit, staffed=staffed)) and unit.id in direct]
-    result = []
-    for allocation in invoice.budget_allocations:
-        from core.org_memberships import responsibility_unit
-        owner = responsibility_unit(db, allocation.budget.org_unit, elected_only=True, staffed=staffed)
-        unit, seen, candidates = allocation.budget.org_unit, set(), []
-        while unit and unit.id not in seen:
-            seen.add(unit.id)
-            if unit.voted and not unit.is_archived:
-                candidates.append(unit.id)
-            unit = unit.parent
-        if allocation.lead_approved_by is None and set(([owner.id] if owner else []) if direct_only else candidates) & direct:
-            result.append(allocation)
-    return result
+    pending = [a for a in invoice.budget_allocations if a.lead_approved_by is None]
+    if direct_only:
+        return [a for a in pending if (unit := responsibility_unit(db, a.budget.org_unit, elected_only=True,
+                                                                  staffed=staffed)) and unit.id in direct]
+    return [a for a in pending if any(unit.id in direct for unit in elected_units(a.budget.org_unit))]
 
 
 def is_budget_step(invoice, step):

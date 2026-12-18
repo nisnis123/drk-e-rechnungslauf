@@ -11,6 +11,7 @@ export interface WorkflowComment {
 }
 
 export interface WorkflowStep {
+  statement_closure?: boolean;
   comments?: WorkflowComment[];
   invoice_version: number;
   process_version_number?: number | null;
@@ -51,6 +52,10 @@ export interface PaymentDiscount {
 }
 
 export interface ActionRequiredResponse {
+  reminder_wait?: 'delivery' | 'outbox' | 'hold' | null;
+  reminder_available_from?: string | null;
+  payment_method_target?: 'transfer' | 'direct_debit' | null;
+  transfer_restored?: boolean;
   discount_options?: PaymentDiscount[];
   delivery_failures?: DeliveryFailure[];
   informational?: boolean;
@@ -96,6 +101,8 @@ export function describeNextStep(workflows: WorkflowStep[], actionRequiredRespon
   }
 
   return {
+    reminderWait: actionRequiredResponse.reminder_wait ?? null,
+    reminderAvailableFrom: actionRequiredResponse.reminder_available_from ?? null,
     canExecute: actionRequiredResponse.action && !allCompleted, // Use API response
     canDecline: isOutgoing ? !!actionRequiredResponse.cancel : actionRequiredResponse.decline && !allCompleted,
     canReturn: !!(isOutgoing && actionRequiredResponse.return_to_draft &&

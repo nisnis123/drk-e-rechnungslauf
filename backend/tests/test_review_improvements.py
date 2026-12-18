@@ -22,6 +22,7 @@ from models.invoice import Invoice, InvoiceStatus
 from models.identity import UserIdentity
 from models.mailbox import InboxDocument
 from models.mail_outbox import MailOutbox
+from models.organizational_unit import OrganizationalUnit
 from models.user import User
 from models.user_org_unit import UserOrgUnit
 from models.workflows import Workflows
@@ -65,6 +66,24 @@ class TreasuryReviewTests(TestCase):
         with database.SessionLocal() as db:
             self.assertEqual(db.get(Invoice, invoice_fixture_id(1)).status, InvoiceStatus.PAID)
             self.assertEqual([s.completed_by for s in db.query(Workflows).filter_by(invoice_id=invoice_fixture_id(1)).order_by(Workflows.step_position)], [2, 3, 2])
+
+    def test_board_can_cover_sole_treasurer_review_when_immediate_leader_is_the_approver(self):
+        with database.SessionLocal() as db:
+            db.add(OrganizationalUnit(id=5, name='Vorstand', voted=True))
+            db.flush()
+            db.get(OrganizationalUnit, 3).parent_id = 5
+            db.query(UserOrgUnit).filter_by(user_id=3, org_unit_id=3).delete()
+            db.add(UserOrgUnit(user_id=4, org_unit_id=5, responsible=True))
+            db.commit()
+        approved = self.execute(username='treasurer')
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(self.execute(username='treasurer').status_code, 403)
+        tasks = self.client.get('/api/v1/workspace', headers=self.headers('outsider')).json()['tasks']
+        self.assertNotIn(invoice_fixture_id(1), [item['id'] for item in tasks['items']])
+        self.assertTrue(self.actions(username='outsider')['action'])
+        lead = self.execute(username='outsider')
+        self.assertEqual(lead.status_code, 200, lead.text)
+        self.assertEqual(self.execute(username='treasurer').status_code, 200)
 
     def test_two_treasurers_keep_existing_separation(self):
         with patch('workflows.treasury_review.treasury_members', return_value={('user', 2), ('user', 4)}):
@@ -406,9 +425,10 @@ class NotificationChangesTests(TestCase):
             db.commit()
         at = self.now.replace(hour=15)
         self.run_at(at)
-        self.assertEqual(len(self.messages('reminder', 'treasurer@example.org')), 1)
+        reminder, = self.messages('reminder', 'treasurer@example.org')
+        # A treasury reminder can share an envelope with the daily tasks.
         with database.SessionLocal() as db:
-            for mail in db.query(MailOutbox).filter(MailOutbox.purpose != 'notification.reminder'):
+            for mail in db.query(MailOutbox).filter(MailOutbox.id != reminder.id):
                 mail.state, mail.sent_at = 'sent', at
             db.get(Invoice, id).due_date = self.now + timedelta(days=20)
             db.commit()

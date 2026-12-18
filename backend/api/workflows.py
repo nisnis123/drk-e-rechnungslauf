@@ -9,7 +9,7 @@ from database import get_db
 from models.workflows import Workflows as WorkflowModel #
 from models.invoice import Invoice as InvoiceModel, InvoiceStatus #
 from models.user import User as UserModel #
-from schema.workflows import Workflow as WorkflowSchema, AllowedActions, WorkflowOut #
+from schema.workflows import Workflow as WorkflowSchema, AllowedActions, WorkflowOut, PaymentMethodChange
 from core.security import valid_access_token, get_accessible_invoice, has_role, require_permission
 from core.operations import elapsed, emit, on_commit
 from time import monotonic
@@ -25,7 +25,7 @@ from workflows.labels import action_label
 from core.access import roles_for
 from core.invoice_duplicates import require_cleared
 from core import budget_distribution as distribution
-from core.invoice_balance import balance, finalize_legacy_payment, reminder_balance, REMINDERS
+from core.invoice_balance import balance, finalize_legacy_payment, reminder_balance, reminder_pause_until, REMINDERS
 
 from workflows.workflow_executor import WorkflowExecutor # Prüfe diesen Importpfad!
 
@@ -192,6 +192,7 @@ def check_action_required(
         completed=False
     ).order_by(WorkflowModel.step_position).first()
 
+    payable = None
     issue = failed_delivery.pending(invoice)
     if issue:
         next_step = failed_delivery.sending_step(db, invoice)
@@ -251,9 +252,12 @@ def check_action_required(
     )
 
     allowed_actions.paid = invoice.is_outgoing and temp_validator.is_treasurer() and payment_permission(db, invoice, user_id)[0]
-    if db.query(MailOutbox).filter(
+    pending_mail = db.query(MailOutbox.purpose, MailOutbox.state).filter(
         MailOutbox.invoice_id == invoice.id, MailOutbox.state.notin_(["sent", "cancelled"])
-    ).first():
+    ).first()
+    if pending_mail:
+        if next_step and next_step.step_id == 'REMINDER_2_SENT' and pending_mail.purpose == 'REMINDER_1_SENT':
+            allowed_actions.reminder_wait = 'delivery' if pending_mail.state in {'queued', 'sending'} else 'outbox'
         allowed_actions.action = allowed_actions.decline = allowed_actions.paid = False
         allowed_actions.permission_reason = "Der Versand ist noch nicht bestätigt. Bitte den Postausgang prüfen."
     if next_step and next_step.step_id in REMINDERS | {'DUNNING'}:
@@ -262,6 +266,10 @@ def check_action_required(
         except HTTPException as exc:
             allowed_actions.action = False
             allowed_actions.permission_reason = exc.detail
+            if next_step.step_id == 'REMINDER_2_SENT':
+                allowed_actions.reminder_wait = allowed_actions.reminder_wait or 'hold'
+                if not (invoice.return_review or {}).get('pending'):
+                    allowed_actions.reminder_available_from = reminder_pause_until(invoice)
 
     # 3. Zusätzliche Prüfungen für spezielle Fälle
     # Rechnung ist bereits bezahlt - keine weiteren Aktionen möglich
@@ -298,9 +306,56 @@ def check_action_required(
         if reference(invoice) and delivery(invoice):
             allowed_actions.decline = False
         if is_treasurer and allowed_actions.action and next_step and next_step.step_id in {'MARK_AS_PAID', 'PAID'}:
+            from core.payment_detection import restored_transfer
             from core.payment_discount import payment_options
+            allowed_actions.transfer_restored = restored_transfer(db, invoice) is not None
             allowed_actions.discount_options = payment_options(invoice, payable)
+    if invoice.bank_review:
+        allowed_actions.decline = allowed_actions.paid = False
+        if next_step and next_step.step_id in {'MARK_AS_PAID', 'PAID'}:
+            allowed_actions.action = False
+    if next_step and (is_treasurer or allowed_actions.action):
+        allowed_actions.payment_method_target = payment_method_target(db, invoice, payable)
     return allowed_actions
+
+
+def payment_method_target(db, invoice, payable=None):
+    """Only change the payment instruction, never evidence of a past payment."""
+    from core.customer_refunds import reference
+    from core.payment_detection import invoice_has_discount
+    if (invoice.is_outgoing or invoice.is_self_billed or invoice.is_supplier_credit or reference(invoice)
+            or invoice.is_archived or invoice.is_paid or not invoice.budget_id
+            or invoice.status in {InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED}
+            or invoice.bank_review or invoice.return_review or invoice.direct_debit_blocked_at
+            or invoice.payment_date or invoice.cash_paid_amount is not None):
+        return None
+    if invoice.payment_method == 'transfer' and invoice_has_discount(invoice):
+        return None
+    value = payable or balance(db, invoice)
+    if value.tracked or value.outstanding <= 0:
+        return None
+    return 'transfer' if invoice.payment_method == 'direct_debit' else 'direct_debit'
+
+
+@router.put('/invoice/{invoice_id}/payment-method', dependencies=[Depends(require_permission('invoice.write'))])
+def change_payment_method(command: PaymentMethodChange, request: Request,
+                          invoice: InvoiceModel = Depends(get_accessible_invoice),
+                          db: Session = Depends(get_db), token: dict = Depends(valid_access_token)):
+    # get_accessible_invoice locks the parent and refreshes the caller's roles on writes.
+    check_revision(invoice, request.headers.get('if-match'))
+    actor = UserModel.get_internal_id_by_keycloak_id(db, token['sub'])
+    treasury = 'treasurer' in roles_for(token)
+    actions = check_action_required(db, token, invoice, treasury)
+    if not treasury and not actions.action:
+        raise HTTPException(403, 'Nur die Kasse oder die zuständige Bearbeitung darf die Zahlungsart ändern.')
+    if command.payment_method != actions.payment_method_target:
+        raise HTTPException(409, 'Diese Zahlungsart ist für die Rechnung nicht verfügbar. Bitte den Vorgang neu laden.')
+    invoice.payment_method = command.payment_method
+    comment = ('Von Lastschrift auf Überweisung geändert.' if command.payment_method == 'transfer'
+               else 'Von Überweisung auf Lastschrift geändert.')
+    record_invoice_change(db, invoice, actor, 'payment.method_changed', comment=comment)
+    db.commit()
+    return {'version': invoice.version, 'payment_method': invoice.payment_method}
 
 
 @router.post('/invoice/{invoice_id}/return-to-draft', dependencies=[Depends(require_permission('invoice.write'))])
@@ -356,6 +411,16 @@ def get_workflows_for_invoice(
         comments = comments_for_steps(db, accessible_invoice_check, workflows)
         for workflow in workflows:
             workflow.completed_by_name = UserModel.get_user_pretty_format(db, workflow.completed_by) if workflow.completed_by else None
+            if workflow.step_id == 'MARK_AS_PAID' and workflow.completed and workflow.completed_at:
+                from models.audit import AuditEvent
+                statement = db.query(AuditEvent.id).filter_by(
+                    entity_type='invoice', entity_id=str(invoice_id), action='invoice.balance_settled',
+                    actor_id=None).filter(AuditEvent.created_at >= workflow.completed_at,
+                                          AuditEvent.data['action_comment'].as_string() == 'Kontoauszug').first()
+                if statement:
+                    workflow.statement_closure = True
+                    person = workflow.completed_by_name
+                    workflow.completed_by_name = 'System · Kontoauszug' + (f' (bestätigt von {person})' if person else '')
             workflow.comments = comments.get((workflow.step_id, workflow.step_position), [])
 
     return workflows
@@ -448,6 +513,9 @@ def process_next_step(
 
         record_invoice_change(db, invoice, user_id, "workflow." + next_step.step_id + ('.MANUAL' if command.manual_delivery else ''),
                               comment=command.comment, workflow_step=next_step, correction=executor.payment_discount)
+        if invoice.bank_review:
+            from core.bank_review import finish
+            finish(db, invoice, token_data)
         on_commit(db, "workflow.step", step=step_id, state="completed" if next_step.completed else "partial",
                   duration_ms=elapsed(start))
         db.commit()
@@ -491,6 +559,13 @@ def mark_invoice_as_paid(
 ):
     require_open(invoice)
     check_revision(invoice, request.headers.get("if-match"))
+    result = apply_payment(db, invoice, token_data, is_treasurer, command)
+    db.commit()
+    return result
+
+
+def apply_payment(db, invoice, token_data, is_treasurer, command):
+    require_open(invoice)
     from api.invoices import lock_budgets
     lock_budgets(db, *distribution.amounts(invoice))
     require_delivery_settled(db, invoice)
@@ -539,7 +614,6 @@ def mark_invoice_as_paid(
             raise RuntimeError("Benachrichtigung konnte nicht vorgemerkt werden.") from e
         record_invoice_change(db, invoice, user_id, "workflow.paid", comment=command.comment if command else None,
                               workflow_step=declined_step, correction=discount)
-        db.commit()
         return {"message": "Zahlung erfasst. Der bisherige Freigabeverlauf bleibt erhalten."}
     else:
         emit("workflow.step", step="PAID", state="denied", code="STEP_FORBIDDEN")

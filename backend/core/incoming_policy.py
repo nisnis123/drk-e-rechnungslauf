@@ -25,6 +25,9 @@ def field_error(errors):
 def validate_intake(db, invoice):
     if invoice.is_outgoing:
         return
+    from core.payment_detection import is_direct_debit, invoice_has_discount
+    if is_direct_debit(invoice) and invoice_has_discount(invoice):
+        field_error({'payment_method': 'Bei Skonto ist nur Zahlung auf Rechnung möglich.'})
     requirements = policy(db, invoice)
     errors = {}
     for name in requirements['required_fields']:

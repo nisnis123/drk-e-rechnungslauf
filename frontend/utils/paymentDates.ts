@@ -6,6 +6,24 @@ export function berlinDay(date = new Date()): string {
   return berlin.format(date);
 }
 
+// Both inputs are calendar days. Adding UTC days avoids a shift across DST changes.
+export function firstReminderInView(dueDate?: string | null, today = berlinDay()): boolean {
+  if (!dueDate) return false;
+  const threshold = new Date(today);
+  threshold.setUTCDate(threshold.getUTCDate() + 3);
+  return Date.parse(dueDate.slice(0, 10)) <= threshold.getTime();
+}
+
+export function observeBerlinDay(update: (day: string) => void) {
+  const refresh = () => update(berlinDay());
+  const timer = window.setInterval(refresh, 60_000);
+  document.addEventListener('visibilitychange', refresh);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', refresh);
+  };
+}
+
 interface PaymentContext {
   documentDate?: string | null;
   budgetStartDate?: string | null;

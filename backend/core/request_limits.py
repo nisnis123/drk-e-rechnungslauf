@@ -17,7 +17,7 @@ class RequestLimits:
         self.slots = asyncio.Semaphore(concurrency)
         self.image_slots = asyncio.Semaphore(1)
         self.upload_paths = re.compile(upload_paths or (
-            rf"^/api/v1/(?:admin/letterhead/source|invoices/{UUID_PATTERN}/upload(?:-xml)?|ocr/?|incoming-e-invoices/(?:rechnung-verarbeiten|preview|invoice))$"))
+            rf"^/api/v1/(?:bank-import/(?:preview|confirm)|admin/letterhead/source|invoices/{UUID_PATTERN}/upload(?:-xml)?|ocr/?|incoming-e-invoices/(?:rechnung-verarbeiten|preview|invoice))$"))
 
     async def reject(self, scope, send, status, detail):
         scim = scope.get("path", "").startswith("/api/v1/scim/v2")

@@ -55,6 +55,10 @@ export const historyChanges = (event: HistoryEntry) => event.changes.filter(chan
 export function historyValue(field: string, value: unknown, event: HistoryEntry, side: 'before' | 'after' = 'after'): string {
   if (value == null || value === '') return '–';
   if (field === 'status') return statusDisplayMap[String(value)] || auditValue(value);
+  if (field === 'payment_method') {
+    if (value === 'direct_debit') return 'Lastschrift';
+    if (value === 'transfer') return 'Überweisung';
+  }
   if (['amount', 'payment_amount', 'incoming_delta', 'outgoing_delta'].includes(field) &&
     (typeof value === 'string' || typeof value === 'number')) {
     const currency = event.changes.find(change => change.field === 'currency')?.[side];

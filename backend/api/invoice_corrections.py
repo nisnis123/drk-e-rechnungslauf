@@ -16,6 +16,9 @@ from api.invoices import validate_invoice_access
 from api.letterhead import active_letterhead
 from core.access import FINANCE_ROLES, roles_for
 from core import receipt_waiver
+from core.return_decisions import Decision, decide
+from core.payment_returns import FollowUp, TASKS, permitted_tasks, pending_fee, payments as returnable_payments
+from core.org_memberships import assignments_for
 from core.audit import record_invoice_change
 from core.bank_validation import optional_iban
 from core.budget_distribution import amounts
@@ -121,6 +124,8 @@ class Settlement(Revision):
 def editable_credit_context(db, request, invoice_id, version):
     config, claims, actor = locked_financial_context(db, request, 'invoice.read')
     invoice = validate_invoice_access(db, invoice_id, actor, bool(roles_for(claims) & FINANCE_ROLES), for_update=True)
+    if (invoice.return_review or {}).get('pending') and invoice.is_outgoing:
+        raise HTTPException(409, 'Bitte zuerst über die Rückbuchung entscheiden.')
     if invoice.status in PAID and 'treasurer' not in roles_for(claims):
         raise HTTPException(403, 'Nach Zahlungseingang kann nur die Kasse die Rechnung korrigieren.')
     check_revision(invoice, str(version))
@@ -188,6 +193,8 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
         and not refund_review_pending(db, invoice) and available(db, invoice, actor, treasurer='treasurer' in roles_for(claims)))
     positions = []
     intro = None
+    if invoice.is_outgoing and (invoice.return_review or {}).get('pending'):
+        may_create = False
     if may_create:
         history = issued_rows(db, invoice)
         original = original_document(invoice)
@@ -230,26 +237,72 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
         transactions = db.query(InvoiceSettlement).filter(or_(InvoiceSettlement.invoice_id == invoice.id,
             InvoiceSettlement.offset_invoice_id == invoice.id)).order_by(
             InvoiceSettlement.booking_date.desc(), InvoiceSettlement.created_at.desc(), InvoiceSettlement.id.desc())
-        if invoice.is_outgoing or invoice.is_supplier_credit:
-            for event in transactions:
+        history = transactions.all()
+        from core.bank_review import observed_methods
+        methods = {} if invoice.is_outgoing or invoice.is_supplier_credit else observed_methods(db, invoice, history)
+        for event in history:
+            if invoice.is_outgoing or invoice.is_supplier_credit or invoice.return_review or event.id in methods:
                 entry = dict(id=event.id, kind=event.kind, date=event.booking_date,
                     recorded_at=event.created_at, actor_id=event.created_by, amount=str(event.amount),
                     number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number) if treasury else None)
                 # Only a waiver's own evidence is a reason. Payment notes may contain bank references.
                 if treasury and event.kind == 'goodwill' and event.invoice_id == invoice.id:
                     entry['waiver_reason'] = event.evidence
+                if event.id in methods:
+                    entry['early_bank_method'] = methods[event.id]
+                if event.kind == 'return':
+                    entry['return_details'] = {k:v for k,v in (event.return_details or {}).items()
+                                               if treasury or k in ('outstanding','bank','method','fee')}
                 timeline.append(entry)
         if treasury:
             events = [dict(id=event.id, kind=event.kind, amount=str(event.amount), date=event.booking_date,
                 evidence=event.evidence, other_number=(event.offset_number if event.invoice_id == invoice.id else event.invoice_number))
-                for event in transactions.limit(25)]
+                for event in history[:25]]
     add_timeline_actors(db, invoice, timeline, waiver_request, actor, treasury)
-    return dict(balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
+    review = None
+    if invoice.bank_review:
+        from core.bank_review import admission, needs_verifier
+        payments = invoice.bank_review['payments']
+        review = dict(debit=all(p['method'] == 'direct_debit' for p in payments),
+                      independent=needs_verifier(invoice),
+                      can_verify=treasury and admission(db, invoice, actor) == (True, '', False))
+    follow_up = None
+    if invoice.return_review:
+        units = {a.org_unit_id for a in assignments_for(db, actor) if a.responsible}
+        follow_up = dict(invoice.return_review, allowed=permitted_tasks(invoice, actor, treasury, units, db=db))
+        if invoice.is_outgoing and follow_up.get('pending'):
+            follow_up.update(fee=str(pending_fee(db, invoice)),
+                can_replace=bool(invoice.document_data and not (value.paid or value.credit or value.settled
+                                 or value.offset_in or value.reduction)))
+    return dict(return_payments=returnable_payments(db, invoice, value) if treasury and value.paid else [],
+                return_review=follow_up, bank_review=review, balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
                 can_create_full_refund=paid and may_create and not any(item.state in {'queued', 'issued'} for item in credit_rows),
                 needs_refund_approval=bool(paid), manual_refundable=str(manual_refundable(db, invoice, value)),
                 receipt_discount=discount, receipt_waiver=waiver, waiver_request=waiver_request,
                 remainder_action=remainder_action(discount, waiver, value),
                 can_record_payment=may_pay, events=events, credits=credits, timeline=timeline, budget_adjustments=budget_adjustments)
+
+
+@router.post('/invoice/{invoice_id}/return-decision')
+def decide_return(invoice_id: InvoiceId, command: Decision, request: Request, db: Session = Depends(get_db)):
+    _, claims, actor = locked_financial_context(db, request, 'invoice.read')
+    return decide(db, invoice_id, actor, claims, command)
+
+
+@router.post('/invoice/{invoice_id}/return-review')
+def complete_return_task(command: FollowUp, invoice: Invoice = Depends(get_accessible_invoice),
+                         db: Session = Depends(get_db), claims=Depends(valid_access_token)):
+    actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
+    check_revision(invoice, str(command.version))
+    units = {a.org_unit_id for a in assignments_for(db, actor) if a.responsible}
+    if invoice.is_outgoing or command.task not in permitted_tasks(invoice, actor, 'treasurer' in roles_for(claims), units, db=db):
+        raise HTTPException(403, 'Diese Aufgabe ist nicht zur Bearbeitung freigegeben.')
+    tasks = [t for t in invoice.return_review['tasks'] if t != command.task]
+    invoice.return_review = dict(invoice.return_review, tasks=tasks, pending=bool(tasks))
+    record_invoice_change(db, invoice, actor, 'payment.return_reviewed', comment=command.note,
+                          correction={'task': TASKS[command.task]})
+    db.commit()
+    return {'confirmed': True}
 
 
 def prepare_credit(db, request, invoice_id, command):
@@ -474,9 +527,27 @@ def decide_waiver(command: WaiverDecision, invoice: Invoice = Depends(get_access
     return result
 
 
+@router.post('/invoice/{invoice_id}/bank-review')
+def verify_statement(command: Revision, request: Request, invoice_id: InvoiceId, db: Session = Depends(get_db)):
+    from core.bank_review import finish
+    _, claims, actor = locked_financial_context(db, request, 'bank.import')
+    invoice = validate_invoice_access(db, invoice_id, actor, True, for_update=True)
+    check_revision(invoice, str(command.expected_invoice_version))
+    if not finish(db, invoice, claims, verifier=actor):
+        raise HTTPException(409, 'Keine offene Kontoauszugsprüfung.')
+    db.commit()
+    return dict(confirmed=True)
+
+
 @router.post('/invoice/{invoice_id}/settle')
 def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoice), claims=Depends(valid_access_token),
            db: Session = Depends(get_db)):
+    result = apply_settlement(db, claims, invoice, command)
+    db.commit()
+    return result
+
+
+def apply_settlement(db, claims, invoice, command):
     if 'treasurer' not in roles_for(claims):
         raise HTTPException(403, 'Nur die Kasse kann Zahlungen und Verrechnungen erfassen.')
     actor = User.get_internal_id_by_keycloak_id(db, claims['sub'])
@@ -588,7 +659,6 @@ def settle(command: Settlement, invoice: Invoice = Depends(get_accessible_invoic
         if option and not invoice.is_archived:
             raise HTTPException(409, 'Der Restbetrag konnte nicht vollständig ausgeglichen werden.')
     result = dict(balance=balance(db, invoice).payload(), version=invoice.version)
-    db.commit()
     return result
 
 

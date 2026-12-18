@@ -9,6 +9,18 @@
 
 Da eine signierte Version unveränderlich ist, legst du für Änderungen eine neue Version an. Laufende Rechnungen behalten ihre bisherige Version. Bei zulässigen Korrekturen wird der Pfad innerhalb dieser Version neu ermittelt. Frühere Freigaben bleiben im Verlauf erhalten.
 
+## Vollständige Zuordnung beim Bankimport
+
+Im aktuellen Standard kann ein Admin im Entwurf **Alle buchbaren Umsätze zuordnen** einschalten. Speichere und signiere die neue Version. Die aktive Regel gilt beim [Bankimport](BANKIMPORT.md#prüfliste-und-zuordnungspflicht) für das gewählte Konto, unabhängig von der Prozessversion der zugeordneten Rechnungen. Bereits erfasste und ausgeschlossene Umsätze sowie ausdrücklich bestätigte Dopplungen blockieren die Prüfung nicht. Standardmäßig kann die Kasse einzelne Umsätze offen lassen.
+
+## Zahlungsabschluss per Kontoauszug
+
+Im aktuellen Standard kann ein Admin im Entwurf **Abschluss durch Kontoauszug erlauben** aktivieren. Damit darf die Person aus der Kasse, die die Rechnung freigegeben hat, auch den [Bankimport](BANKIMPORT.md) bestätigen. Der Verlauf zeigt das System mit dem Nachweis „Kontoauszug“ und dokumentiert, wer die Datei bestätigt hat. Wer die Überweisung bei der Bank ausgelöst hat, lässt sich daraus nicht ableiten.
+
+Die Ausnahme ist standardmäßig ausgeschaltet und gilt ausschließlich für eingelesene Umsätze. Wird die Option deaktiviert und die Version signiert, muss auch bei einer manuellen Zahlung eine andere Person aus der Kasse bestätigen. Das gilt selbst bei zusätzlicher Leitungsfreigabe. Bestehende signierte Prozesse behalten ihre bisherigen Regeln für manuelle Zahlungen. Offene Sachprüfungen, Budgetfreigaben und zusätzliche Freigaben bleiben bei jeder Einstellung erforderlich.
+
+Bei bereits vor der Freigabe verbuchten Zahlungen zeigt **Zahlungsausgang bestätigt** den Kontonachweis. Wird nach der sachlichen Prüfung eine Leitungsfreigabe erforderlich, prüft die Leitung die Rechnung in einem eigenen Schritt. Der Systemabschluss erfolgt erst nach der letzten erforderlichen Freigabe und nur bei vollständigem Ausgleich. In älteren Prozessversionen ohne den Schalter reicht dafür der bereits vorliegende Kontoauszug auch bei Personenidentität. Ist die Option ausdrücklich deaktiviert, prüft bei Personenidentität weiterhin eine zweite Person aus der Kasse den Nachweis.
+
 ## Welche Freigaben sind nötig?
 
 Die Standardgrenzen gelten für EUR. Ab **500 Euro einschließlich** wird die Leitung informiert, erst **über 1.000 Euro** ist eine zusätzliche Freigabe vorgesehen. Admins und bei einem bereits aktiven Prozess mit Regelversion 3 auch Kassiere können die Grenzen ändern. Die untere muss positiv und kleiner als die obere sein. Die Kasse kann ausschließlich diese beiden Wertgrenzen bearbeiten und signieren. Die Kassengrenze für den Verzicht auf Restbeträge legt die Administration separat fest.
@@ -21,12 +33,21 @@ Die Standardgrenzen gelten für EUR. Ab **500 Euro einschließlich** wird die Le
 | EUR-Ausgang aus Wahlamtsbudget oder von der Kasse erstellt | Direkter Versand nach den jeweiligen Rollenregeln. Bei Wahlamtsbudgets bleibt die Information einer vorhandenen übergeordneten Leitung ab der unteren Grenze erforderlich. |
 | Fremdwährung | Zwei verschiedene Personen prüfen und bestätigen die Zahlung bzw. den Versand. Die EUR-Grenzen werden nicht auf den Nominalbetrag angewendet. |
 
-Maßgeblich ist die nächste besetzte, als gewähltes Gremium gekennzeichnete Leitung. Hinterlege aktive Verantwortliche mit E-Mail-Adresse. Eine Mitgliedschaft allein genügt nicht. Beim eigenen EUR-Eingang des obersten gewählten Gremiums entfällt die höhere Leitungsstufe ab Regelversion 2.
+Die Aufgabe erhält die nächste besetzte, als gewähltes Gremium gekennzeichnete Leitung. Verantwortliche höherer gewählter Gremien derselben Organisationslinie können die [Leitungsfreigabe in Ersatzvornahme](BERECHTIGUNGEN.md#zuständigkeiten-und-freigaben) direkt am Beleg erteilen. Hinterlege aktive Verantwortliche mit E-Mail-Adresse. Eine Mitgliedschaft allein genügt nicht. Beim eigenen EUR-Eingang des obersten gewählten Gremiums entfällt die höhere Leitungsstufe ab Regelversion 2.
 
 Bei Eingängen müssen mindestens zwei Personen beteiligt sein. Übernimmt der einzige aktive Kassier selbst die Budgetfreigabe, muss eine andere zuständige Leitungsperson vor der Zahlung freigeben. Fehlt diese Person, kläre zunächst die Zuordnung. Wenn eine Rechnung mehrere Budgets betrifft, prüfe die Zuständigkeiten und die [Budgetampel](BUDGETAMPEL.md) für jeden Anteil.
 
+## Zahlungsart bei Eingangsrechnungen
+
+Bei Skonto ist die Überweisung vorgegeben. Das gilt auch bei mehreren Skontostufen und bei manuell erfassten PDF-Rechnungen. Bei der Erfassung im Upload oder im Posteingang entfällt die Lastschriftoption.
+
+Die Kasse und die für den aktuellen Schritt zuständige Person können bei offenen Rechnungen unter **Prüfung und Freigabe → ⋯ → Zahlungsart ändern** einen Erfassungsfehler korrigieren. Bereits erteilte Freigaben bleiben erhalten. Die Änderung erscheint mit Name und Zeitpunkt im Änderungsverlauf. Sie löst keine Bankzahlung aus und widerruft keinen Bankauftrag.
+
+Bei der Umstellung korrigiert das System offene Skontorechnungen mit irrtümlich erfasster Lastschrift und protokolliert die Änderung. Bereits bezahlte, abgelehnte, archivierte oder in der Zahlungsprüfung befindliche Vorgänge bleiben unberührt. Nach der Freigabe erscheint der Zahlungsauftrag in der Aufgabenliste und in der nächsten Kassenmail um 17 Uhr. Prüfe vor der Überweisung, ob ein Einzug erfolgt oder angekündigt ist. Kläre widersprüchliche Angaben mit dem Lieferanten, um eine Doppelzahlung zu vermeiden.
+
 ## Korrekturen und Stornos
 
+- **Bei einer Zahlungsrückgabe** öffnet die Kasse die betroffene Zahlung über den [Bankimport](BANKIMPORT.md#rücklastschriften-und-zurückgeholte-überweisungen) oder am Beleg über **⋯ → Wegen Rückbuchung wieder öffnen** wieder. Beleg, bisherige Freigaben und Zahlungsnachweis bleiben erhalten. Bei Ausgangsrechnungen können anschließend die zuständigen Budgetverantwortlichen oder die Kasse die Gebühr zuordnen und das weitere Vorgehen festlegen.
 - **Vor dem Ausgangsversand** kann ein offener Vorgang mit **Zurück zum Entwurf** neu bearbeitet werden. Die Nummer bleibt erhalten, die Freigabe beginnt erneut. Ab gespeichertem Versandauftrag ist dieser Weg gesperrt.
 - **Nach dem Versand** unterscheidet **Weitere Optionen → Workflow abbrechen** den internen Abschluss vom Versand einer Stornorechnung. Ein Abbruch ruft laufende E-Mails nicht zurück und erfasst keine Rückzahlung. Prüfe Beleg, Empfänger und [Versandstatus](POSTFACH.md#ungeklärter-versand).
 - **Bei einem Lieferantenstorno** prüfst du zuerst, zu welchem Original der Beleg gehört. Die automatische Zuordnung setzt ein eindeutiges, vollständiges und strukturiertes Storno voraus. Bei offenen Vorgängen wird die Reservierung aufgehoben. Wurde die Rechnung bereits bezahlt, bestätigt die Kasse zunächst den Eingang der Rückzahlung mit Datum und Nachweis. Erfasse einen unklaren Stornobeleg keinesfalls als neue Ausgabe.
@@ -38,6 +59,14 @@ Bei Eingängen müssen mindestens zwei Personen beteiligt sein. Übernimmt der e
 **Ausgehende Teilgutschriften** kannst du unter **Prüfung und Freigabe → ⋯ → Teilgutschrift erstellen** anlegen. Wähle die betreffenden Positionen und Mengen aus und kontrolliere die Vorschau. Sobald die Zustellung bestätigt ist, sinkt der offene Betrag. Prüfe vor einem späteren Vollstorno, welche Teilgutschriften es bereits gibt.
 
 Unter **Zahlung erfassen** trägst du den tatsächlich eingegangenen Betrag ein. Bei einer Teilzahlung bleibt der Rest offen, ein bestätigter Mehrbetrag erscheint als Guthaben. Unter **Korrekturen und Rückzahlungen → Kasse** kannst du eine Rückzahlung mit Datum und Nachweis bestätigen oder das Guthaben mit einer offenen Rechnung derselben Partei in derselben Währung verrechnen. Die Überweisung selbst erfolgt außerhalb der App.
+
+### Zahlungseingang und Erinnerungen bei Ausgangsrechnungen
+
+Nach dem Versand steht **Zahlungseingang bestätigen** im Vordergrund. Drei Kalendertage vor Fälligkeit wechselt die Anzeige zu **Erste Erinnerung versenden**. Du kannst in beiden Phasen **Zahlung erfassen** oder über **Weitere Optionen** selbst eine Erinnerung versenden. Nach der ersten regulären Erinnerung wird auch **Mahnverfahren dokumentieren** sichtbar.
+
+Solange die zweite Erinnerung gesperrt ist, steht **Zahlungseingang bestätigen** im Vordergrund. Ein Hinweis nennt bei einer Mahnpause den ersten möglichen Versandtag. Steht die Bestätigung des ersten Versands durch den Mailserver noch aus, zeigt die Ansicht diese Bedingung an. Sobald der Versand möglich ist, wechselt die Anzeige automatisch zu **Zweite Zahlungserinnerung versenden**. Den Versand löst du weiterhin selbst über **Weitere Optionen** aus.
+
+Ist die Rechnung am 15. Januar fällig, wechselt die Anzeige am 12. Januar. Ist am 16. Januar noch ein Betrag offen, erscheint die Aufgabe in der Kassenmail um 17 Uhr deutscher Zeit. Eine Mahnpause verschiebt die Aufgabe. Die App verschickt keine automatische Zahlungserinnerung an den Kunden.
 
 ### Skonto und Restverzicht bei Ausgangsrechnungen
 

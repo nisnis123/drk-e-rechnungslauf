@@ -99,7 +99,7 @@ export function sourceDistributionLines(metadata: Record<string, unknown> | null
 export function documentGrossAmounts(lines: DocumentLine[]): string[] {
   const amounts = lines.map(line => cents(lineNet(line)));
   const groups = new Map<string, number[]>();
-  lines.forEach((line, index) => { const key = `${line.steuerkategorie}:${line.umsatzsteuersatz.replace(',', '.')}`; const group = groups.get(key) || []; group.push(index); groups.set(key, group); });
+  lines.forEach((line, index) => { const key = `${line.steuerkategorie}:${scaled(line.umsatzsteuersatz, 2)}`; const group = groups.get(key) || []; group.push(index); groups.set(key, group); });
   for (const indexes of groups.values()) {
     const rate = scaled(lines[indexes[0]!]!.umsatzsteuersatz, 2);
     let base = 0n, previousTax = 0n;

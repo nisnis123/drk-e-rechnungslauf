@@ -51,6 +51,8 @@ def save_setting(value: YearSetting, request: Request, db: Session = Depends(get
         if not row.enabled:
             for budget in db.query(Budget).filter(years.in_year(year),
                     Budget.plan_status == 'provisional').order_by(Budget.id).with_for_update():
+                if budget.id == row.donation_budget_id:
+                    continue
                 budget.plan_status = 'carried'
                 schedule(db, budget.id, actor_id=actor)
         db.add(AuditEvent(actor_id=actor, entity_type='budget_policy', entity_id=str(row.revision),
@@ -160,6 +162,7 @@ def load_plan(year: int, db: Session = Depends(get_db), token=Depends(require_pe
 
 def validate_rows(db, rows, current, previous):
     units = {u['id'] for u in unit_list(db)}
+    rules = years.year_policy(db)
     used = years.referenced_ids(db, list(current))
     names, sources, ids = set(), set(), set()
     for r in rows:
@@ -169,6 +172,8 @@ def validate_rows(db, rows, current, previous):
                 raise HTTPException(409, 'Budget oder Vorjahresbezug nicht mehr aktuell. Bitte neu laden.')
             ids.add(r.id)
         if r.action != 'keep':
+            if item:
+                years.require_replaceable(rules, item)
             if not item or (r.action == 'delete' and r.id in used):
                 raise HTTPException(409, 'Das Budget wird bereits verwendet. Nur Archivierung möglich.')
             continue

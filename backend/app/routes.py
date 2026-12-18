@@ -6,10 +6,10 @@ from api import (
     outgoing_workspace, process_admin, provisioning_admin, retention, scim,
     users, workflows, workspace, inbox_bundles, audit, outgoing_cancellation, incoming_cancellations,
 )
-from api import budget_monitoring, budget_plans, invoice_corrections, self_billing
+from api import bank_import, budget_monitoring, budget_plans, invoice_corrections, self_billing
 
 API_ROUTERS = tuple(module.router for module in (
-    budget_plans, budget_monitoring, invoice_corrections, self_billing,
+    bank_import, budget_plans, budget_monitoring, invoice_corrections, self_billing,
     users, invoices, budgets, budget_bookings, org_units, dashboard, workflows,
     e_invoices_incoming, e_invoices_outgoing, issuer, outgoing_workspace,
     branding, letterhead, ocr, workspace, identity, process_admin, retention,

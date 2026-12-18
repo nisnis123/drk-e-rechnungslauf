@@ -1,7 +1,10 @@
 """Synthetic direct-debit detection, corrected source data and treasury follow-ups."""
 import json
+import runpy
 import unittest
+from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import patch
 
 import database
@@ -16,10 +19,20 @@ from models.budget import Budget
 from models.audit import AuditEvent
 from models.notifications import NotificationEvent
 from models.user_org_unit import UserOrgUnit
-from workflows.notification_dispatch import open_tasks, task_recipients
+from workflows.notification_dispatch import open_tasks, task_recipients, actionable_assignments, task_assignments
+
+
+def repair_discounts():
+    repair = runpy.run_path(str(Path(__file__).parents[1] / 'alembic/versions/0046a_discount_payment_method.py'))['repair']
+    with database.engine.begin() as conn:
+        repair(conn)
 
 
 class DetectionTests(unittest.TestCase):
+    def test_expired_discount_also_takes_precedence_over_structured_debit_code(self):
+        self.assertIsNone(direct_debit_hint({'zahlungsart_codes': ['59'], 'rechnungsdatum': '2020-01-01',
+            'zahlungsbedingung_text': '#SKONTO#TAGE=14#PROZENT=2.00#'}))
+
     def test_codes_and_payment_announcement_with_dates_and_umlauts(self):
         for code in ['49', '59']:
             data = ubl(extra=f'<cac:PaymentMeans><cbc:PaymentMeansCode>{code}</cbc:PaymentMeansCode></cac:PaymentMeans>')
@@ -88,6 +101,158 @@ class DirectDebitTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def change(self, id, method, user='treasurer', version=None):
+        return self.client.put(f'/api/v1/workflows/invoice/{id}/payment-method',
+            headers={**self.headers(user), 'If-Match': str(version or self.get(id)['version'])},
+            json={'payment_method': method})
+
+    def target(self, id, user='treasurer'):
+        response = self.client.get(f'/api/v1/workflows/invoice/{id}/actionrequired/', headers=self.headers(user))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['payment_method_target']
+
+    def test_xml_discount_overrides_debit_announcement_and_prevents_api_bypass(self):
+        self.data = self.data.replace(b'</cbc:Note>', b'\n#SKONTO#TAGE=14#PROZENT=2.00#</cbc:Note>')
+        files = {'datei': ('synthetic.xml', self.data)}
+        preview = self.client.post('/api/v1/incoming-e-invoices/preview', headers=self.headers(), files=files).json()
+        self.assertIsNone(preview['direct_debit_hint'])
+        self.assertTrue(preview['metadata']['skontostaffeln'])
+        response = self.client.post('/api/v1/incoming-e-invoices/invoice', headers=self.headers(),
+            files=files, data={'data': json.dumps(self.value)})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('payment_method', response.json()['detail']['field_errors'])
+        id = self.create('transfer')
+        self.assertIsNone(self.target(id, 'member'))
+        self.approve(id)
+        self.assertIsNone(self.target(id))
+        self.assertEqual(self.change(id, 'direct_debit').status_code, 409)
+        self.assertEqual(self.get(id)['payment_method'], 'transfer')
+
+    def test_current_reviewer_can_change_payment_before_approval(self):
+        id = self.create('transfer')
+        self.assertEqual(self.target(id, 'member'), 'direct_debit')
+        response = self.change(id, 'direct_debit', 'member')
+        self.assertEqual(response.status_code, 200, response.text)
+        with database.SessionLocal() as db:
+            self.assertFalse(db.query(NotificationEvent).filter_by(invoice_id=id, kind='direct_debit_info').count())
+        self.approve(id)
+        self.assertIsNone(self.target(id, 'member'))
+        self.assertEqual(self.change(id, 'transfer', 'member').status_code, 403)
+        self.assertEqual(self.change(id, 'transfer', 'outsider').status_code, 403)
+        self.assertEqual(self.get(id)['payment_method'], 'direct_debit')
+
+    def test_treasury_can_correct_after_approval_without_changing_original_or_budget(self):
+        id = self.create()
+        self.approve(id)
+        version = self.get(id)['version']
+        self.assertEqual(self.target(id), 'transfer')
+        headers = self.headers('treasurer')
+        headers.pop('If-Match')
+        response = self.client.put(f'/api/v1/workflows/invoice/{id}/payment-method',
+            headers=headers, json={'payment_method': 'transfer'})
+        self.assertEqual(response.status_code, 428)
+        with database.SessionLocal() as db:
+            remaining = db.get(Budget, 1).remaining_amount
+            revision = db.get(Invoice, id).budget_control_revision
+        response = self.change(id, 'transfer', version=version)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['version'], version + 1)
+        self.assertEqual(self.change(id, 'direct_debit', version=version).status_code, 409)
+        self.assertEqual(self.change(id, 'transfer').status_code, 409)
+        self.assertIn(id, [row['id'] for row in self.workspace()['tasks']['items']])
+        self.assertNotIn(id, [row['id'] for row in self.workspace()['direct_debit_info']['items']])
+        with database.SessionLocal() as db:
+            invoice = db.get(Invoice, id)
+            self.assertEqual(invoice.xml_blob, self.data)
+            self.assertEqual(invoice.budget_control_revision, revision)
+            self.assertEqual(db.get(Budget, 1).remaining_amount, remaining)
+            notice = db.query(NotificationEvent).filter_by(invoice_id=id, kind='direct_debit_info').one()
+            self.assertIsNotNone(notice.processed_at)
+            event = db.query(AuditEvent).filter_by(entity_id=id, action='payment.method_changed').one()
+            self.assertEqual(event.actor_id, 2)
+            treasury = Recipient(2, 'treasurer@example.org', {'treasurer'}, set())
+            assigned = actionable_assignments(db, task_assignments(db, open_tasks(db), [treasury]))
+            task = assigned[treasury.key][id]
+            self.assertEqual(task.step.step_id, 'MARK_AS_PAID')
+            self.assertIn('von Lastschrift auf Überweisung', task.detail(datetime(2026, 12, 31)))
+        self.assertEqual(self.change(id, 'direct_debit').status_code, 200)
+        self.assertNotIn(id, [row['id'] for row in self.workspace()['tasks']['items']])
+        with database.SessionLocal() as db:
+            notice = db.query(NotificationEvent).filter_by(invoice_id=id, kind='direct_debit_info', processed_at=None).one()
+            self.assertIn('auf Lastschrift geändert', notice.detail)
+            self.assertIn('Keine Überweisung', notice.detail)
+
+    def test_only_open_unpaid_discounted_incoming_debits_are_migrated(self):
+        terms = '#SKONTO#TAGE=14#PROZENT=2.00#'
+        eligible = [{'payment_terms': terms}, {'discount_percentage': Decimal('2')},
+                    {'document_data': {'manual_discount': [{'percent': '2.50', 'days': 7}, {'percent': '1.50', 'days': 14}]}}]
+        protected = [{'payment_terms': 'Zahlung innerhalb von 14 Tagen'}, {'is_archived': True},
+                     {'payment_method': 'transfer'}, {'is_self_billed': True}, {'is_outgoing': True},
+                     {'payment_amount': 0},
+                     {'cash_paid_amount': 1}, {'status': InvoiceStatus.PAID}, {'status': InvoiceStatus.REJECTED},
+                     {'document_data': {'_customer_refund': {'credit_id': 'test'}}}]
+        for field in ('bank_review', 'return_review'):
+            if hasattr(Invoice, field):
+                protected.append({field: {'review': True}})
+        with database.SessionLocal() as db:
+            ids = []
+            for n, case in enumerate(eligible + protected):
+                values = dict(invoice_number=f'SYN-DISCOUNT-{n}', amount=100, currency='EUR', payment_method='direct_debit',
+                              payment_terms=terms if n >= len(eligible) else None)
+                item = Invoice(**(values | case))
+                db.add(item)
+                db.flush()
+                ids.append(item.id)
+            db.commit()
+        repair_discounts()
+        with database.SessionLocal() as db:
+            events = db.query(AuditEvent).filter_by(action='payment.method_migrated').all()
+            self.assertCountEqual([event.entity_id for event in events], ids[:len(eligible)])
+            for n, id in enumerate(ids):
+                row = db.get(Invoice, id)
+                case = (eligible + protected)[n]
+                self.assertEqual(row.version, 2 if n < len(eligible) else 1, case)
+                self.assertEqual(row.payment_method, 'transfer' if n < len(eligible) else case.get('payment_method', 'direct_debit'), case)
+
+    def test_repair_legacy_bt20_preserves_approval_and_reinstates_payment_once(self):
+        from core.audit_display import history_entry
+        from workflows.notification_dispatch import current_invoice_event
+        id = self.create()
+        self.approve(id)
+        before = self.get(id)
+        with database.SessionLocal() as db:
+            invoice = db.get(Invoice, id)
+            data = invoice.document_data
+            invoice.document_data = {**data, 'metadata': {**data['metadata'],
+                'zahlungsbedingung_text': '#SKONTO#TAGE=14#PROZENT=2.00#'}}
+            db.commit()
+        repair_discounts()
+        repair_discounts()
+        after = self.get(id)
+        self.assertEqual(after['payment_method'], 'transfer')
+        self.assertEqual(after['version'], before['version'] + 1)
+        self.assertEqual(after['status'], before['status'])
+        self.assertIsNone(self.target(id))
+        actions = self.client.get(f'/api/v1/workflows/invoice/{id}/actionrequired/', headers=self.headers('treasurer')).json()
+        self.assertTrue(actions['transfer_restored'])
+        self.assertFalse(actions['informational'])
+        self.assertEqual(actions['discount_options'][0]['amount'], '67.62')
+        self.assertIn(id, [row['id'] for row in self.workspace()['tasks']['items']])
+        with database.SessionLocal() as db:
+            audit = db.query(AuditEvent).filter_by(entity_id=id, action='payment.method_migrated').one()
+            entry = history_entry(db, audit)
+            self.assertEqual(entry['actor_name'], 'System')
+            self.assertEqual([c['field'] for c in entry['changes']], ['payment_method'])
+            task = next(t for t in open_tasks(db) if t.invoice.id == id)
+            self.assertEqual(task.step.step_id, 'MARK_AS_PAID')
+            detail = task.detail(datetime(2026, 10, 30))
+            self.assertIn('automatisch von Lastschrift auf Überweisung', detail)
+            self.assertIn('2 % Skonto bis 03.11.2026', detail)
+            self.assertIn('67,62 EUR', detail)  # BT-115 is 69.00, not the gross 119.00.
+            self.assertIn('abgelaufen', task.detail(datetime(2026, 11, 3, 23)))
+            notice = db.query(NotificationEvent).filter_by(invoice_id=id, kind='direct_debit_info').one()
+            self.assertFalse(current_invoice_event(db, notice, db.get(Invoice, id), {}))
+
     def test_preview_and_correction_of_creditor_id_in_iban(self):
         preview = self.client.post('/api/v1/incoming-e-invoices/preview', headers=self.headers(), files={'datei': ('synthetic.xml', self.data)})
         self.assertTrue(preview.json()['direct_debit_hint'])
@@ -125,6 +290,8 @@ class DirectDebitTests(unittest.TestCase):
             'expected_invoice_version': self.get(id)['version'], 'expected_step_id': step['step_id'], 'expected_step_position': step['step_position']})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(self.get(id)['is_paid'])
+        self.assertIsNone(self.target(id))
+        self.assertEqual(self.change(id, 'transfer').status_code, 409)
         self.assertNotIn(id, [row['id'] for row in self.workspace()['direct_debit_info']['items']])
         with database.SessionLocal() as db:
             self.assertIsNotNone(db.query(NotificationEvent).filter_by(invoice_id=id, kind='direct_debit_info').one().processed_at)

@@ -21,6 +21,7 @@ class MailType:
 
 
 KINDS = {
+    'bank_warning': MailType('Zahlung ohne vollständige Freigabe', 'Vorstandshinweis in der nächsten Übersicht, spätestens zum täglichen Informationstermin.', 'daily', False, True, notify_actor=True),
     'budget_locked': MailType('Gesperrte Budgets', 'Verpflichtende Sperrmeldung an Budgetverantwortung und Vorstand, auch bei eigener Aktion.', 'immediate', False, True, notify_actor=True),
     'budget_warning': MailType('Budgetampel · Warnungen', 'Gelbe und orange Hinweise je Budget in der nächsten Vorstandsmail, ansonsten zum Informationstermin.', 'daily', False, True),
     'direct_debit_info': MailType('Angekündigte Lastschriften', 'Automatische Einzüge erscheinen als Information in der Kassenübersicht um 17 Uhr.', 'daily', False, True, notify_actor=True),
@@ -48,7 +49,7 @@ TREASURY_ONLY = {'tasks', 'direct_debit_info', 'sent_copy'}
 TREASURY_KINDS = TREASURY_ONLY | {'outgoing_send', 'reminder'}
 # Internal schedule only. The public interval catalog remains role-independent.
 TREASURY_DAILY = 'treasury_daily'
-FIXED_INTERVALS = {'budget_locked': 'immediate', 'outgoing_send': '1h'}
+FIXED_INTERVALS = {'bank_warning': 'daily', 'budget_locked': 'immediate', 'outgoing_send': '1h'}
 
 
 def allowed_interval(kind, interval):

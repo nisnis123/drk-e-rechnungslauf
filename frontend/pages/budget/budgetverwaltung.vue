@@ -69,6 +69,11 @@
           v-if="showModal"
           :budget="currentBudget"
           :edit-mode="editMode"
+          :current-year="currentYear"
+          :donation-budget="donationBudget"
+          :busy="isLoading"
+          :save-error="saveError"
+          @plan="closeModal(); editingPlan = true"
           @save="saveBudget"
           @cancel="closeModal"
         />
@@ -128,6 +133,8 @@ const saving = ref(false);
 
 // State
 const budgets = ref([]);
+const donationBudget = computed(() => budgets.value.find(b => b.is_donation_default));
+const saveError = ref('');
 const selectedBudgets = ref([]);
 const currentBudget = ref({});
 const isLoading = ref(false);
@@ -208,6 +215,7 @@ function closePlan() {
 const openCreateModal = () => {
   if (isReadOnly.value) return;
   if (past.value) return;
+  saveError.value = '';
   currentBudget.value = createEmptyFinancialReportBudget(String(year.value));
   currentBudget.value.datum = formatDate(new Date());
   editMode.value = false;
@@ -220,7 +228,8 @@ const openCreateModal = () => {
 const editBudget = (budget) => {
   if (isReadOnly.value) return;
   if (past.value) return;
-  if (budget.plan_status && budget.plan_status !== 'released') {
+  saveError.value = '';
+  if (budget.plan_status === 'carried') {
     editingPlan.value = true;
     return;
   }
@@ -240,11 +249,21 @@ const closeModal = () => {
  * Speichert ein neues oder aktualisiert ein bestehendes Budget
  */
 const saveBudget = async (budgetData) => {
-  if (isReadOnly.value) return;
+  if (isReadOnly.value || isLoading.value) return;
   isLoading.value = true;
-  
+  saveError.value = '';
   try {
-    const backendData = transformFinancialReportBudgetToBackend(budgetData);
+    const provisional = budgetData.plan_status === 'provisional';
+    const settingChanged = !!budgetData.is_donation_default !== !!currentBudget.value.is_donation_default;
+    let backendData = provisional ? {} : transformFinancialReportBudgetToBackend(budgetData);
+    if (settingChanged) {
+      if (editMode.value && !provisional) {
+        const previous = transformFinancialReportBudgetToBackend(currentBudget.value);
+        if (Object.entries(backendData).every(([key, value]) => (value ?? '') === (previous[key] ?? ''))) backendData = {};
+      }
+      backendData.is_donation_default = budgetData.is_donation_default;
+      backendData.expected_donation_budget_id = donationBudget.value?.id ?? null;
+    }
     
     if (editMode.value) {
       await budgetService.updateBudget(budgetData.id, backendData);
@@ -255,8 +274,9 @@ const saveBudget = async (budgetData) => {
     
     await fetchBudgets();
     showModal.value = false;
-  } catch {
-    error.value = 'Das Budget konnte nicht gespeichert werden. Bitte versuchen Sie es später erneut.';
+  } catch (err) {
+    saveError.value = err.message || 'Das Budget konnte nicht gespeichert werden.';
+    if (err.statusCode === 409) await fetchBudgets();
   } finally {
     isLoading.value = false;
   }
@@ -270,6 +290,10 @@ const archiveBudgets = async (budgetsToArchive) => {
   isLoading.value = true;
   
   try {
+    if (budgetsToArchive.some(b => b.is_donation_default)) {
+      error.value = 'Bitte zuerst das Standardbudget für Spenden ändern oder die Zuordnung entfernen.';
+      return;
+    }
     // Nutze den korrekten archiveBudget Endpoint für jedes Budget
     for (const budget of budgetsToArchive) {
       await budgetService.archiveBudget(budget.id);
@@ -277,8 +301,8 @@ const archiveBudgets = async (budgetsToArchive) => {
     
     await fetchBudgets();
     selectedBudgets.value = [];
-  } catch {
-    error.value = 'Die Budgets konnten nicht archiviert werden. Bitte versuchen Sie es später erneut.';
+  } catch (err) {
+    error.value = err.message || 'Die Budgets konnten nicht archiviert werden.';
   } finally {
     isLoading.value = false;
   }

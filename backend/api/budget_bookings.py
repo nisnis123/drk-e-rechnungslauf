@@ -71,7 +71,7 @@ def append_booking(db, budget, actor_id, values, *, original=None, reason=None):
                       action=entry.reason, data=BookingView.model_validate(row).model_dump(mode="json")))
     from core.budget_monitoring import schedule
     schedule(db, budget.id, actor_id=actor_id)
-    db.commit()
+    db.flush()
     return view(db, row)
 
 
@@ -118,6 +118,12 @@ def get_budget_journal(budget_id: int, db: Session = Depends(get_db),
 @router.post("/{budget_id}/bookings", response_model=BookingView, status_code=201)
 def create_booking(budget_id: int, data: BookingCreate, request: Request, db: Session = Depends(get_db)):
     _, claims, actor_id = locked_financial_context(db, request, "budget.book")
+    result = record_booking(db, claims, actor_id, budget_id, data)
+    db.commit()
+    return result
+
+
+def record_booking(db, claims, actor_id, budget_id, data, *, statement_donation=False):
     budget = load_budget(db, claims, budget_id, write=True)
     values = data.model_dump(exclude={"confirmed"})
     values["request_id"] = str(data.request_id)
@@ -128,8 +134,8 @@ def create_booking(budget_id: int, data: BookingCreate, request: Request, db: Se
         return view(db, previous)
     from core.budget_year import require_available, today
     require_available(budget)
-    if budget.plan_status != 'released':
-        raise HTTPException(409, 'Für vorläufige Budgets ist nur der Rechnungsprozess zulässig.')
+    if budget.plan_status != 'released' and not (statement_donation and data.kind == 'income'):
+        raise HTTPException(409, 'Das Budget ist vorläufig. Nur erkannte Spendeneingänge im Bankimport sind hier direkt buchbar.')
     if budget.is_archived:
         raise HTTPException(409, "Das Budget ist archiviert. Für neue Buchungen muss der Kassier es reaktivieren.")
     if data.booking_date > today():
@@ -162,4 +168,6 @@ def reverse_booking(budget_id: int, booking_id: int, data: BookingReversal, requ
     values = {key: getattr(original, key) for key in ["kind", "amount", "booking_date", "payment_method", "description", "counterparty", "reference", "authorization_reference"]}
     values["request_id"] = str(data.request_id)
     # The compensating entry belongs to the original budget period; created_at records when it happened.
-    return append_booking(db, budget, actor_id, values, original=original, reason=data.reason)
+    result = append_booking(db, budget, actor_id, values, original=original, reason=data.reason)
+    db.commit()
+    return result

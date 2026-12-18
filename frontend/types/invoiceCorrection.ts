@@ -4,6 +4,7 @@ import type { OutgoingPositions } from '~/services/invoiceService';
 export interface InvoiceBalance {
   original: string;
   discount?: string;
+  return_fee?: string;
   goodwill?: string;
   credit: string;
   corrected: string;
@@ -52,7 +53,9 @@ export interface WaiverDecision {
 }
 export interface CorrectionEvent {
   id: string;
-  kind: 'credit' | 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill' | 'waiver_rejected';
+  early_bank_method?: 'direct_debit' | 'transfer' | 'other';
+  kind: 'credit' | 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill' | 'waiver_rejected' | 'return' | 'undo_skonto';
+  return_details?: { outstanding:string; bank:boolean; fee?:string; method:string; pass_fee?:boolean; booking_id?:number; budget_id?:number };
   date: string;
   recorded_at?: string;
   actor_name?: string;
@@ -79,7 +82,26 @@ export interface WaiverRequest {
   can_review: boolean;
   can_withdraw: boolean;
 }
+export type ReturnTask = 'clarify' | 'account' | 'fee';
+export interface ReturnReview {
+  tasks: ReturnTask[];
+  allowed: ReturnTask[];
+  pending?: boolean;
+  pause_until?: string;
+  day: string;
+  fee?: string;
+  passed?: string;
+  can_replace?: boolean;
+  delivery?: 'manual' | 'sent' | 'cancelled' | 'queued';
+  decision?: 'remind' | 'replace' | 'stop' | 'settled';
+  replacement_id?: string;
+  replacement_number?: string;
+}
+
 export interface InvoiceCorrections {
+  return_payments?: import('~/services/bankImport').ReturnPayment[];
+  return_review?: ReturnReview | null;
+  bank_review?: { debit:boolean; can_verify:boolean; independent:boolean } | null;
   remainder_action?: 'discount' | 'goodwill' | 'request_waiver' | null;
   receipt_waiver?: ReceiptWaiver | null;
   waiver_request?: WaiverRequest | null;
@@ -95,7 +117,7 @@ export interface InvoiceCorrections {
   intro: string | null;
   timeline: CorrectionEvent[];
   budget_adjustments: { budget_id: number; reduction: string; gross: string }[];
-  events: { id: string; kind: 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill'; amount: string; date: string; evidence: string; other_number: string | null }[];
+  events: { id: string; kind: 'payment' | 'refund' | 'offset' | 'discount' | 'goodwill' | 'return' | 'undo_skonto'; amount: string; date: string; evidence: string; other_number: string | null }[];
 }
 export interface SettlementItem {
   id: string;

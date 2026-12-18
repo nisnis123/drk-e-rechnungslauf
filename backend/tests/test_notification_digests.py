@@ -40,6 +40,19 @@ class NotificationDigestTests(TestCase):
                 budget.total_amount, budget.remaining_amount = 100, 100-used
                 db.flush(); reconcile(db, [1], actor_id=2); db.commit()
 
+    def test_bank_warning_is_red_and_first_in_next_board_digest(self):
+        target = 'admin@example.org'
+        self.event('leadership_info','Ein weiterer Vorgang zur Kenntnis',email=target,invoice_id=invoice_fixture_id(1))
+        self.event('bank_warning','Vorzeitiger Abfluss',email=target,invoice_id=invoice_fixture_id(1))
+        self.configure(leadership_info='immediate')
+        self.run_at(self.now)
+        mail, = self.queued(target)
+        self.assertIn('bank_warning', notification_kinds(mail))
+        html = self.body(mail, 'html')
+        self.assertIn('#a41422',html)
+        self.assertLess(html.index('Vorzeitiger Abfluss'),html.index('Ein weiterer Vorgang'))
+        self.assertIn('Zahlung ohne vollständige Freigabe',self.body(mail,'plain'))
+
     def test_budget_warning_joins_next_board_mail_even_outside_daily_slot(self):
         self.budget_stage(90)
         self.event('leadership_info', 'Ein weiterer Vorgang zur Kenntnis', email='admin@example.org', invoice_id=invoice_fixture_id(1))
@@ -106,6 +119,75 @@ class NotificationDigestTests(TestCase):
                 kind: {'interval': interval} for kind, interval in intervals.items()}}
             db.commit()
 
+    def sent_invoice(self, due):
+        invoice_id = self.make_invoice(outgoing=True)
+        with patch('workflows.notification_events.utcnow', return_value=self.now):
+            self.assertEqual(self.execute(invoice_id).status_code, 200)
+        with database.SessionLocal() as db:
+            source = db.query(MailOutbox).filter_by(invoice_id=invoice_id).one()
+            source.state, source.sent_at = 'sent', self.now
+            db.get(Invoice, invoice_id).due_date = due
+            db.commit()
+        return invoice_id
+
+    def test_first_reminder_becomes_a_treasury_task_only_after_the_due_day(self):
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 15, 16)  # 17:00 Berlin
+        self.configure(tasks='daily', reminder='never', sent_copy='never')
+        due = self.now + timedelta(days=3)
+        sent = self.sent_invoice(due)
+        self.sent_invoice(None)
+        for day in (self.now, due):
+            self.run_at(day)
+            self.assertEqual(self.queued(email), [])
+        slot = due + timedelta(days=1)
+        self.run_at(slot)
+        mail, = self.queued(email)
+        self.assertEqual(notification_kinds(mail), {'tasks'})
+        for subtype in ('plain', 'html'):
+            body = self.body(mail, subtype)
+            self.assertIn('Handlungsbedarf', body)
+            self.assertIn('Zahlungsfrist abgelaufen am 18.12.2026', body)
+            self.assertIn('erste Erinnerung versenden', body)
+            self.assertEqual(body.count(f'id={sent}'), 1)
+        with database.SessionLocal() as db:
+            db.get(Invoice, sent).return_review = {'pending': True}
+            db.commit()
+        self.run_at(slot + timedelta(minutes=1))
+        self.assertEqual(self.queued(email), [])
+
+    def test_treasury_task_alone_is_withdrawn_when_the_overdue_date_changes(self):
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 18, 16)
+        self.configure(tasks='daily', reminder='never', sent_copy='never')
+        sent = self.sent_invoice(self.now - timedelta(days=2))
+        self.run_at(self.now)
+        mail, = self.queued(email)
+        self.assertIn('16.12.2026', self.body(mail, 'plain'))
+        with database.SessionLocal() as db:
+            db.get(Invoice, sent).due_date = self.now - timedelta(days=1)
+            db.commit()
+        self.run_at(self.now + timedelta(minutes=1))
+        self.assertEqual(self.queued(email), [])
+
+    def test_overdue_task_and_reminder_share_one_entry_and_respect_return_pause(self):
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 18, 16)
+        self.configure(tasks='daily', reminder='daily', sent_copy='never')
+        sent = self.sent_invoice(self.now - timedelta(days=1))
+        with database.SessionLocal() as db:
+            db.get(Invoice, sent).return_review = {'pending': False, 'pause_until': '2026-12-19'}
+            db.commit()
+        self.run_at(self.now)
+        self.assertEqual(self.queued(email), [])
+        self.run_at(self.now + timedelta(days=1))
+        mail, = self.queued(email)
+        self.assertEqual(notification_kinds(mail), {'tasks', 'reminder'})
+        for subtype in ('plain', 'html'):
+            body = self.body(mail, subtype)
+            self.assertEqual(body.count(f'id={sent}'), 1)
+            self.assertEqual(body.count('erste Erinnerung versenden'), 1)
+
     def test_treasury_gets_one_berlin_17_digest_including_dispatch_and_debits(self):
         from app.mail_worker import deliver_one
         email = 'treasurer@example.org'
@@ -155,6 +237,46 @@ class NotificationDigestTests(TestCase):
         self.assertEqual(delivered.count([email]), 1)
         self.run_at(slot + timedelta(hours=1))
         self.assertEqual(self.queued(email), [])
+
+    def test_migration_replaces_queued_debit_information_with_discounted_payment_task(self):
+        from hashlib import sha256
+        from test_direct_debit import repair_discounts
+        email = 'treasurer@example.org'
+        self.now = datetime(2026, 12, 10, 9)
+        id = self.make_invoice()
+        with database.SessionLocal() as db:
+            bill = db.get(Invoice, id)
+            bill.payment_method = 'direct_debit'
+            bill.document_format = 'incoming'
+            bill.xml_blob = b'<synthetic/>'
+            digest = sha256(bill.xml_blob).hexdigest()
+            bill.validation_report = {'input_sha256': digest}
+            bill.invoice_date = self.now
+            bill.document_data = {'_artifacts': {'xml_sha256': digest}, 'metadata': {'rechnungsdatum': '2026-12-10', 'waehrung': 'EUR',
+                'zahlbetrag': '100.00', 'gesamtbetrag_brutto': '100.00',
+                'zahlungsbedingung_text': '#SKONTO#TAGE=7#PROZENT=2.50#\n#SKONTO#TAGE=14#PROZENT=1.50#'}}
+            db.commit()
+        with patch('workflows.notification_events.utcnow', return_value=self.now):
+            approved = self.execute(id)
+            self.assertEqual(approved.status_code, 200, approved.text)
+        slot = self.now.replace(hour=16)
+        self.run_at(slot)
+        first, = self.queued(email)
+        self.assertIn('Keine Überweisung', self.body(first, 'plain'))
+        repair_discounts()
+        self.run_at(slot + timedelta(minutes=5))
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(MailOutbox, first.id).state, 'cancelled')
+        self.assertEqual(self.queued(email), [])
+        self.run_at(slot + timedelta(days=1))  # next treasury slot, 17:00 Europe/Berlin
+        replacement, = self.queued(email)
+        for subtype in ('plain', 'html'):
+            body = self.body(replacement, subtype)
+            self.assertIn('Handlungsbedarf', body)
+            self.assertIn('automatisch von Lastschrift auf Überweisung', body)
+            self.assertIn('2,5 % Skonto bis 17.12.2026 · Zahlbetrag 97,50 EUR', body)
+            self.assertIn('1,5 % Skonto bis 24.12.2026 · Zahlbetrag 98,50 EUR', body)
+            self.assertNotIn('Keine Überweisung', body)
 
     def test_worker_holds_old_hourly_treasury_mail_and_rebuilds_it_at_17(self):
         from app.mail_worker import deliver_one

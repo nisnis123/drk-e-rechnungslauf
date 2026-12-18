@@ -201,6 +201,9 @@ def approve(value: ApprovalRequest, invoice: Invoice = Depends(get_accessible_in
     record_invoice_change(db, invoice, actor, 'budget.limit_approved',
         budget_control={'reason': reason, 'budget_ids':[r['budget_id'] for r in rows],
                         'policy_revision':control.policy(db).revision})
+    if invoice.bank_review:
+        from core.bank_review import finish
+        finish(db, invoice, token)
     db.commit()
     return invoice_control(invoice, token, db)
 

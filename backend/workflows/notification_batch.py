@@ -53,8 +53,12 @@ class NotificationBatch:
         self.db.flush()
         for email, parts in self.parts.items():
             rows = {}
+            alerts = []
             for kind, _, body, items in parts:
                 for item, detail in items:
+                    if kind == 'bank_warning':
+                        alerts.append((item, detail))
+                        continue
                     key = (type(item), item.id)
                     entry = rows.setdefault(key, {'item': item, 'action': False, 'details': []})
                     task = self.assigned.get(email, {}).get(item.id) if isinstance(item, Invoice) else None
@@ -74,7 +78,8 @@ class NotificationBatch:
                     text = detail.strip() or body.strip()
                     if text and text not in entry['details']:
                         entry['details'].append(text)
-            sections = []
+            from core.bank_review import WARNING_TITLE
+            sections = [(WARNING_TITLE, alerts)] if alerts else []
             for action, title in ((True, 'Handlungsbedarf'), (False, 'Zur Information')):
                 items = [(entry['item'], '\n\n'.join(entry['details']))
                          for entry in rows.values() if entry['action'] == action]
@@ -116,7 +121,8 @@ class DigestValidator:
     @cached_property
     def actionable(self):
         from workflows.notification_dispatch import actionable_assignments
-        return actionable_assignments(self.db, self.assigned)
+        treasury = {p.key for p in self.people if 'treasurer' in p.roles}
+        return actionable_assignments(self.db, self.assigned, treasury=treasury, now=self.now)
 
     @cached_property
     def reminders(self):
@@ -145,7 +151,7 @@ class DigestValidator:
             return False
         return all(kind in KINDS and
             (interval := delivery_interval(self.db, kind, person)) != 'never' and in_delivery_slot(
-                '1h' if kind == 'budget_warning' and interval != 'immediate' else interval,
+                '1h' if kind in {'budget_warning','bank_warning'} and interval != 'immediate' else interval,
                 self.now, hour=delivery_hour(kind, person.roles))
             for kind in notification_kinds(mail))
 

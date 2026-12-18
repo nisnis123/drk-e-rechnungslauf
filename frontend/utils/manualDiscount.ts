@@ -3,6 +3,13 @@ export interface ReviewedDiscount { percent: string; mode: 'days' | 'date'; days
 export type ReviewedTerms = ReviewedDiscount | ReviewedDiscount[];
 interface Amounts { amount: string; payment_amount: string; invoice_date: string }
 
+export function hasPaymentDiscount(metadata: { skontostaffeln?: unknown; skonto_prozent?: unknown } | null | undefined,
+  drafts: DiscountDraft[], percentage?: unknown) {
+  return (Array.isArray(metadata?.skontostaffeln) && metadata.skontostaffeln.length > 0) ||
+    Number(metadata?.skonto_prozent) > 0 || Number(percentage) > 0 ||
+    drafts.some(tier => !!(tier.percent || tier.term));
+}
+
 export function discountDraft(saved?: ReviewedDiscount | null): DiscountDraft {
   if (!saved) return { percent: '', mode: 'days', term: '' };
   return { percent: String(Number(saved.percent)).replace('.', ','), mode: saved.mode,

@@ -131,6 +131,24 @@ class InvoiceDocumentTests(unittest.TestCase):
         )
         self.assertIn("#SKONTO#TAGE=10#PROZENT=2.00#", doc.terms)
 
+    def test_exempt_discount_amount_in_terms_matches_validated_balance(self):
+        data = invoice_data(skonto_prozent="2", skonto_tage=10,
+                            zahlungsbedingung_text="Bitte die Referenz angeben.\nMit Skonto überweisen Sie 1,00 €.")
+        data["posten"][0].update(menge="1", einzelpreis_netto="1234", steuerkategorie="E",
+                                 umsatzsteuersatz="0", steuerbefreiungsgrund="§ 4 Nr. 14 Buchst. a UStG")
+        doc = InvoiceDocument(**data)
+        self.assertEqual(doc.payable, Decimal("1234"))
+        self.assertEqual(doc.display_terms.count("Mit Skonto überweisen Sie 1.209,32 €."), 1)
+        self.assertNotIn("1,00 €", doc.display_terms)
+        self.assertIn("Bitte die Referenz angeben.", doc.display_terms)
+        self.assertEqual(doc.terms, doc.display_terms + "\n#SKONTO#TAGE=10#PROZENT=2.00#\n")
+        data.update(skonto_prozent="2.5", skonto_tage=1, vorausgezahlt="1223.79", rundungsbetrag="-0.01",
+                    waehrung="CHF", zahlungsbedingung_text=None)
+        doc = InvoiceDocument(**data)
+        self.assertEqual(doc.payable, Decimal("10.20"))
+        self.assertIn("1 Tag nach Rechnungsdatum können Sie 2,5 % Skonto", doc.display_terms)
+        self.assertIn("Mit Skonto überweisen Sie 9,94 CHF.", doc.display_terms)
+
     def test_inconsistent_or_implicit_financial_data_rejected(self):
         cases = [
             dict(posten=[]),

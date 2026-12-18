@@ -11,11 +11,12 @@ import {
   type ColumnFiltersState,
   type SortingState,
 } from "@tanstack/vue-table";
-import { ref, onMounted, computed, watch, h } from "vue";
+import { ref, onMounted, onBeforeUnmount, computed, watch, h } from "vue";
 import type { Invoice } from "./types";
 import InvoiceStatusIndicator from './InvoiceStatusIndicator.vue';
 import { formatDate } from "./utils";
 import { invoiceMoney } from '~/utils/invoiceDisplay';
+import { berlinDay, firstReminderInView, observeBerlinDay } from '~/utils/paymentDates';
 import { useInvoiceService } from "../../services/invoiceService";
 import {
   useWorkflowService,
@@ -56,9 +57,11 @@ interface WorkflowState {
   actionRequired: boolean;
   currentAction?: string;
   isCompleted?: boolean;
+  waitingForReminder?: boolean;
 }
 
 const workflowStates = ref<Record<string, WorkflowState>>({});
+const todayBerlin = ref(berlinDay());
 
 // Caches for budget names
 const budgetNames = ref<Record<number, string>>({});
@@ -155,11 +158,22 @@ async function loadWorkflowStates(invoices: Invoice[]) {
         ? false
         : actionRequired.action;
 
+      const next = workflowSteps.find(step => !step.completed)?.step_id;
+      const deliveryIssue = actionRequired.delivery_failures?.some(failure => !failure.resolution);
+      const waitingForPayment = next === 'REMINDER_1_SENT' && !deliveryIssue;
+      const secondReminder = next === 'REMINDER_2_SENT' && !deliveryIssue;
+      const waitingForReminder = secondReminder && !finalActionRequired && !!actionRequired.reminder_wait;
       workflowStates.value[invoice.id] = {
         actionRequired: finalActionRequired,
-        currentAction: finalActionRequired
-          ? currentAction || undefined
-          : undefined,
+        waitingForReminder,
+        get currentAction() {
+          if (waitingForReminder || (secondReminder && !finalActionRequired && actionRequired.paid)) return 'Zahlungseingang bestätigen';
+          if (!finalActionRequired) return undefined;
+          if (secondReminder) return 'Zweite Zahlungserinnerung versenden';
+          if (!waitingForPayment) return currentAction || undefined;
+          return firstReminderInView(invoice.due_date, todayBerlin.value)
+            ? 'Erste Erinnerung versenden' : 'Zahlungseingang bestätigen';
+        },
         isCompleted: allStepsCompleted,
       };
     } catch {
@@ -333,7 +347,7 @@ const renderWorkflowStatus = (invoice: Invoice) => {
     );
   }
 
-  return h("span", { class: "text-mittelgrau text-xs" }, "Kein Workflow");
+  return h("span", { class: "text-mittelgrau text-xs" }, workflowState.currentAction || "Kein Workflow");
 };
 
 // Render actions (similar to RechnungseingangTabelle)
@@ -377,6 +391,15 @@ const renderActions = (invoice: Invoice) => {
 // ----- TABLE CONFIGURATION -----
 const columnHelper = createColumnHelper<Invoice>();
 
+function outgoingDescription(invoice: Invoice): string {
+  const customer = invoice.customer_name?.trim();
+  const description = invoice.description?.trim() || "";
+  if (!customer || description === customer || description.startsWith(`${customer}:`)) {
+    return description;
+  }
+  return description ? `${customer}: ${description}` : customer;
+}
+
 const columns = [
   columnHelper.accessor("status", {
     header: "Status",
@@ -408,7 +431,7 @@ const columns = [
     header: "Fälligkeit",
     cell: (info) => formatDate(info.getValue() || ""),
   }),
-  columnHelper.accessor("description", {
+  columnHelper.accessor(outgoingDescription, {
     id: "posten",
     header: "Beschreibung",
     cell: (info) => info.getValue(),
@@ -620,7 +643,14 @@ const table = useVueTable({
 });
 
 // ----- LIFECYCLE HOOKS -----
+let stopDayObserver: (() => void) | undefined;
 onMounted(() => {
+  stopDayObserver = observeBerlinDay(day => {
+    todayBerlin.value = day;
+    if (!document.hidden) {
+      void loadWorkflowStates(currentData.value.filter(invoice => workflowStates.value[invoice.id]?.waitingForReminder));
+    }
+  });
   checkIfMobile();
   window.addEventListener("resize", checkIfMobile);
 
@@ -629,6 +659,11 @@ onMounted(() => {
     totalPages.value = Math.max(1, Math.ceil(props.data.length / pageSize.value));
   }
   void loadInvoiceData();
+});
+
+onBeforeUnmount(() => {
+  stopDayObserver?.();
+  window.removeEventListener("resize", checkIfMobile);
 });
 
 watch(
@@ -768,7 +803,8 @@ watch(() => props.externalFilters, filters => {
               :key="cell.id"
               :class="[
                 'px-4 py-3',
-                { 'text-right': cell.column.id === 'betrag', 'invoice-status-column': cell.column.id === 'status' },
+                { 'text-right': cell.column.id === 'betrag', 'invoice-status-column': cell.column.id === 'status',
+                  'invoice-description': cell.column.id === 'posten' },
               ]"
             >
               <FlexRender
@@ -824,8 +860,8 @@ watch(() => props.externalFilters, filters => {
           </div>
 
           <div class="text-mittelgrau">Beschreibung:</div>
-          <div class="text-right text-dunkelgrau">
-            {{ row.original.description }}
+          <div class="text-right text-dunkelgrau invoice-description">
+            {{ row.getValue('posten') }}
           </div>
 
           <div class="text-mittelgrau font-medium">Brutto</div>
@@ -942,5 +978,6 @@ watch(() => props.externalFilters, filters => {
 </template>
 
 <style scoped>
+.invoice-description { overflow-wrap: anywhere; }
 .invoice-status-column{width:84px;min-width:84px;white-space:nowrap}
 </style>

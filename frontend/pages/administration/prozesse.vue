@@ -38,6 +38,24 @@
           <p v-if="!normalizedThresholds" class="error-box" role="alert">Bitte gültige Wertgrenzen eingeben; die Informationsgrenze muss kleiner als die Freigabegrenze sein.</p>
           <p v-if="document.policy_version !== 3" class="subtle">Für anpassbare Wertgrenzen muss ein Admin zuerst den aktuellen Standard vorbereiten.</p>
         </section>
+        <section v-if="document.policy_version===3" class="surface-card general waiver-setting">
+          <div>
+            <p class="page-eyebrow">Bankimport · Vier-Augen-Prinzip</p>
+            <h3>Zahlungsabschluss per Kontoauszug</h3>
+            <p class="subtle">Nach vollständiger Freigabe darf die Person, die das Budget freigegeben hat, den Zahlungsausgleich über einen Kontoauszug erfassen. Der Verlauf dokumentiert die importierende Person und den Kontoauszug als Nachweis. Wer die Überweisung ausgeführt hat, bleibt offen.</p>
+            <p class="subtle">Bei deaktivierter Option muss eine andere Person aus der Kasse bestätigen, auch bei manueller Zahlung und zusätzlicher Leitungsfreigabe. Die Einstellung gilt nach Signatur für neue Rechnungen.</p>
+          </div>
+          <label><input v-model="document.bank_statement_closure" type="checkbox" :disabled="!canEditProcess || busy" @change="confirm=false"> Abschluss durch Kontoauszug erlauben</label>
+        </section>
+        <section v-if="document.policy_version===3" class="surface-card general waiver-setting" aria-labelledby="allocation-title">
+          <div>
+            <p class="page-eyebrow">Bankimport</p>
+            <h3 id="allocation-title">Vollständige Zuordnung</h3>
+            <p id="allocation-help" class="subtle">Ist die Option aktiv, wird „Auswahl prüfen“ erst freigeschaltet, wenn alle buchbaren Umsätze des gewählten Kontos zugeordnet sind. Ausgeschlossene Umsätze und bestätigte Dopplungen zählen nicht mit.</p>
+            <p class="subtle">Ohne diese Pflicht kann die Kasse einzelne Umsätze offen lassen. Die Regel gilt nach Signatur für den gesamten Bankimport.</p>
+          </div>
+          <label><input v-model="document.bank_require_allocation" type="checkbox" aria-describedby="allocation-help" :disabled="!canEditProcess || busy" @change="confirm=false"> Alle buchbaren Umsätze zuordnen</label>
+        </section>
         <section class="surface-card general waiver-setting" aria-labelledby="waiver-title">
           <div>
             <p class="page-eyebrow">Ausgangsrechnungen</p>
@@ -93,7 +111,7 @@ import { defaultWaiverLimit, parseThreshold, defaultThresholds, thresholdLabel, 
 definePageMeta({ middleware: ['auth'] });
 interface Step { id: string; description: string; action: string; role_ids: number[]; relations: string[] }
 interface Branch { key: string; name: string; steps: Step[] }
-interface ProcessDocument { policy_version?: number; title: string; note: string; branches: Branch[]; incoming_required_fields?: string[]; thresholds?: ProcessThresholds; waiver_limit_eur?: string }
+interface ProcessDocument { policy_version?: number; title: string; note: string; branches: Branch[]; incoming_required_fields?: string[]; thresholds?: ProcessThresholds; waiver_limit_eur?: string; bank_statement_closure?: boolean; bank_require_allocation?: boolean }
 interface Version { id: string; number: number; revision: number; state: string; document: ProcessDocument; editor_id: number; editor_name: string; integrity_valid: boolean; attestation?: { signed_at: string; document_sha256: string; key_id: string } }
 interface State { can_edit_process: boolean; can_edit_thresholds: boolean; incoming_fields: Record<string, string>; fixed_incoming_fields: Record<string, string>; revision: number; active: Version | null; draft: Version | null; history: { id: string; number: number; title: string; signed_at: string }[]; roles: { id: number; code: string; name: string }[]; relations: Record<string, string>; current_user_id: number; reauthenticated: boolean; legacy: { total: number; compatible_ids: string[]; incompatible_ids: string[] } }
 const base = '/api/v1/admin/processes';
@@ -133,6 +151,14 @@ const changes = computed(() => {
   const previous = state.value?.active?.document;
   if (!previous) return ['Erstfreigabe aller Standardpfade und ihrer Zuständigkeiten.'];
   const result: string[] = [];
+  if (previous.bank_statement_closure !== document.value.bank_statement_closure) {
+    result.push('Zahlungsabschluss durch Kontoauszug ' + (document.value.bank_statement_closure ? 'zugelassen.' : 'deaktiviert. Jede Zahlung erfordert eine andere Person aus der Kasse.'));
+  }
+  if (!!previous.bank_require_allocation !== !!document.value.bank_require_allocation) {
+    result.push(document.value.bank_require_allocation
+      ? 'Bankimport erfordert die vollständige Zuordnung aller buchbaren Umsätze.'
+      : 'Beim Bankimport dürfen wieder Umsätze offen bleiben.');
+  }
   const previousLimit = parseThreshold(previous.waiver_limit_eur ?? defaultWaiverLimit, true);
   if (normalizedWaiverLimit.value && previousLimit !== normalizedWaiverLimit.value) {
     result.push('Kassengrenze für Restverzicht von ' + invoiceMoney(previousLimit) + ' auf ' + invoiceMoney(normalizedWaiverLimit.value) + ' geändert.');
@@ -173,7 +199,10 @@ function save() {
   return run(async () => {
     if (!normalizedThresholds.value || !normalizedWaiverLimit.value || !document.value || !viewed.value) return;
     const payload = { ...document.value };
-    if (canEditProcess.value) payload.waiver_limit_eur = normalizedWaiverLimit.value;
+    if (canEditProcess.value) {
+      payload.waiver_limit_eur = normalizedWaiverLimit.value;
+      if (payload.policy_version === 3) payload.bank_statement_closure ??= false;
+    }
     if (payload.thresholds) payload.thresholds = normalizedThresholds.value;
     const v = await $fetch<Version>(base + '/draft/' + viewed.value.id, {
       method: 'PUT', body: { revision: viewed.value.revision, document: payload },

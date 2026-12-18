@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue';
+import type { InvoiceCorrections } from '~/types/invoiceCorrection';
 import { uuidFromQuery } from '~/utils/invoiceIds';
 import {
   documentBlob,
@@ -13,15 +14,20 @@ import {
   type InvoiceTemplate,
 } from "~/services/outgoingDocument";
 import type { DocumentValidationReport } from "~/types/documentValidation";
-import { dueDate, isStandardPaymentTerms, MIN_PAYMENT_DAYS, paymentDaysError, standardPaymentTerms } from '~/utils/outgoingAmounts';
+import { discountPaymentTerms, discountTransfer, dueDate, returnFeeNet, isStandardPaymentTerms, MIN_PAYMENT_DAYS, paymentDaysError, standardPaymentTerms } from '~/utils/outgoingAmounts';
 import type { Choice } from '~/components/AutocompleteChoice.vue';
-import { documentBudgetAllocation, type DistributionLine } from '~/utils/budgetDistribution';
+import { cents, documentBudgetAllocation, documentGrossAmounts, type DistributionLine } from '~/utils/budgetDistribution';
 import { documentLineIssues } from '~/utils/documentFieldValidation';
 import { invoiceApiIssues, useInvoiceFormValidation, type InvoiceFieldIssue } from '~/composables/useInvoiceFormValidation';
 defineProps<{ showSelfBilling?: boolean }>();
 const route = useRoute();
 const { can } = useAccess();
 const invoiceId = computed(() => uuidFromQuery(route.query.id));
+const sourceId = !invoiceId.value && uuidFromQuery(route.query.rueckbuchung);
+const replacement = sourceId ? {
+  id: sourceId, version: Number(route.query.version), pass_fee: route.query.gebuehr === 'ja',
+} : null;
+const sourceNumber = ref('');
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -66,16 +72,45 @@ const paymentDays = ref(30);
 const deadlineError = computed(() => paymentDaysError(paymentDays.value));
 const customPaymentTerms = ref(false);
 const paymentTermsInput = ref<HTMLTextAreaElement | null>(null);
+const decimalText = (value: string | number | undefined) => String(value ?? '').trim().replace(',', '.');
+const discountRate = computed(() => decimalText(form.skonto_prozent) || '0');
+const discountDays = computed(() => Number(discountRate.value) > 0 ? Number(form.skonto_tage) || null : null);
 const automaticPaymentTerms = computed(() => deadlineError.value ? '' : standardPaymentTerms(paymentDays.value, manualInvoiceDate.value));
+const automaticDiscount = computed(() => discountPaymentTerms(Number(discountRate.value), discountDays.value ?? 0));
+const transferTerms = computed(() => {
+  if (!automaticDiscount.value || lines.value.some(line => !String(line.menge ?? '').trim() || !String(line.einzelpreis_netto ?? '').trim())) return '';
+  try {
+    const gross = documentGrossAmounts(lines.value).reduce((sum, amount) => sum + cents(amount), 0n);
+    return discountTransfer(gross, discountRate.value, decimalText(form.vorausgezahlt),
+      decimalText(form.rundungsbetrag), form.waehrung || '');
+  } catch {
+    // Do not show a stale amount while a price or decimal input is incomplete.
+    return '';
+  }
+});
+const discountTerms = computed(() => {
+  const custom = customPaymentTerms.value ? form.zahlungsbedingung_text || '' : '';
+  return [/\bskonto/i.test(custom) ? '' : automaticDiscount.value,
+    custom.includes(transferTerms.value) ? '' : transferTerms.value].filter(Boolean).join('\n');
+});
+const documentTerms = computed(() => {
+  const base = customPaymentTerms.value ? form.zahlungsbedingung_text?.trim() : automaticPaymentTerms.value;
+  return [base, discountTerms.value].filter(Boolean).join('\n');
+});
 const paymentTerms = computed({
-  get: () => customPaymentTerms.value ? form.zahlungsbedingung_text || '' : automaticPaymentTerms.value,
+  get: () => customPaymentTerms.value ? form.zahlungsbedingung_text || '' : documentTerms.value,
   set: value => { form.zahlungsbedingung_text = value; },
 });
 
 function restorePaymentTerms(text: string, custom?: boolean) {
-  const trimmed = text.trim();
-  customPaymentTerms.value = custom ?? (!!trimmed && !isStandardPaymentTerms(trimmed));
-  form.zahlungsbedingung_text = customPaymentTerms.value ? text : '';
+  // Saved documents include the generated sentence. Keep it separate while editing.
+  const discount = automaticDiscount.value;
+  let base = discount ? text.replace(/(?:^|\n)Mit Skonto überweisen Sie [\d.]+,\d{2} (?:€|[A-Z]{3})\.$/, '') : text;
+  if (discount && (base === discount || base.endsWith('\n' + discount))) {
+    base = base.slice(0, -discount.length).trimEnd();
+  }
+  customPaymentTerms.value = custom ?? (!!base.trim() && !isStandardPaymentTerms(base.trim()));
+  form.zahlungsbedingung_text = customPaymentTerms.value ? base : '';
 }
 
 function changePaymentTermsMode(custom: boolean) {
@@ -157,6 +192,15 @@ const previewTrigger = ref<HTMLButtonElement>();
 const formElement = ref<HTMLFormElement | null>(null);
 const validation = useInvoiceFormValidation(formElement, () => {
   const issues = documentLineIssues(lines.value);
+  if (Number(discountRate.value) > 100) {
+    issues.push({ field: 'skonto_prozent', message: 'Bitte einen Skontosatz bis höchstens 100 % angeben.' });
+  }
+  if (Number(discountRate.value) > 0 && !discountDays.value) {
+    issues.push({ field: 'skonto_tage', message: 'Bitte die Skontofrist in Tagen angeben.' });
+  }
+  if (documentTerms.value.length > 500) {
+    issues.push({ field: 'zahlungsbedingung_text', message: 'Bitte die Zahlungsbedingungen auf höchstens 500 Zeichen inklusive Skonto kürzen.' });
+  }
   if (format.value === 'xrechnung' && !form.kunde_email?.trim() && !form.kunde_endpoint?.trim()) {
     issues.push({ field: 'kunde_email', message: 'Für XRechnung eine E-Mail oder elektronische Empfängeradresse angeben.' });
   }
@@ -175,14 +219,16 @@ const pdfUrl = ref(""),
   xmlUrl = ref(""),
   previewSource = ref("");
 const draft = useInvoiceDraft({
-  kind: 'outgoing', invoiceId: invoiceId.value,
-  snapshot: () => ({ form: { ...form }, lines: lines.value, format: format.value, budgetId: budgetId.value,
+  kind: 'outgoing', invoiceId: replacement
+    ? `return-${replacement.id}-${replacement.version}-${replacement.pass_fee}` : invoiceId.value,
+  snapshot: () => ({ sourceNumber: sourceNumber.value, form: { ...form }, lines: lines.value, format: format.value, budgetId: budgetId.value,
     multipleBudgets: multipleBudgets.value, sectionBudgets: sectionBudgets.value,
     notes: notes.value, paymentDays: paymentDays.value, customPaymentTerms: customPaymentTerms.value,
     manualInvoiceDate: manualInvoiceDate.value, recipientId: recipientId.value, templateId: templateId.value,
     selectedTemplate: selectedTemplate.value, recipientSnapshot: recipientSnapshot.value, deliveryPreference: deliveryPreference.value, saveRecipient: saveRecipient.value,
     reservationKey: reservationKey.value, version: version.value, issuer: issuer.value, defaults: defaults.value }),
   restore: state => {
+    sourceNumber.value = state.sourceNumber || '';
     Object.assign(form, state.form); lines.value = state.lines; format.value = state.format; budgetId.value = state.budgetId;
     restorePaymentTerms(state.form.zahlungsbedingung_text || '', state.customPaymentTerms);
     multipleBudgets.value = state.multipleBudgets ?? false; sectionBudgets.value = state.sectionBudgets || {};
@@ -196,21 +242,15 @@ const draft = useInvoiceDraft({
 async function discardDraft() {
   if (await draft.discard()) await navigateTo('/rechnungen/Rechnungsausgang');
 }
-const decimalText = (value: string | undefined) => (value || "").trim().replace(",", ".");
-const decimalFields = new Set([
-  "skonto_prozent",
-  "vorausgezahlt",
-  "rundungsbetrag",
-]);
+
 const document = computed(() => ({
   ...issuer.value?.profile,
-  ...Object.fromEntries(
-    Object.entries(form).map(([k, v]) => [
-      k,
-      (decimalFields.has(k) ? decimalText(v) : v.trim()) || null,
-    ]),
-  ),
-  zahlungsbedingung_text: paymentTerms.value.trim() || null,
+  ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, String(value ?? '').trim() || null])),
+  skonto_prozent: discountRate.value,
+  skonto_tage: discountDays.value,
+  vorausgezahlt: decimalText(form.vorausgezahlt) || '0',
+  rundungsbetrag: decimalText(form.rundungsbetrag) || '0',
+  zahlungsbedingung_text: documentTerms.value || null,
   lieferant_id: form.lieferant_id?.trim() || issuer.value?.profile?.lieferant_id || null,
   dokumenttyp: "380",
   zahlungsart: "58",
@@ -371,6 +411,7 @@ async function save() {
         headers: version.value ? { "If-Match": String(version.value) } : {},
         body: {
           document: document.value,
+          replaces_return: replacement || undefined,
           format: format.value,
           budget_id: budgetId.value,
           budget_distribution: budgetAllocation.value.lines,
@@ -411,7 +452,7 @@ onMounted(async () => {
       form.faelligkeitsdatum = dueDate(form.rechnungsdatum || '', paymentDays.value);
       lines.value = [newDocumentLine(1, defaults.value)];
     }
-    if (invoiceId.value && !restored) {
+    if ((invoiceId.value || replacement) && !restored) {
       const saved = await $fetch<{
         document: Record<string, unknown> | null;
         format: "zugferd" | "xrechnung";
@@ -420,7 +461,7 @@ onMounted(async () => {
         budget_distribution?: DistributionLine[] | null;
         notes: string | null;
         dispatch_data?: { include_additional_file?: boolean; payment_days: number; date_mode: string; custom_payment_terms?: boolean };
-      }>(`/api/v1/outgoing-e-invoices/invoice/${invoiceId.value}`);
+      }>(`/api/v1/outgoing-e-invoices/invoice/${invoiceId.value || replacement?.id}`);
       if (!saved.document)
         throw {
           data: {
@@ -444,7 +485,28 @@ onMounted(async () => {
         deliveryPreference.value = { format: null, include_additional_file: true,
           name: form.kunde_name || '', email: form.kunde_email || '' };
       }
-      version.value = saved.version;
+      if (replacement) {
+        const { return_review: review } = await $fetch<InvoiceCorrections>(
+          '/api/v1/invoice-corrections/invoice/' + replacement.id);
+        if (!review?.pending || !review.allowed.length || !review.can_replace || saved.version !== replacement.version) {
+          throw { data: { detail: 'Die Rückbuchung wurde geändert oder ist nicht mehr bearbeitbar. Bitte den Vorgang neu öffnen.' } };
+        }
+        sourceNumber.value = form.rechnungsnummer || '';
+        form.rechnungsnummer = '';
+        form.rechnungsdatum = today();
+        manualInvoiceDate.value = false;
+        form.faelligkeitsdatum = dueDate(today(), paymentDays.value);
+        form.einleitung = `Diese Rechnung ersetzt die Rechnung ${sourceNumber.value}.\n\n${form.einleitung || ''}`.trim();
+        if (replacement.pass_fee && Number(review.fee)) {
+          const line = newDocumentLine(lines.value.length + 1, settings.settings);
+          line.beschreibung = 'Bankgebühr zur Rückbuchung';
+          line.einzelpreis_netto = returnFeeNet(review.fee!, line.umsatzsteuersatz);
+          lines.value.push(line);
+        }
+        recipientSnapshot.value = Object.fromEntries(Object.entries(form).filter(([key]) => key.startsWith('kunde') || key === 'lieferant_id'));
+      } else {
+        version.value = saved.version;
+      }
       budgetId.value = saved.budget_id;
       multipleBudgets.value = !!saved.budget_distribution?.length;
       sectionBudgets.value = {};
@@ -456,7 +518,7 @@ onMounted(async () => {
       notice.value =
         "Beim Überarbeiten werden die aktuellen Rechnungsstellerdaten verwendet. Bitte Kontoverbindung und Vorschau erneut prüfen.";
     }
-    if (!restored && !invoiceId.value && Number(route.query.recipient)) {
+    if (!restored && !invoiceId.value && !replacement && Number(route.query.recipient)) {
       const recipient = await $fetch<Choice>(`/api/v1/outgoing/recipients/${Number(route.query.recipient)}`);
       recipientId.value = recipient.id; useRecipient(recipient);
     }
@@ -474,7 +536,7 @@ onMounted(async () => {
       <div>
         <p class="page-eyebrow">Ausgangsrechnungen</p>
         <h1 class="page-title">
-          {{ invoiceId ? "Rechnung überarbeiten" : "Neue Rechnung" }}
+          {{ replacement ? 'Ersatzrechnung erstellen' : invoiceId ? "Rechnung überarbeiten" : "Neue Rechnung" }}
         </h1>
       </div>
       <template #description><p class="page-description">
@@ -491,6 +553,10 @@ onMounted(async () => {
     </WorkspacePageHeader>
     <RechnungenInvoiceDraftNotice v-if="draft.ready.value" :restored="draft.restored.value" :dirty="draft.dirty.value" :saving-file="draft.savingFile.value" :error="draft.error.value" :disabled="busy" @discard="discardDraft" />
     <p v-if="error && (!loaded || !issuer?.profile)" ref="errorElement" class="error-box" role="alert" tabindex="-1">{{ error }}</p>
+    <p v-if="replacement && sourceNumber" class="notice">
+      Erst beim Speichern wird {{ sourceNumber }} intern geschlossen. Die neue Rechnung bekommt eine eigene Nummer und durchläuft die reguläre Freigabe und den Versand.
+      <template v-if="replacement.pass_fee">Bitte die ergänzte Gebührenposition und ihre Steuerangaben prüfen.</template>
+    </p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">Rechnungsdaten werden geladen …</p>
     <section
@@ -662,9 +728,10 @@ onMounted(async () => {
                 v-model="paymentTerms" name="zahlungsbedingung_text"
                 :readonly="!customPaymentTerms"
                 :placeholder="!customPaymentTerms ? 'Bitte oben eine gültige Zahlungsfrist eingeben.' : undefined"
-                rows="2"
+                :rows="discountTerms && !customPaymentTerms ? 4 : 2"
                 maxlength="500"
               />
+              <span v-if="customPaymentTerms && discountTerms" class="subtle discount-terms">{{ discountTerms }}</span>
             </label>
             <button
               v-if="!customPaymentTerms" type="button" class="secondary-button"
@@ -684,13 +751,12 @@ onMounted(async () => {
                   inputmode="decimal" pattern="[0-9]{1,3}([.,][0-9]{1,2})?" ></label
               ><label class="form-field"
                 >Skontofrist in Tagen<input
-                  v-model="form.skonto_tage" name="skonto_tage"
+                  :value="form.skonto_tage" name="skonto_tage"
                   type="number"
                   min="1"
                   max="365"
-                  :required="
-                    Number(decimalText(form.skonto_prozent)) > 0
-                  " ></label
+                  :required="Number(discountRate) > 0"
+                  @input="form.skonto_tage = ($event.target as HTMLInputElement).value" ></label
               ><label class="form-field"
                 >Bereits gezahlter Betrag<input
                   v-model="form.vorausgezahlt" name="vorausgezahlt"
@@ -761,7 +827,7 @@ onMounted(async () => {
       <p v-if="error" ref="errorElement" class="error-box" role="alert" tabindex="-1">{{ error }}</p>
       <template #actions>
         <button class="primary-button" type="button" :disabled="busy" @click="save">
-          {{ progress === 'save' || progress === 'navigate' ? 'Rechnung wird gespeichert …' : invoiceId ? 'Überarbeitung speichern' : 'Rechnung zur Freigabe speichern' }}
+          {{ progress === 'save' || progress === 'navigate' ? 'Rechnung wird gespeichert …' : replacement ? 'Original schließen und Ersatzrechnung speichern' : invoiceId ? 'Überarbeitung speichern' : 'Rechnung zur Freigabe speichern' }}
         </button>
       </template>
     </RechnungenInvoicePreviewDialog>
@@ -808,6 +874,9 @@ onMounted(async () => {
 .payment-terms {
   display: grid;
   gap: 10px;
+}
+.discount-terms {
+  white-space: pre-line;
 }
 .payment-terms button {
   justify-self: start;

@@ -133,7 +133,17 @@ const guard = (h, path) => h.guard({ path, fullPath: path });
 const fullAccess = [...new Set(navigation.navigationTopics.flatMap(topic => topic.items.map(item => item.permission))),
   'organization.read', 'audit.read', 'invoice.read', 'invoice.write', 'mail.manage'];
 
-test('a full menu keeps the invoice and master data links intact and groups 18 pages into six topics', async () => {
+test('budget access does not imply access to bank statements', async () => {
+  const h = harness();
+  const path = '/budget/bankimport';
+  h.changeAccess({ ...leader, permissions: ['budget.read','budget.book'] });
+  assert.equal(await guard(h, path), '/startseite');
+  h.changeAccess({ ...leader, permissions: ['budget.read','bank.import'] });
+  h.elapse(30_001);
+  assert.equal(await guard(h, path), undefined);
+});
+
+test('a full menu keeps the invoice and master data links intact and groups 19 pages into six topics', async () => {
   const h = harness('microsoft');
   h.changeAccess({ ...admin, permissions: fullAccess });
   await h.auth.initAuth();
@@ -158,7 +168,7 @@ test('a full menu keeps the invoice and master data links intact and groups 18 p
       assert.equal(h.menu.sectionTopic.value.items.length, topic.items.length);
     }
   }
-  assert.equal(destinations.size, 18);
+  assert.equal(destinations.size, 19);
 });
 
 test('one visible page is linked directly and an empty topic disappears after a permission refresh', async () => {

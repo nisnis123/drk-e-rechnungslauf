@@ -75,6 +75,8 @@ class Document(Strict):
     branches: list[Branch] = Field(min_length=9, max_length=9)
     incoming_required_fields: list[IncomingField] = Field(default_factory=list, max_length=6)
     thresholds: Thresholds = Field(default_factory=lambda: Thresholds(**DEFAULT_THRESHOLDS))
+    bank_statement_closure: bool = False
+    bank_require_allocation: bool = False
     # Separate from thresholds: treasury cannot raise its own waiver authority.
     waiver_limit_eur: str = Field(default=DEFAULT_WAIVER_LIMIT, pattern=r'^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$', max_length=15)
 
@@ -106,6 +108,10 @@ def validated(value, role_ids):
         result.pop('incoming_required_fields')
     if 'thresholds' not in doc.model_fields_set:
         result.pop('thresholds')
+    if 'bank_statement_closure' not in doc.model_fields_set:
+        result.pop('bank_statement_closure')
+    if 'bank_require_allocation' not in doc.model_fields_set:
+        result.pop('bank_require_allocation')
     if 'waiver_limit_eur' not in doc.model_fields_set:
         result.pop('waiver_limit_eur')
     return result
@@ -119,6 +125,10 @@ def document_policy(document):
         from processes.contract_v2 import POLICY as v2_policy
         return v2_policy
     policy = {**POLICY, **document_thresholds(document)}
+    if 'bank_statement_closure' in document:
+        policy['bank_statement_closure'] = document['bank_statement_closure']
+    if 'bank_require_allocation' in document:
+        policy['bank_require_allocation'] = document['bank_require_allocation']
     if 'waiver_limit_eur' in document:
         policy['waiver_limit_eur'] = document['waiver_limit_eur']
     return policy

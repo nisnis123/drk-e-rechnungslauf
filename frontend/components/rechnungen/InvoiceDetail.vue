@@ -72,7 +72,7 @@
           <WorkflowStatus
             :key="invoice.id + ':' + invoice.version"
             :duplicate-blocked="invoice.duplicate_check?.blocked" :invoice-id="invoice.id" :invoice-number="invoice.invoice_number || ''" :version="invoice.version"
-            :can-create-rule="canCreateRule" :document-date="invoice.invoice_date"
+            :can-create-rule="canCreateRule" :document-date="invoice.invoice_date" :due-date="invoice.due_date"
             :budget-start-date="budget?.start_date" :awaiting-budget="!invoice.budget_id"
             :incoming-edit-link="!outgoing && canEdit ? editLink : undefined" :supplier-credit="invoice.is_supplier_credit"
             :expense-reduction="invoice.expense_reduction" :budget-label="assignedBudgets || undefined" :draft="isDraft"

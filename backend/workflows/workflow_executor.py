@@ -310,44 +310,40 @@ class WorkflowExecutor:
             raise RuntimeError("Benachrichtigung konnte nicht vorgemerkt werden.") from e
 
     def _send_invoice_email(self, executing_user: UserModel, subject: str, mail_body: str, *, purpose=None):
-            """
-            Private Hilfsmethode, die das existierende PDF aus dem file_blob holt
-            und es mit einem gegebenen Betreff und Text an einen Benutzer sendet.
-            Die zusätzliche Datei wird nur auf Wunsch angehängt.
+        mail_id = queue_invoice_email(self.db, self.invoice, executing_user.id, self.workflow_step.step_id,
+                                      subject, mail_body, self.mail_content, purpose=purpose)
+        self._log_action("Geprüfte Rechnungsdokumente in der Versandwarteschlange vorgemerkt.")
+        return mail_id
 
-            Args:
-                executing_user: Das User-Objekt des ausführenden Benutzers.
-                subject: Der Betreff der E-Mail.
-                mail_body: Der Textinhalt der E-Mail.
-            """
 
-            from core.generated_invoices import require_validated_outgoing
-            require_validated_outgoing(self.invoice, email=True)
-            if self.mail_content:
-                subject, mail_body = self.mail_content.subject, self.mail_content.body
-            mail = Mail(db=self.db, invoice_id=self.invoice.id, purpose=purpose or self.workflow_step.step_id,
-                        subject=subject, text_body=mail_body)
-            mail.add_address('to', self.invoice.customer_email)
-            from core.role_recipients import treasury_bcc
-            from core.invoice_attachments import additional_file, attach_documents, document_parts, workflow_documents
-            from core.outgoing_cancellation import require_intact
-            documents = workflow_documents(self.db, self.invoice, self.workflow_step.step_id)
-            for credit in documents[1:]:
-                require_intact(credit, label='Teilgutschrift')
-            extra = additional_file(self.invoice, self.mail_content.include_additional_file if self.mail_content else None)
-            attach_documents(mail, documents, extra)
-            if mail.purpose == 'SENT2CUSTOMER':
-                kinds = list(document_parts(self.invoice)[:2 if extra else 1])
-                self.invoice.dispatch_data = {**(self.invoice.dispatch_data or {}), 'queued_attachment_kinds': kinds}
-            mail.send()
-            from core.notification_policy import effective_interval
-            if effective_interval(self.db, 'sent_copy') != 'never':
-                from workflows.notifications import internal_mail
-                copy = internal_mail(db=self.db, subject=subject,
-                    text_body=f'Kundenversand: {subject}\nEmpfänger: {self.invoice.customer_email}',
-                    invoice=self.invoice, kind='sent_copy', actor_id=executing_user.id)
-                copy.source_mail_id = mail.outbox_id
-                copy.add_address('to', treasury_bcc(self.db))
-                copy.send()
-            self._log_action("Geprüfte Rechnungsdokumente in der Versandwarteschlange vorgemerkt.")
-            return mail.outbox_id
+def queue_invoice_email(db, invoice, actor, step_id, subject, mail_body, mail_content=None, *, purpose=None):
+    """Use the same validation, verified attachments and copy policy for all customer mail."""
+    from core.generated_invoices import require_validated_outgoing
+    require_validated_outgoing(invoice, email=True)
+    if mail_content:
+        subject, mail_body = mail_content.subject, mail_content.body
+    mail = Mail(db=db, invoice_id=invoice.id, purpose=purpose or step_id,
+                subject=subject, text_body=mail_body)
+    mail.add_address('to', invoice.customer_email)
+    from core.role_recipients import treasury_bcc
+    from core.invoice_attachments import additional_file, attach_documents, document_parts, workflow_documents
+    from core.outgoing_cancellation import require_intact
+    documents = workflow_documents(db, invoice, step_id)
+    for credit in documents[1:]:
+        require_intact(credit, label='Teilgutschrift')
+    extra = additional_file(invoice, mail_content.include_additional_file if mail_content else None)
+    attach_documents(mail, documents, extra)
+    if mail.purpose == 'SENT2CUSTOMER':
+        kinds = list(document_parts(invoice)[:2 if extra else 1])
+        invoice.dispatch_data = {**(invoice.dispatch_data or {}), 'queued_attachment_kinds': kinds}
+    mail.send()
+    from core.notification_policy import effective_interval
+    if effective_interval(db, 'sent_copy') != 'never':
+        from workflows.notifications import internal_mail
+        copy = internal_mail(db=db, subject=subject,
+            text_body=f'Kundenversand: {subject}\nEmpfänger: {invoice.customer_email}',
+            invoice=invoice, kind='sent_copy', actor_id=actor)
+        copy.source_mail_id = mail.outbox_id
+        copy.add_address('to', treasury_bcc(db))
+        copy.send()
+    return mail.outbox_id

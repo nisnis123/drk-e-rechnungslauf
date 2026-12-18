@@ -7,6 +7,7 @@
     <template v-if="entry">
       <dl class="balance" aria-live="polite">
         <div><dt>Ursprünglicher Zahlbetrag</dt><dd>{{ money(entry.balance.original) }}</dd></div>
+        <div v-if="entry.balance.return_fee && Number(entry.balance.return_fee)"><dt>Weiterberechnete Bankgebühren</dt><dd>+{{ money(entry.balance.return_fee) }}</dd></div>
         <div v-if="entry.balance.discount && Number(entry.balance.discount)"><dt>{{ outgoing ? 'Skonto gewährt' : 'Skonto genutzt' }}</dt><dd>−{{ money(entry.balance.discount) }}</dd></div>
         <div v-if="entry.balance.goodwill && Number(entry.balance.goodwill)"><dt>Erlassener Restbetrag</dt><dd>−{{ money(entry.balance.goodwill) }}</dd></div>
         <div v-if="Number(entry.balance.credit) && !entry.balance.cancelled"><dt>Teilgutschriften</dt><dd>−{{ money(entry.balance.credit) }}</dd></div>
@@ -56,7 +57,7 @@ import type { InvoiceCorrections } from '~/types/invoiceCorrection';
 import { creditStatus, invoiceDate, invoiceMoney } from '~/utils/invoiceDisplay';
 const props = defineProps<{ invoiceId: string; version: number; currency: string; outgoing: boolean; documentDate?: string; budgetStartDate?: string; hasDiscount?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
-const eventLabel = { payment: 'Zahlung', refund: 'Rückzahlung', offset: 'Verrechnung', discount: 'Skonto', goodwill: 'Restverzicht' };
+const eventLabel = { payment: 'Zahlung', refund: 'Rückzahlung', offset: 'Verrechnung', discount: 'Skonto', goodwill: 'Restverzicht', return:'Zahlungsrückgabe', undo_skonto:'Skonto zurückgenommen' };
 const entry = ref<InvoiceCorrections | null>(null), error = ref('');
 const paymentOpen = ref(false);
 const visible = computed(() => entry.value && (entry.value.can_create_credit || entry.value.can_record_payment ||

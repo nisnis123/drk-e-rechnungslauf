@@ -134,6 +134,7 @@ test('dashboard separates actions, payment information and optional leadership i
   const own = { tasks: { ...empty, items: [{ ...invoice, counterparty: 'Eigene Aufgabe' }], counts: { all: 1, review: 1 } },
     outgoing_info: { ...empty, items: [{ ...invoice, id: 15, info_status: 'waiting' }], counts: { all: 1, waiting: 1 } } };
   const member = await dashboard(own);
+  assert.match(member, /<a [^>]*href="\/budget\/bankimport"[^>]*class="primary-button"[^>]*>.*?Kontoauszug hochladen/);
   assert.ok(member.indexOf('Meine Vorgänge') < member.indexOf('Meine Zahlungseingänge'));
   assert.doesNotMatch(member, /Vereinsüberblick|Zuletzt bearbeitet/);
   const leader = await dashboard({ ...own, leadership: { open: 1, payment: 1, overdue: 0, units: [], invoices: empty } });

@@ -62,7 +62,7 @@ def history_entry(db, item, *, visible_duplicates=frozenset(), treasury=False):
             'corrections', 'review_reason', 'source_change') if key in document}
     # Leadership receives reasons through the separately authorized decision
     # history. An invoice reader must not inherit treasury access here.
-    private = item.action.startswith(('invoice.settlement_', 'invoice.waiver_', 'invoice.balance_settled'))
+    private = item.action.startswith(('invoice.settlement_', 'invoice.waiver_', 'invoice.balance_settled', 'payment.return'))
     if snapshot.get('action_comment') and (treasury or not private):
         data['action_comment'] = snapshot['action_comment']
     review = snapshot.get('duplicate_review')

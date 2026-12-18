@@ -9,6 +9,8 @@ import ts from 'typescript';
 import * as budgetWorkflow from '../utils/budgetWorkflow.ts';
 import * as presentation from '../utils/workflowPresentation.ts';
 import * as dispatch from '../utils/invoiceDispatch.ts';
+import * as bankImport from '../services/bankImport.ts';
+import * as outgoingDocument from '../services/outgoingDocument.ts';
 import * as invoiceDisplay from '../utils/invoiceDisplay.ts';
 import * as paymentDates from '../utils/paymentDates.ts';
 import * as support from '../utils/supportReference.ts';
@@ -73,35 +75,196 @@ const step = { invoice_id:7, invoice_version:1, step_id:'BUDGET_APPROVAL', step_
   description:'Budget prüfen', responsible:'Budgetverantwortung', action:'Freigeben', completed:false, completed_by:null, completed_at:null };
 const stepEvidence = component('../components/rechnungen/WorkflowStepEvidence.vue', name =>
   name === '~/utils/invoiceDisplay' ? invoiceDisplay : require(name));
-async function renderProcess(actions, props = {}, steps = [step], corrections) {
+const returnDecision = component('../components/rechnungen/ReturnDecision.vue', name => {
+  if (name === '~/services/bankImport') return bankImport;
+  if (name === '~/services/outgoingDocument') return outgoingDocument;
+  if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
+  return require(name);
+}, { ref:vue.ref, computed:vue.computed, useId:vue.useId });
+
+const workflowActions = component('../components/rechnungen/WorkflowActions.vue');
+
+async function renderProcess(actions, props = {}, steps = [step], corrections, { today, openMenu, refreshActions } = {}) {
+  const scheduled = [];
   const componentFile = '../components/rechnungen/WorkflowStatus.vue';
   const view = component(componentFile, name => {
-    if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => { callback(); await new Promise(setImmediate); }) };
+    if (name === 'vue') return { ...vue, onMounted: callback => vue.onServerPrefetch(async () => { callback();
+      await new Promise(setImmediate);
+      if (refreshActions) {
+        actions = refreshActions;
+        assert.equal(scheduled.length, 1);
+        await scheduled[0]();
+      }
+    }) };
     if (name === '~/services/workflowService') return { ...serviceModule, useWorkflowService:() => ({
       getWorkflowsForInvoice:async () => steps.map(item => ({...item})), checkActionRequired:async () => actions, getCurrentAction:async () => 'Freigeben',
     }) };
     if (name === '~/utils/budgetWorkflow') return budgetWorkflow;
-    if (name === '~/utils/paymentDates') return paymentDates;
+    if (name === '~/utils/paymentDates') return today
+      ? { ...paymentDates, berlinDay:date => date ? paymentDates.berlinDay(date) : today } : paymentDates;
+    if (openMenu && name.endsWith('WorkflowActions.vue')) return {
+      __esModule:true, default:props => vue.h(workflowActions, {...props, open:true}),
+    };
     if (name === '~/utils/workflowPresentation') return presentation;
     if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
     if (name.endsWith('ActionCommentField.vue')) return { __esModule:true, default:commentField };
     if (name.endsWith('WorkflowStepEvidence.vue')) return { __esModule:true, default:stepEvidence };
     if (name.endsWith('.vue')) return { __esModule:true, default:{ render:() => vue.h('div') } };
     return require(name);
-  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:() => 0, $fetch:async () => corrections });
+  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:(fn, delay) => {
+    if (delay === 2500) scheduled.push(fn);
+    return 0;
+  }, $fetch:async () => corrections });
   const app = vue.createSSRApp(view, { invoiceId:'7', invoiceNumber:'TEST', version:1, currency:'EUR', outgoing:false, ...props });
   app.component('AppIcon', { render:() => vue.h('svg') });
-  for (const name of ['BudgetInvoiceControl', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoicePreviewDialog',
+  app.component('RechnungenReturnDecision', returnDecision);
+  for (const name of ['BankManualReturn', 'BudgetInvoiceControl', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoicePreviewDialog',
     'RechnungenInvoiceCreditDialog', 'RechnungenInvoiceWorkflowDialog', 'RechnungenInvoiceSettlementForm', 'RechnungenInvoiceWaiverDecision', 'RechnungenInvoiceCorrections', 'NuxtLink']) {
     app.component(name, { render:() => vue.h('div') });
   }
   return renderToString(app);
 }
+function outgoingTimeline(today, { dueDate = '2027-01-02T00:00:00', reminded = false, pause, wait, closed = false, refreshActions, onStatusChanged } = {}) {
+  const steps = ['SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT', 'DUNNING', 'PROCESS_CLOSED']
+    .map((id, index) => ({...step, step_id:id, step_position:index + 1, responsible:'Kasse',
+      completed:index === 0 || (index === 1 && reminded) || (index === 4 && closed),
+      description:index === 1 ? 'Rechnung versandt; Zahlung noch offen' : ''}));
+  return renderProcess({ is_outgoing:true, action:!wait && !pause && !closed, paid:!wait && !closed,
+    reminder_wait:wait, reminder_available_from:pause }, { outgoing:true, dueDate, closed, onStatusChanged }, steps, {
+    can_record_payment:!closed, balance:{tracked:true,outstanding:closed ? '0' : '119.00',refundable:'0'},
+    timeline:[], credits:[], return_review:pause ? {pending:false, pause_until:pause, tasks:[], allowed:[], day:'2026-12-28', fee:'0'} : null,
+  }, { today, openMenu:true, refreshActions });
+}
+
+test('payment comes first until three calendar days before the deadline, with the same menu', async () => {
+  for (const [today, expected] of [['2026-12-29', 'Zahlungseingang bestätigen'],
+    ['2026-12-30', 'Erste Erinnerung versenden'], ['2027-01-02', 'Erste Erinnerung versenden'],
+    ['2027-01-03', 'Erste Erinnerung versenden']]) {
+    const html = await outgoingTimeline(today);
+    assert.equal(html.match(/aria-current="step".*?<h4[^>]*>(.*?)<\/h4>/s)?.[1], expected, today);
+    assert.equal((html.match(/>Zahlungseingang bestätigen<\/h4>/g) || []).length, 1);
+    assert.doesNotMatch(html, /Zweite Zahlungserinnerung versenden|Mahnverfahren dokumentieren/);
+    assert.match(html, /Zahlung erfassen.*Weitere Optionen.*Zahlungserinnerung anderweitig versenden.*1\. Erinnerung senden/s);
+    if (today === '2026-12-29') {
+      assert.match(html, /1 \/ 2/);
+      assert.doesNotMatch(html, /Erste Erinnerung versenden/);
+    } else {
+      assert.match(html, /1 \/ 3/);
+    }
+  }
+});
+
+test('first customer reminder restores later steps even when sent early, closed cases stay closed', async () => {
+  const html = await outgoingTimeline('2026-12-29', {reminded:true});
+  assert.match(html, /2 \/ 5/);
+  assert.match(html, /Erste Erinnerung versenden.*aria-current="step".*Zweite Zahlungserinnerung versenden.*2\. Erinnerung senden.*Mahnverfahren dokumentieren.*Zahlungseingang bestätigen/s);
+  assert.doesNotMatch(html, /1\. Erinnerung senden/);
+  const closed = await outgoingTimeline('2026-12-29', {closed:true});
+  assert.doesNotMatch(closed, /aria-current="step"|Erinnerung versenden|Mahnverfahren dokumentieren|Zahlung erfassen/);
+});
+
+test('blocked second reminders focus payment once and show the actual release condition', async () => {
+  for (const [options, notice] of [
+    [{wait:'delivery'}, /Versand offen.*Mailserver den Versand der ersten bestätigt/s],
+    [{wait:'outbox'}, /im Postausgang klären/],
+    [{wait:'hold',pause:'2027-01-05'}, /ab dem 05\.01\.2027/],
+  ]) {
+    const html = await outgoingTimeline('2027-01-04', {reminded:true, ...options});
+    assert.match(html, /2 \/ 4/);
+    assert.match(html, /aria-current="step".*?<h4[^>]*>Zahlungseingang bestätigen<.*Aktuell.*reminder-notice.*name="info".*Zahlung erfassen/s);
+    assert.equal((html.match(/>Zahlungseingang bestätigen<\/h4>/g) || []).length, 1);
+    assert.match(html, notice);
+    assert.doesNotMatch(html, /Zweite Zahlungserinnerung versenden|2\. Erinnerung senden|weitere Erinnerung versenden|anderweitig versenden/);
+  }
+});
+
+test('delivery acknowledgement unlocks the second reminder automatically and reloads a changed invoice version', async () => {
+  const refreshActions = {is_outgoing:true, action:true, paid:true, invoice_version:1};
+  const html = await outgoingTimeline('2026-12-29', {reminded:true, wait:'delivery', refreshActions});
+  assert.match(html, /aria-current="step".*?<h4[^>]*>Zweite Zahlungserinnerung versenden<.*2\. Erinnerung senden/s);
+  assert.doesNotMatch(html, /reminder-notice|Versand offen/);
+  let reloads = 0;
+  await outgoingTimeline('2026-12-29', {reminded:true, wait:'delivery', refreshActions:{...refreshActions,invoice_version:2},
+    onStatusChanged:() => { reloads++; }});
+  assert.equal(reloads, 1);
+});
+
+test('missing due dates and reminder pauses preserve payment recording, Berlin calendar includes DST', async () => {
+  const missing = await outgoingTimeline('2027-01-15', {dueDate:null});
+  assert.match(missing, /Zahlungseingang bestätigen/);
+  assert.doesNotMatch(missing, /Erste Erinnerung versenden/);
+  const pause = '2027-01-05';
+  const early = await outgoingTimeline('2026-12-29', {pause});
+  assert.match(early, /Zahlungseingang bestätigen.*Aktuell.*Zahlung erfassen/s);
+  const paused = await outgoingTimeline('2027-01-02', {pause});
+  assert.match(paused, /Erste Erinnerung versenden.*Pausiert.*Zahlung erfassen/s);
+  assert.doesNotMatch(paused, /1\. Erinnerung senden/);
+  assert.equal(paymentDates.firstReminderInView('2026-10-27', paymentDates.berlinDay(new Date('2026-10-23T21:59:59Z'))), false);
+  assert.equal(paymentDates.firstReminderInView('2026-10-27', paymentDates.berlinDay(new Date('2026-10-23T22:00:00Z'))), true);
+});
+
+test('outgoing return decisions replace free text tasks, require a fee choice and respect read-only access', async () => {
+  const view = (review, outstanding = '154.70') => renderProcess({ is_outgoing:true }, {outgoing:true},
+    [{...step,step_id:'REMINDER_1_SENT'}], {
+      return_review:{pending:true,day:'2026-12-18',fee:'2.50',allowed:['clarify'],tasks:['clarify','fee'],can_replace:true,...review},
+      balance:{tracked:true,outstanding,refundable:'0'},timeline:[],credits:[],
+    });
+  const html = await view({});
+  assert.match(html,/Wer trägt die Bankgebühr von 2,50/);
+  assert.match(html,/154,70/);
+  assert.match(html,/Zahlungserinnerung.*Überarbeiten.*Vorgang einstellen/s);
+  assert.doesNotMatch(html,/Ergebnis der Prüfung|Prüfung abschließen/);
+  const paths = html.match(/<div class="paths"[^>]*>(.*?)<\/div>/s)?.[1] || '';
+  assert.equal((paths.match(/<button[^>]*\bdisabled\b/g) || []).length,3, paths);
+  assert.doesNotMatch(await view({fee:'0'}), /Wer trägt die Bankgebühr|Bitte zuerst die Gebühr/);
+  assert.doesNotMatch(await view({allowed:[]}), /Vorgang einstellen|Weiterberechnen/);
+  assert.match(await view({},'0'), /Rückbuchung abschließen/);
+  assert.match(await view({pending:false,decision:'remind',delivery:'sent',passed:'2.50'}), /Zahlungserinnerung versendet/);
+});
+
+test('only an allowed payment method change opens the menu and a restored transfer warns the cashier', async () => {
+  const payment = [{ ...step, step_id:'MARK_AS_PAID' }];
+  const permission = { action:true, payment_method_target:'transfer' };
+  assert.match(await renderProcess(permission, { paymentMethod:'direct_debit' }, payment), /Weitere Vorgangsaktionen/);
+  assert.doesNotMatch(await renderProcess(permission, { closed:true }, payment), /Weitere Vorgangsaktionen/);
+  assert.doesNotMatch(await renderProcess(permission, { outgoing:true }, payment), /Weitere Vorgangsaktionen/);
+  const restored = await renderProcess({ action:true, transfer_restored:true }, {}, payment);
+  assert.match(restored, /Von Lastschrift auf Überweisung umgestellt/);
+  assert.doesNotMatch(restored, /Weitere Vorgangsaktionen/);
+});
+
 test('an incoming rule alone makes the workflow menu available even for a closed invoice', async () => {
   const props = { closed: true, canCreateRule: true };
   assert.match(await renderProcess({}, props), /Weitere Vorgangsaktionen/);
   assert.doesNotMatch(await renderProcess({}, { ...props, canCreateRule: false }), /Weitere Vorgangsaktionen/);
   assert.doesNotMatch(await renderProcess({}, { ...props, outgoing: true }), /Weitere Vorgangsaktionen/);
+});
+
+test('bank posting precedes factual approval and leadership remains a separate active step', async () => {
+  const payment = { ...step, step_id:'MARK_AS_PAID', step_position:3, responsible:'Kasse',
+    description:'Zahlung im Konto prüfen und anschließend bestätigen.' };
+  const lead = { ...step, step_id:'LEAD_APPROVAL', step_position:2, responsible:'Leitung' };
+  const entry = { id:'bank-1', kind:'payment', date:'2026-12-18', recorded_at:'2026-12-18T18:16:09',
+    actor_name:'Test Kasse', amount:'136.85', early_bank_method:'direct_debit' };
+  const data = { balance:{tracked:true,outstanding:'0.00'}, timeline:[entry],
+    bank_review:{debit:true,can_verify:false,independent:false} };
+  const before = await renderProcess({}, {}, [step,payment],data);
+  assert.match(before,/Zahlungsausgang bestätigt[\s\S]*Lastschrift[\s\S]*136,85[\s\S]*Rechnung freigeben/);
+  assert.match(before,/1 \/ 3/);
+  assert.doesNotMatch(before,/Zahlung bestätigen|type="date"/);
+  const approved = {...step,completed:true,completed_at:'2026-12-18T18:16:36'};
+  const waiting = await renderProcess({}, {}, [approved,lead,payment],data);
+  assert.match(waiting,/Rechnung freigegeben[\s\S]*aria-current="step"[\s\S]*Leitungsfreigabe erteilen[\s\S]*Automatischer Abschluss nach Freigabe/);
+  assert.match(waiting,/Die Leitungsfreigabe steht noch aus/);
+  assert.match(waiting,/2 \/ 4/);
+  assert.doesNotMatch(waiting,/Zahlung bestätigen|Zahlung im Konto prüfen|Kontoauszug bestätigen|type="date"/);
+  const closed = await renderProcess({}, {closed:true}, [approved,
+    {...lead,completed:true,completed_at:'2026-12-18T18:17:00'},
+    {...payment,completed:true,statement_closure:true,completed_at:'2026-12-18T18:17:01',
+      completed_by_name:'System · Kontoauszug'}], {...data,bank_review:null});
+  assert.match(closed,/Zahlungsausgang bestätigt[\s\S]*Rechnung freigegeben[\s\S]*Leitungsfreigabe erteilt[\s\S]*Vorgang automatisch abgeschlossen[\s\S]*System · Kontoauszug/);
+  assert.match(closed,/4 \/ 4/);
+  assert.doesNotMatch(closed,/aria-current="step"|Zahlung bestätigen|type="date"/);
 });
 
 test('payment confirmation starts with an actual Berlin calendar date, without permanent help text', async () => {
@@ -157,7 +320,7 @@ test('the payment form also defaults to today for direct recording, outgoing inv
   }
 });
 
-test('outgoing discount is opt-in and goodwill requires an explanation and final confirmation', async () => {
+function settlementHarness() {
   const file = '../components/rechnungen/InvoiceSettlementForm.vue';
   const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
   const module = {}, requests = [];
@@ -167,25 +330,76 @@ test('outgoing discount is opt-in and goodwill requires an explanation and final
     transpile(compileScript(descriptor, { id:file }).content))(resolve, module, vue.ref, vue.computed, vue.watch,
     () => 'date', async (_, request) => requests.push(request.body));
   const scope = vue.effectScope();
-  const form = (already = false, discount = true, limit = '50.00') => scope.run(() => module.default.setup({
+  const form = (already = false, discount = true, limit = '50.00', overrides = {}) => scope.run(() => module.default.setup({
     invoiceId:'7', version:2, currency:'EUR', maximum:already ? '2.38' : '119.00', payment:true, reviewPayment:true,
     remainderOnly:already, alreadyPaid:already ? '116.62' : '0.00',
     remainderLabel:already ? 'Restbetrag erlassen' : '',
     receiptWaiver:{ limit, last_payment:already ? '2026-12-31' : null },
     receiptDiscount:discount && { percent:'2.00', deadline:'2026-12-30', amount:already ? '0.00' : '116.62',
       deduction:'2.38', last_payment:already ? '2026-12-31' : null },
+    ...overrides,
   }, { expose() {}, emit() {} }));
+  return { scope, form, requests };
+}
+
+test('the discount shortcut respects booking dates, explicit choices and the full amount', async () => {
+  const { scope, form, requests } = settlementHarness();
+  try {
+    const example = form(false, true, '0.00', {
+      maximum: '1234.00', documentDate: '2026-12-18',
+      receiptDiscount: { amount: '1209.32', deduction: '24.68', deadline: '2026-12-28', percent: '2', last_payment: null },
+    });
+    example.date.value = '2026-12-18';
+    example.fillAmount('1209.32');
+    assert.equal(example.amount.value, '1209,32');
+    assert.equal(example.useReduction.value, true);
+    example.fillAmount('1234.00');
+    assert.equal(example.useReduction.value, false);
+    example.fillAmount('1209.32');
+    example.useReduction.value = false;
+    await example.submit();
+    assert.equal(example.remaining.value, 24.68);
+    example.editPayment();
+    assert.equal(example.useReduction.value, false);
+    await example.submit();
+    await example.submit();
+    assert.equal(requests[0].close_with, undefined);
+    for (const day of ['', '2026-12-17', '2026-12-29']) {
+      example.date.value = day;
+      example.fillAmount('1209.32');
+      assert.equal(example.useReduction.value, false, day);
+      assert.equal(example.requesting.value, false);
+    }
+    const partial = form(false, true, '50.00', { receiptWaiver: { limit: '50.00', last_payment: '2026-12-22' } });
+    partial.date.value = '2026-12-21';
+    partial.fillAmount('116.62');
+    assert.equal(partial.useReduction.value, false);
+    const previousYear = form(false, true, '50.00', { budgetStartDate: '2025-01-01' });
+    previousYear.date.value = '2025-12-30';
+    previousYear.fillAmount('116.62');
+    assert.equal(previousYear.useReduction.value, true);
+    assert.equal(previousYear.dateError.value, '');
+  } finally { scope.stop(); }
+});
+
+test('taking the discount confirms it only on submission and goodwill still requires confirmation', async () => {
+  const { scope, form, requests } = settlementHarness();
   try {
     const regular = form();
     assert.equal(regular.useReduction.value, false);
+    regular.date.value = '2026-12-30';
     regular.amount.value = '116,62';
     await regular.submit(); await regular.submit();
     assert.equal(requests[0].close_with, undefined);
     const onTime = form();
     onTime.date.value = '2026-12-30';
     onTime.fillAmount('116.62');
-    onTime.useReduction.value = true;
-    await onTime.submit(); await onTime.submit();
+    assert.equal(onTime.useReduction.value, true);
+    assert.equal(onTime.remaining.value, 0);
+    await onTime.submit();
+    assert.equal(onTime.submitLabel.value, 'Skonto gewähren');
+    assert.equal(requests.length, 1);
+    await onTime.submit();
     assert.equal(requests[1].amount, '116.62');
     assert.equal(requests[1].close_with, 'discount');
     for (const prior of [false, true]) {

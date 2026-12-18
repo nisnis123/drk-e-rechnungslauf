@@ -510,8 +510,31 @@ class InvoiceDocument(IssuerProfile):
         return self.gross - self.vorausgezahlt + self.rundungsbetrag
 
     @property
+    def display_terms(self):
+        """Keep PDF and XML in sync, also for drafts from older editors."""
+        text = self.zahlungsbedingung_text or ""
+        if not self.skonto_prozent:
+            return text
+        # Recalculate the editor's generated line from the validated totals.
+        text = re.sub(r"(?:^|\n)Mit Skonto überweisen Sie [\d.]+,\d{2} (?:€|[A-Z]{3})\.$", "", text)
+        parts = [text]
+        if not re.search(r"\bskonto", text, re.IGNORECASE):
+            days = "1 Tag" if self.skonto_tage == 1 else f"{self.skonto_tage} Tagen"
+            rate = f"{self.skonto_prozent:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+            parts.append(f"Bei Zahlung innerhalb von {days} nach Rechnungsdatum können Sie {rate} % Skonto abziehen.")
+        payable = self.payable
+        if payable > 0 and self.dokumenttyp == "380":
+            transfer = payable - rounded(payable * self.skonto_prozent / 100)
+            amount = f"{transfer:,.2f}".translate(str.maketrans(".,", ",."))
+            currency = "€" if self.waehrung == "EUR" else self.waehrung
+            instruction = f"Mit Skonto überweisen Sie {amount} {currency}."
+            if instruction not in text:
+                parts.append(instruction)
+        return "\n".join(filter(None, parts))
+
+    @property
     def terms(self):
-        result = self.zahlungsbedingung_text or ""
+        result = self.display_terms
         if self.skonto_prozent:
             result += (
                 ("\n" if result else "")

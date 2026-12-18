@@ -55,6 +55,16 @@ class ThresholdAdminTests(TestCase):
             self.assertEqual(result.status_code, 200, result.text)
             draft = result.json()
 
+    def test_bank_allocation_rule_requires_a_signed_boolean(self):
+        version = self.create()
+        for bad in [1, 'true', None]:
+            self.assertEqual(self.save(version, {**version['document'], 'bank_require_allocation':bad}).status_code, 422)
+        version = self.save(version, {**version['document'], 'bank_require_allocation':True}).json()
+        self.callback(self.start(version))
+        signed = self.sign(version).json()
+        self.assertTrue(signed['attestation']['policy']['bank_require_allocation'])
+        self.assertTrue(self.client.get(BASE).json()['policy']['bank_require_allocation'])
+
     def test_admin_can_sign_a_nonnegative_waiver_cap(self):
         version = self.create()
         self.assertEqual(version['document']['waiver_limit_eur'], '50.00')

@@ -1,5 +1,7 @@
 # Einnahmen und Ausgaben ohne Rechnung erfassen
 
+Die Kasse kann mehrere Spenden oder Gebühren gemeinsam mit Rechnungszahlungen über den [Bankimport](BANKIMPORT.md) erfassen.
+
 Unter **Verein → Budgets → Buchungsübersicht** kannst du bereits erfolgte Zahlungen erfassen und einem Budget zuordnen, sofern sie noch nicht über eine Rechnung in der App erfasst sind. Beispiele sind Mitgliedsbeiträge des Kreisverbands, Bankgebühren oder eine Lastschrift aus einem bereits genehmigten Vertrag. Die Budgetübersicht verlinkt jede Budgetbezeichnung direkt mit ihrem Journal.
 
 Neben **Buchungsübersicht** wählst du das Geschäftsjahr. Die Suche zeigt nur Budgets dieses Jahres, beim Öffnen standardmäßig die des laufenden Geschäftsjahres. Ein Direktlink öffnet das Jahr des verlinkten Budgets.
@@ -34,7 +36,7 @@ Budgets verteilt das System den Betrag centgenau auf die offenen Anteile.
 4. Für Ausgaben zusätzlich die bestehende Freigabe oder Buchungsgrundlage dokumentieren, etwa Vertrag, Beschluss und freigebende Person. Bestätigen, dass die Zahlung erfolgt und noch nicht anderweitig in der App erfasst ist.
 5. **Verbindlich buchen**. Das Journal zeigt die gespeicherte Buchung mit Nummer, Person und Erfassungszeitpunkt.
 
-Für manuelle Buchungen ist ein freigegebenes Budget des laufenden Geschäftsjahres erforderlich. Die vorläufige Haushaltsführung gilt ausschließlich im Rechnungsprozess. Vergangene Jahre können im Journal nachgelesen werden. Neue Buchungen und Stornos sind dort gesperrt.
+Für manuelle Buchungen ist ein freigegebenes Budget des laufenden Geschäftsjahres erforderlich. Im Bankimport gibt es eine Ausnahme für erkannte Spendeneingänge auf dem [vorläufigen Standardbudget für Spenden](BANKIMPORT.md#standardbudget-für-spenden). Vergangene Jahre können im Journal nachgelesen werden. Neue Buchungen und Stornos sind dort gesperrt.
 
 Das Zahlungsdatum muss innerhalb des Budgetzeitraums liegen und darf nicht in der Zukunft liegen (Zeitzone Europe/Berlin). Ein archiviertes Budget muss der Kassier für neue Buchungen reaktivieren. Bereits erfolgte Ausgaben dürfen das verfügbare Budget überschreiten; die Erfassung warnt davor, und die Budgetübersicht weist die Überschreitung aus.
 

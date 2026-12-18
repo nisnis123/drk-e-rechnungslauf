@@ -44,6 +44,12 @@ def accepted(db, mail):
         invoice = db.get(Invoice, mail.invoice_id)
         if invoice:
             confirmed_correction_delivery(db, invoice, mail)
+    if mail.invoice_id and mail.purpose == 'RETURN_REMINDER':
+        invoice = db.get(Invoice, mail.invoice_id)
+        if invoice and (invoice.return_review or {}).get('delivery') == 'queued':
+            invoice.return_review = dict(invoice.return_review, delivery='sent')
+            record_invoice_change(db, invoice, None, 'invoice.delivery_confirmed', sent_mail=mail)
+        return
     if mail.invoice_id and mail.purpose == "SENT2CUSTOMER":
         invoice = db.get(Invoice, mail.invoice_id)
         if invoice and invoice.status == InvoiceStatus.OUT_APPROVED_READY_TO_SEND:

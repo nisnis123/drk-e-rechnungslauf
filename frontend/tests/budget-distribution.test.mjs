@@ -21,6 +21,7 @@ test('missing budgets, duplicate budgets and inconsistent amount allocations fai
 test('gross position values preserve tax group rounding', () => {
   const item = { menge: '1', einzelpreis_netto: '0.03', rabatt_prozent: '0', steuerkategorie: 'S', umsatzsteuersatz: '19' };
   assert.deepEqual(documentGrossAmounts([item, item, item]), ['0.04', '0.03', '0.04']);
+  assert.deepEqual(documentGrossAmounts([item, { ...item, umsatzsteuersatz: '19,00' }]), ['0.04', '0.03']);
   const many = documentGrossAmounts(Array(50).fill(item));
   assert.ok(many.every(value => Number(value) >= 0.03));
   assert.equal(many.reduce((sum, value) => sum + Math.round(Number(value) * 100), 0), 179);

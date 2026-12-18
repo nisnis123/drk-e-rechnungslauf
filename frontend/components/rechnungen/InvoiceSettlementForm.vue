@@ -55,7 +55,8 @@
           <label :class="{ selected: !useReduction }"><input v-model="useReduction" type="radio" :value="false">Offen lassen</label>
           <label :class="{ selected: useReduction }"><input v-model="useReduction" type="radio" :value="true">{{ reductionLabel }}</label>
         </div>
-        <p v-if="timely">Der Zahlungseingang erfüllt die Skontobedingungen.</p>
+        <p v-if="eligibleDiscount">Der Zahlungseingang erfüllt die Skontobedingungen.</p>
+        <p v-else-if="timely">Bitte das Buchungsdatum für den Skontoabzug prüfen.</p>
         <p v-else-if="receiptWaiver">
           Kassengrenze {{ invoiceMoney(receiptWaiver.limit, currency) }} · {{ needsApproval ? 'Die Leitung muss den Verzicht freigeben.' : 'Die Kasse darf den Restbetrag erlassen.' }}
         </p>
@@ -161,6 +162,9 @@ function cents(value: string) {
 const difference = computed(() => cents(props.maximum) - (props.remainderOnly ? 0 : cents(amount.value)));
 const matchesDiscount = computed(() => !!props.receiptDiscount && difference.value === cents(props.receiptDiscount.deduction));
 const timely = computed(() => matchesDiscount.value && !late.value);
+// Taking the discount closes the balance, which also affects prior-year date validation.
+const eligibleDiscount = computed(() => timely.value && bookingDay.value >= lastPayment.value
+  && !paymentDateError(bookingDay.value, todayBerlin, props, true));
 const canReduce = computed(() => difference.value > 0 && (timely.value || !!props.receiptWaiver));
 const needsApproval = computed(() => !!props.receiptWaiver && !timely.value && difference.value > cents(props.receiptWaiver.limit));
 const goodwill = computed(() => useReduction.value && !timely.value);
@@ -177,6 +181,9 @@ function resetSelection() {
 function fillAmount(value: string) {
   resetSelection();
   amount.value = value.replace('.', ',');
+  if (outgoing.value && validAmount.value && difference.value > 0 && eligibleDiscount.value) {
+    useReduction.value = true;
+  }
 }
 const busy = ref(false), error = ref(''), loadingCandidates = ref(false);
 const reviewing = ref(false);

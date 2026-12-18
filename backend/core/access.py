@@ -10,7 +10,7 @@ from core.org_memberships import assignments_for, effective_assignments
 ROLE_PERMISSIONS = {
     "admin": {"budget.monitoring.manage", "audit.read", "system.manage", "process.thresholds.manage", "users.manage", "organization.read",
               "organization.manage", "organization.members.manage", "issuer.manage", "templates.manage", "contacts.manage", "retention.manage"},
-    "treasurer": {"budget.monitoring.manage", "process.thresholds.manage", "organization.read", "budget.read", "budget.manage", "budget.book",
+    "treasurer": {"bank.import", "budget.monitoring.manage", "process.thresholds.manage", "organization.read", "budget.read", "budget.manage", "budget.book",
                   "invoice.read", "invoice.write", "invoice.review_all", "mail.manage", "issuer.manage", "templates.manage", "contacts.manage", "retention.manage"},
     "secretary": {"organization.read", "budget.read", "invoice.read",
                   "invoice.write", "inbox.manage", "contacts.manage"},

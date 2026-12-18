@@ -2,7 +2,12 @@ import type { BudgetMonitoring } from '~/types/budgetMonitoring';
 import { useNuxtApp } from '#app';
 import type { ApiClient } from '~/composables/useApi';
 
-export interface BudgetCreate {
+interface DonationSetting {
+  is_donation_default?: boolean;
+  expected_donation_budget_id?: number | null;
+}
+
+export interface BudgetCreate extends DonationSetting {
   name: string;
   description?: string;
   total_amount: number;
@@ -18,7 +23,7 @@ export interface BudgetCreate {
   monitoring?: BudgetMonitoring;
 }
 
-export interface BudgetUpdate {
+export interface BudgetUpdate extends DonationSetting {
   name?: string;
   description?: string;
   total_amount?: number;
@@ -34,6 +39,7 @@ export interface BudgetUpdate {
 }
 
 export interface Budget {
+  is_donation_default?: boolean;
   plan_status?: "released" | "carried" | "provisional";
   id: number;
   name: string;

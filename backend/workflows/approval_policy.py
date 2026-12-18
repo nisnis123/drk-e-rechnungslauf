@@ -42,6 +42,12 @@ def independent_review_permission(db, invoice, step, user_id, *, steps=None):
                 return False, 'Vor dem Versand fehlen unabhängige Leitungsfreigaben für die betroffenen Budgets.'
     if not modern(db, invoice):
         return legacy.independent_review_permission(db, invoice, step, user_id, steps=steps)
+    # Explicitly disabling statement closure also covers the sole-treasurer
+    # exception for manual payments. Historic signed versions keep their policy.
+    if (not invoice.is_outgoing and step.step_id in {'MARK_AS_PAID', 'PAID'}
+            and invoice.process_version.document.get('bank_statement_closure') is False
+            and statement_conflict(invoice, steps if steps is not None else invoice.workflows, user_id)):
+        return False, 'Vier-Augen-Prinzip: Eine andere Person aus der Kasse muss die Zahlung bestätigen.'
     if step.step_id == 'LEAD_APPROVAL':
         budget = evidence_step(db, invoice, 'BUDGET_APPROVAL', steps=steps)
         # In the sole-treasurer overlay, independence is from the documented
@@ -90,9 +96,12 @@ def approval_evidence(db, invoice, *, steps=None):
     return independent_review_permission(db, invoice, paid, paid.completed_by, steps=steps)
 
 
-def payment_permission(db, invoice, user_id=None, *, before_self_billing_delivery=False, allow_queued_reminders=False):
+def payment_permission(db, invoice, user_id=None, *, before_self_billing_delivery=False, allow_queued_reminders=False,
+                       bank_statement=False):
     from core.budget_monitoring import pending
     from core.invoice_balance import has_pending_delivery
+    if getattr(invoice, 'bank_review', None) and not bank_statement:
+        return False, 'Kontoauszug liegt vor. Die Zahlung ist bereits erfasst und wird nachgeprüft.'
     if pending(db, invoice):
         return False, 'Budget gesperrt: Die zusätzliche Freigabe des Vorstands fehlt.'
     from core.self_billing import delivery, requires_delivery
@@ -127,4 +136,25 @@ def payment_permission(db, invoice, user_id=None, *, before_self_billing_deliver
     payment = next((s for s in steps if s.step_id=='MARK_AS_PAID'), None)
     if not payment or user_id is None:
         return False, 'Die Zahlungsbestätigung benötigt eine identifizierte Person aus der Kasse.'
+    if bank_statement:
+        first = evidence_step(db, invoice, 'BUDGET_APPROVAL', steps=steps)
+        if not first or first.step_position >= payment.step_position:
+            return False, 'Die dokumentierte Budgetfreigabe fehlt.'
+        if any(a.approved_by is None or a.approved_at is None for a in invoice.budget_allocations):
+            return False, 'Budgetanteile sind noch nicht vollständig freigegeben.'
+        if statement_conflict(invoice, steps, user_id, recorded=bool(invoice.bank_review)):
+            return False, 'Kontoauszug muss durch eine andere Person aus der Kasse bestätigt werden.'
+        return True, ''
     return independent_review_permission(db, invoice, payment, user_id)
+
+
+def statement_conflict(invoice, steps, user_id, *, recorded=False):
+    """Call only after verifying the signed process and its workflow."""
+    setting = invoice.process_version.document.get('bank_statement_closure')
+    # Versions predating the switch may finish an already posted early debit.
+    # A new import after approval and an explicit opt-out still require independence.
+    if setting is True or (recorded and setting is None):
+        return False
+    return (any(s.completed_by == user_id for s in steps if s.completed and s.step_id in
+                {'BUDGET_APPROVAL', 'LEAD_APPROVAL', 'BUDGET_ALLOCATION_APPROVAL'})
+            or any(user_id in (a.approved_by, a.lead_approved_by) for a in invoice.budget_allocations))

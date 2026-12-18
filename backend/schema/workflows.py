@@ -145,6 +145,7 @@ class WorkflowComment(BaseModel):
 
 
 class WorkflowOut(WorkflowBase):
+    statement_closure: bool = False
     comments: list[WorkflowComment] = Field(default_factory=list)
     completed: bool = Field(..., description="Ob der Schritt abgeschlossen ist")
     completed_by: Optional[int] = Field(default=None, description="ID des Benutzers, der den Schritt abgeschlossen hat")
@@ -181,7 +182,17 @@ class DeliveryFailure(BaseModel):
     actor_name: str | None = None
 
 
+class PaymentMethodChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    payment_method: Literal['transfer', 'direct_debit']
+
+
 class AllowedActions(BaseModel):
+    # A temporary hold differs from not being assigned the reminder step.
+    reminder_wait: Literal['delivery', 'outbox', 'hold'] | None = None
+    reminder_available_from: date | None = None
+    payment_method_target: Literal['transfer', 'direct_debit'] | None = None
+    transfer_restored: bool = False
     discount_options: list[dict] = Field(default_factory=list)
     delivery_failures: list[DeliveryFailure] = Field(default_factory=list)
     return_to_draft: bool = False

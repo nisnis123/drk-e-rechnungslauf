@@ -95,6 +95,7 @@ class BudgetYearPolicy(Base):
     revision = Column(Integer, nullable=False, default=1, server_default='1')
     enabled = Column(Boolean, nullable=False, default=False, server_default=false())
     last_year = Column(Integer)
+    donation_budget_id = Column(Integer, ForeignKey('budgets.id', name='fk_year_donation_budget', ondelete='RESTRICT'))
 
 
 @event.listens_for(BudgetYearPolicy.__table__, 'after_create')

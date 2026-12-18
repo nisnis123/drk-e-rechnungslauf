@@ -22,11 +22,11 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function browser() {
   return { text: new Map(), files: new Map(), denyText: false, denyFiles: false, confirm: false, confirmations: [] };
 }
-function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', invoiceId = null, fetcher, navigate = async () => {} } = {}) {
+function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', invoiceId = null, query = {}, fetcher, navigate = async () => {} } = {}) {
   const owner = vue.ref({ id: userId });
   const mounted = [], unmount = [], events = new Map(), guards = {};
   const effectScope = vue.effectScope();
-  const route = { path: '/rechnungen/' + (kind === 'outgoing' ? 'NeueRechnung' : 'EingangErfassen'), query: invoiceId ? { id: String(invoiceId) } : {} };
+  const route = { path: '/rechnungen/' + (kind === 'outgoing' ? 'NeueRechnung' : 'EingangErfassen'), query: invoiceId ? { id: String(invoiceId) } : query };
   const window = {
     localStorage: {
       get length() { return storage.text.size; },
@@ -250,6 +250,172 @@ async function outgoingFetch(url) {
   if (url === '/api/v1/outgoing/settings') return { settings };
   throw Error('offline');
 }
+
+test('return opens a distinct, restorable replacement draft with a fresh number and optional fee', async () => {
+  const rueckbuchung = 'be262040-898e-4577-8e30-865487c335ae';
+  const query = { rueckbuchung, version: '5', gebuehr:'ja' };
+  const fetcher = async url => {
+    if (url === '/api/v1/outgoing/settings') return { settings: { ...settings, tax_rate:'19', tax_category:'S', exemption_reason:null } };
+    if (url === '/api/v1/outgoing-e-invoices/invoice/' + rueckbuchung) return {
+      version:5, budget_id:11, format:'xrechnung', document:{ rechnungsnummer:'BI-2026-454', rechnungsdatum:'2026-12-01',
+        faelligkeitsdatum:'2026-12-30', kunde_name:'Beispielkunde', posten:[outgoingDocument.newDocumentLine(1)] },
+    };
+    if (url === '/api/v1/invoice-corrections/invoice/' + rueckbuchung) return {
+      return_review:{pending:true, allowed:['clarify'], can_replace:true, fee:'2.50'},
+    };
+    return outgoingFetch(url);
+  };
+  const h = harness({fetcher,query}), p = await h.editor();
+  assert.equal(p.error.value, '');
+  assert.equal(p.form.rechnungsnummer,'');
+  assert.equal(p.form.kunde_name,'Beispielkunde');
+  assert.equal(p.budgetId.value,11);
+  assert.match(p.form.einleitung,/BI-2026-454/);
+  assert.equal(p.lines.value[1].einzelpreis_netto,'2.10');
+  assert.equal(p.lines.value[1].beschreibung,'Bankgebühr zur Rückbuchung');
+  p.form.kunde_name='Geändert';
+  assert.equal(h.storage.text.has(h.key),false);
+  h.close();
+  const restored = harness({fetcher,query,storage:h.storage}), q = await restored.editor();
+  assert.equal(q.form.kunde_name,'Geändert');
+  assert.equal(q.lines.value.length,2);
+  restored.close();
+  const other = harness({fetcher,query:{...query,gebuehr:'nein'},storage:h.storage}), r = await other.editor();
+  assert.equal(r.form.kunde_name,'Beispielkunde');
+  assert.equal(r.lines.value.length,1);
+  other.close();
+});
+
+test('numeric Skontofrist from the browser reaches preview and save together with the reserved invoice number', async () => {
+  let preview, saved;
+  const h = harness({fetcher:async (url, options) => {
+    if (url.endsWith('/outgoing/number')) return {number:'RE-42'};
+    if (url.endsWith('/generate')) {
+      preview = plain(options.body);
+      return {generated:true, pruefbericht:{status:'gueltig'}, pdf_base64:'JVBERi0=', xml_base64:'PD94bWw='};
+    }
+    if (url.endsWith('/outgoing-e-invoices/invoice')) {
+      saved = plain(options.body.document);
+      return {id: 42};
+    }
+    return outgoingFetch(url);
+  }});
+  try {
+    const p = await h.editor();
+    p.budgetId.value = 1;
+    p.form.skonto_prozent = '2';
+    p.form.skonto_tage = 10; // Previously saved by Vue as a number.
+    Object.assign(p.lines.value[0], { beschreibung: 'Sanitätsdienst', einzelpreis_netto: '1234', steuerbefreiungsgrund: null });
+    await p.preview();
+    assert.equal(preview, undefined);
+    assert.match(p.validation.issues.value[0].message, /Begründung/);
+    p.lines.value[0].steuerbefreiungsgrund = '§ 4 Nr. 14 Buchst. a UStG';
+    await vue.nextTick();
+    await p.preview();
+    assert.equal(preview.rechnungsnummer, 'RE-42');
+    assert.equal(preview.skonto_tage, 10);
+    assert.equal(preview.skonto_prozent, '2');
+    assert.match(preview.zahlungsbedingung_text, /30 Tagen nach Rechnungsdatum/);
+    assert.match(preview.zahlungsbedingung_text, /10 Tagen nach Rechnungsdatum.*2 % Skonto/);
+    assert.equal(preview.posten[0].steuerbefreiungsgrund, '§ 4 Nr. 14 Buchst. a UStG');
+    assert.match(preview.zahlungsbedingung_text, /Mit Skonto überweisen Sie 1\.209,32 €\./);
+    assert.equal(p.paymentTerms.value, preview.zahlungsbedingung_text);
+    assert.equal(p.previewCurrent.value, true);
+    p.saveRecipient.value = false;
+    await p.save();
+    assert.deepEqual(saved,preview);
+  } finally { h.close(); }
+});
+
+test('discount terms recalculate the transfer on the outstanding gross amount, rounding the deduction first', async () => {
+  const h = harness({ fetcher: outgoingFetch });
+  try {
+    const p = await h.editor();
+    const line = p.lines.value[0];
+    Object.assign(p.form, { skonto_tage: '10', skonto_prozent: '2' });
+    Object.assign(line, { beschreibung: 'Artikel', einzelpreis_netto: '100', steuerkategorie: 'S',
+      steuerbefreiungsgrund: null, umsatzsteuersatz: '19' });
+    assert.match(p.paymentTerms.value, /116,62 €/);
+    Object.assign(p.form, { vorausgezahlt: '20,00', rundungsbetrag: '-0,01' });
+    line.rabatt_prozent = '10';
+    assert.match(p.paymentTerms.value, /85,35 €/);
+    p.form.waehrung = 'CHF';
+    assert.match(p.paymentTerms.value, /85,35 CHF/);
+    Object.assign(p.form, { vorausgezahlt: '', rundungsbetrag: '', skonto_prozent: '2,5' });
+    Object.assign(line, { einzelpreis_netto: '10,20', steuerkategorie: 'E', umsatzsteuersatz: '0', rabatt_prozent: '0' });
+    assert.match(p.paymentTerms.value, /9,94 CHF/); // 25.5 cents of discount round up to 26 cents.
+    p.changePaymentTermsMode(true);
+    p.paymentTerms.value = 'Bitte die Referenz 4711 angeben.';
+    assert.match(p.document.value.zahlungsbedingung_text, /4711 angeben\.[\s\S]*9,94 CHF/);
+    line.einzelpreis_netto = '';
+    assert.doesNotMatch(p.document.value.zahlungsbedingung_text, /CHF/);
+    p.form.skonto_prozent = '';
+    assert.equal(p.document.value.zahlungsbedingung_text, 'Bitte die Referenz 4711 angeben.');
+  } finally { h.close(); }
+});
+
+test('discount terms follow edits, draft reload and removal without changing the normal due date', async () => {
+  const h = harness({ fetcher: outgoingFetch });
+  const p = await h.editor();
+  p.manualInvoiceDate.value = true;
+  const normal = p.document.value.zahlungsbedingung_text;
+  const due = p.document.value.faelligkeitsdatum;
+  p.form.skonto_prozent = '2,50';
+  assert.equal(p.paymentTerms.value, normal);
+  assert.equal(p.validation.validate(), false);
+  assert.match(p.validation.issues.value[0].message, /Skontofrist/);
+  p.form.skonto_tage = 1;
+  assert.equal(p.validation.validate(), true);
+  assert.match(p.paymentTerms.value, /30 Tagen nach Versand der Rechnung/);
+  assert.match(p.paymentTerms.value, /1 Tag nach Rechnungsdatum.*2,5 % Skonto/);
+  assert.equal(p.document.value.skonto_prozent, '2.50');
+  assert.equal(p.document.value.faelligkeitsdatum, due);
+  const original = plain(p.document.value);
+  h.close();
+
+  const restored = harness({ storage: h.storage, fetcher: outgoingFetch });
+  try {
+    const q = await restored.editor();
+    assert.deepEqual(plain(q.document.value), original);
+    q.form.skonto_prozent = '3';
+    q.form.skonto_tage = '14';
+    assert.match(q.paymentTerms.value, /14 Tagen nach Rechnungsdatum.*3 % Skonto/);
+    assert.doesNotMatch(q.paymentTerms.value, /2,5 %/);
+    for (const rate of ['0', '']) {
+      q.form.skonto_prozent = rate;
+      assert.equal(q.paymentTerms.value, normal);
+      assert.equal(q.document.value.skonto_tage, null);
+      assert.equal(q.document.value.skonto_prozent, '0');
+    }
+  } finally { restored.close(); }
+});
+
+test('discount terms keep custom instructions and update once after reopening a saved invoice', async () => {
+  const reference = 'Bitte bei Überweisung auf unser Vereinskonto die Referenz 4711 nennen.';
+  const invoiceId = 'be262040-898e-4577-8e30-865487c335ae';
+  const h = harness({ invoiceId, fetcher: async url => {
+    if (url.endsWith('/invoice/' + invoiceId)) return {
+      version: 1, budget_id: 1, format: 'zugferd', dispatch_data: { payment_days: 30, custom_payment_terms: true },
+      document: { rechnungsnummer: 'RE-15', skonto_prozent: '2.00', skonto_tage: 10,
+        zahlungsbedingung_text: reference + '\n' + outgoingAmounts.discountPaymentTerms(2, 10) + '\nMit Skonto überweisen Sie 1.209,32 €.',
+        posten: [outgoingDocument.newDocumentLine(1)] },
+    };
+    return outgoingFetch(url);
+  } });
+  try {
+    const p = await h.editor();
+    assert.equal(p.paymentTerms.value, reference);
+    p.form.skonto_tage = 7;
+    assert.equal(p.document.value.zahlungsbedingung_text, reference + '\n' + outgoingAmounts.discountPaymentTerms(2, 7));
+    p.form.skonto_prozent = '0';
+    assert.equal(p.document.value.zahlungsbedingung_text, reference);
+    p.form.skonto_prozent = '2';
+    p.paymentTerms.value = 'Bei Zahlung binnen sieben Tagen gewähren wir 2 % Skonto.';
+    assert.equal(p.document.value.zahlungsbedingung_text, p.paymentTerms.value);
+    p.changePaymentTermsMode(false);
+    assert.equal(p.paymentTerms.value, outgoingAmounts.standardPaymentTerms(30) + '\n' + outgoingAmounts.discountPaymentTerms(2, 7));
+  } finally { h.close(); }
+});
 
 test('automatic payment terms follow the deadline until explicitly edited and survive draft reload', async () => {
   const h = harness({ fetcher: outgoingFetch }); const p = await h.editor();
@@ -514,6 +680,29 @@ test('standalone credit keeps the document, entered data and issuer when switchi
   assert.equal(q.form.invoice_number, 'GS-1');
   assert.equal(await q.file.value.text(), 'credit');
   next.close();
+});
+
+test('adding PDF or XML discounts clears a previous debit and removing terms never restores it', async () => {
+  const h = harness({ kind: 'incoming' });
+  const p = await h.editor();
+  p.preview.value = { plain_pdf: true, suggested: {} };
+  p.paymentMethod.value = 'direct_debit';
+  assert.equal(p.canUseDebit.value, true);
+  p.discount.value[0].percent = '2,5';
+  await vue.nextTick();
+  assert.equal(p.canUseDebit.value, false);
+  assert.equal(p.paymentMethod.value, 'transfer');
+  p.discount.value = manualDiscount.discountDrafts();
+  await vue.nextTick();
+  assert.equal(p.canUseDebit.value, true);
+  assert.equal(p.paymentMethod.value, 'transfer');
+  p.preview.value = { structured: true, suggested: {} };
+  p.metadata.value = { skontostaffeln: [{ prozent: '2.50' }, { prozent: '1.50' }] };
+  p.paymentMethod.value = 'direct_debit';
+  await vue.nextTick();
+  assert.equal(p.canUseDebit.value, false);
+  assert.equal(p.paymentMethod.value, 'transfer');
+  h.close();
 });
 
 test('incoming form restores manual review, OCR, notes and original even when session/network requests fail', async () => {

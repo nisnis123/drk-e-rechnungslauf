@@ -39,6 +39,14 @@ function entry(id, extra = {}) {
     action:'workflow.BUDGET_APPROVAL',created_at:'2026-11-21T12:00:00Z',changes:[],
     data:{version:id,amount:'10.00',currency:'EUR',status:'PAID'},...extra};
 }
+test('payment changes show the system correction and both payment methods in German', () => {
+  const { utils } = build();
+  const event = entry(3, {action:'payment.method_migrated'});
+  assert.match(utils.historyTitle(event), /Skonto automatisch korrigiert/);
+  assert.equal(utils.historyTitle(entry(4, {action:'payment.method_changed'})), 'Zahlungsart geändert');
+  assert.equal(utils.historyValue('payment_method', 'direct_debit', event), 'Lastschrift');
+  assert.equal(utils.historyValue('payment_method', 'transfer', event), 'Überweisung');
+});
 async function render(events) {
   const calls=[];
   const {history}=build(async(url,options)=>{calls.push({url,...options.query});return {items:events,next_before:null};},true,true);
