@@ -65,3 +65,21 @@ def verify():
                 else:
                     raise AssertionError('Immutable journal was changed through SQL')
         print('PASS: Parallel retry booked once; independent bookings retained all balances; one reversal; SQL updates/deletes rejected.')
+        from app.bank_examples import sample_csv
+        from models.bank_import import ImportedMovement
+        upload = sample_csv(datetime(2026, 1, 15).date()).encode('cp1252')
+        route = '/api/v1/bank-import'
+        preview = client.post(route+'/preview', files={'file': ('vereinskonto.csv', upload)})
+        assert preview.status_code == 200, preview.status_code
+        row = preview.json()['rows'][3]
+        command = dict(confirmed=True, rows=[dict(token=row['token'], manual={
+            'budget_id': budget_id, 'counterparty': row['party'], 'description': row['purpose'],
+            'reference': row['reference'], 'payment_method': 'transfer'})])
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: client.post(route+'/confirm', json=command), range(4)))
+        assert all(r.status_code == 200 and 'targets' in r.json()[0] for r in results), [r.text[:150] for r in results]
+        assert len({r.json()[0]['targets']['booking_id'] for r in results}) == 1
+        with database.SessionLocal() as db:
+            assert db.query(ImportedMovement).count() == 1
+            assert db.get(Budget, budget_id).outgoing_amount == Decimal('50.00')
+        print('PASS: Four concurrent bank confirmations created a single donation.')
