@@ -11,6 +11,7 @@ export interface WorkflowComment {
 }
 
 export interface WorkflowStep {
+  statement_closure?: boolean;
   comments?: WorkflowComment[];
   invoice_version: number;
   process_version_number?: number | null;

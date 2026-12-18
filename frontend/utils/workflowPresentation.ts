@@ -28,8 +28,9 @@ export function correctionEvidence(event: CorrectionEvent): WorkflowEvidence[] {
   if (event.decisions?.length) return waiverEvidence(event.decisions, reason);
   if (!event.actor_name || !event.recorded_at) return [];
   const labels = { payment: 'Zahlung erfasst', discount: 'Skonto bestätigt', goodwill: 'Verzicht bestätigt', waiver_rejected: 'Verzicht abgelehnt',
-    credit: 'Beleg erstellt', refund: 'Rückzahlung erfasst', offset: 'Verrechnung erfasst' };
-  return [{ key: event.id, actor: event.actor_name, at: event.recorded_at, label: labels[event.kind],
+    credit: 'Beleg erstellt', refund: 'Rückzahlung erfasst', offset: 'Verrechnung erfasst',
+    return: 'Zahlungsrückgabe erfasst', undo_skonto: 'Skonto zurückgenommen' };
+  return [{ key: event.id, actor: event.actor_name, at: event.recorded_at, label: event.early_bank_method ? 'Kontoauszug erfasst' : labels[event.kind],
     ...(reason ? { text: reason, textLabel: 'Begründung' } : {}) }];
 }
 
@@ -54,9 +55,11 @@ export function workflowDetail(step:DisplayWorkflowStep) {
   return !step.budget_control && defaultDescriptions[step.step_id] && !defaultDescriptions[step.step_id]!.includes(step.description) ? step.description : '';
 }
 export function workflowRole(step:DisplayWorkflowStep) {
+  if (step.statement_closure) return 'System';
   return step.step_id === 'PAID' && step.responsible === 'SYSTEM' ? 'Kasse' : step.responsible;
 }
 export function workflowTitle(step: DisplayWorkflowStep, outgoing = false, directDebit = false) {
+  if (step.statement_closure) return 'Vorgang automatisch abgeschlossen';
   if (step.budget_control) return step.rejected ? 'Sonderfreigabe abgelehnt' : 'Sonderfreigabe erteilen';
   if (['MARK_AS_PAID','PAID','PROCESS_CLOSED'].includes(step.step_id)) return directDebit ? 'Lastschrifteinzug bestätigen' : outgoing ? 'Zahlungseingang bestätigen' : 'Zahlung bestätigen';
   return titles[step.step_id] || step.description;
@@ -81,6 +84,7 @@ export function workflowActionCopy(step: DisplayWorkflowStep, outgoing = false, 
     REMINDER_2_SENT:'Zahlungseingang prüfen oder bei Bedarf eine weitere Erinnerung versenden.'} as Record<string,string>)[step.step_id] || step.action;
 }
 function decisionLabel(step: DisplayWorkflowStep) {
+  if (step.statement_closure) return 'Abgeschlossen';
   if (step.rejected || step.step_id === 'DECLINED') return 'Abgelehnt';
   return ({CANCELLED:'Abgebrochen',BUDGET_APPROVAL:'Freigegeben',LEAD_APPROVAL:'Freigegeben',MARK_AS_PAID:'Zahlung bestätigt',PAID:'Zahlung bestätigt',SENT2CUSTOMER:'Versand bestätigt'} as Record<string,string>)[step.step_id] || 'Bestätigt';
 }

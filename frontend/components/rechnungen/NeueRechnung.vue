@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue';
+import type { InvoiceCorrections } from '~/types/invoiceCorrection';
 import { uuidFromQuery } from '~/utils/invoiceIds';
 import {
   documentBlob,
@@ -13,7 +14,7 @@ import {
   type InvoiceTemplate,
 } from "~/services/outgoingDocument";
 import type { DocumentValidationReport } from "~/types/documentValidation";
-import { discountPaymentTerms, discountTransfer, dueDate, isStandardPaymentTerms, MIN_PAYMENT_DAYS, paymentDaysError, standardPaymentTerms } from '~/utils/outgoingAmounts';
+import { discountPaymentTerms, discountTransfer, dueDate, returnFeeNet, isStandardPaymentTerms, MIN_PAYMENT_DAYS, paymentDaysError, standardPaymentTerms } from '~/utils/outgoingAmounts';
 import type { Choice } from '~/components/AutocompleteChoice.vue';
 import { cents, documentBudgetAllocation, documentGrossAmounts, type DistributionLine } from '~/utils/budgetDistribution';
 import { documentLineIssues } from '~/utils/documentFieldValidation';
@@ -22,6 +23,11 @@ defineProps<{ showSelfBilling?: boolean }>();
 const route = useRoute();
 const { can } = useAccess();
 const invoiceId = computed(() => uuidFromQuery(route.query.id));
+const sourceId = !invoiceId.value && uuidFromQuery(route.query.rueckbuchung);
+const replacement = sourceId ? {
+  id: sourceId, version: Number(route.query.version), pass_fee: route.query.gebuehr === 'ja',
+} : null;
+const sourceNumber = ref('');
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -213,14 +219,16 @@ const pdfUrl = ref(""),
   xmlUrl = ref(""),
   previewSource = ref("");
 const draft = useInvoiceDraft({
-  kind: 'outgoing', invoiceId: invoiceId.value,
-  snapshot: () => ({ form: { ...form }, lines: lines.value, format: format.value, budgetId: budgetId.value,
+  kind: 'outgoing', invoiceId: replacement
+    ? `return-${replacement.id}-${replacement.version}-${replacement.pass_fee}` : invoiceId.value,
+  snapshot: () => ({ sourceNumber: sourceNumber.value, form: { ...form }, lines: lines.value, format: format.value, budgetId: budgetId.value,
     multipleBudgets: multipleBudgets.value, sectionBudgets: sectionBudgets.value,
     notes: notes.value, paymentDays: paymentDays.value, customPaymentTerms: customPaymentTerms.value,
     manualInvoiceDate: manualInvoiceDate.value, recipientId: recipientId.value, templateId: templateId.value,
     selectedTemplate: selectedTemplate.value, recipientSnapshot: recipientSnapshot.value, deliveryPreference: deliveryPreference.value, saveRecipient: saveRecipient.value,
     reservationKey: reservationKey.value, version: version.value, issuer: issuer.value, defaults: defaults.value }),
   restore: state => {
+    sourceNumber.value = state.sourceNumber || '';
     Object.assign(form, state.form); lines.value = state.lines; format.value = state.format; budgetId.value = state.budgetId;
     restorePaymentTerms(state.form.zahlungsbedingung_text || '', state.customPaymentTerms);
     multipleBudgets.value = state.multipleBudgets ?? false; sectionBudgets.value = state.sectionBudgets || {};
@@ -403,6 +411,7 @@ async function save() {
         headers: version.value ? { "If-Match": String(version.value) } : {},
         body: {
           document: document.value,
+          replaces_return: replacement || undefined,
           format: format.value,
           budget_id: budgetId.value,
           budget_distribution: budgetAllocation.value.lines,
@@ -443,7 +452,7 @@ onMounted(async () => {
       form.faelligkeitsdatum = dueDate(form.rechnungsdatum || '', paymentDays.value);
       lines.value = [newDocumentLine(1, defaults.value)];
     }
-    if (invoiceId.value && !restored) {
+    if ((invoiceId.value || replacement) && !restored) {
       const saved = await $fetch<{
         document: Record<string, unknown> | null;
         format: "zugferd" | "xrechnung";
@@ -452,7 +461,7 @@ onMounted(async () => {
         budget_distribution?: DistributionLine[] | null;
         notes: string | null;
         dispatch_data?: { include_additional_file?: boolean; payment_days: number; date_mode: string; custom_payment_terms?: boolean };
-      }>(`/api/v1/outgoing-e-invoices/invoice/${invoiceId.value}`);
+      }>(`/api/v1/outgoing-e-invoices/invoice/${invoiceId.value || replacement?.id}`);
       if (!saved.document)
         throw {
           data: {
@@ -476,7 +485,28 @@ onMounted(async () => {
         deliveryPreference.value = { format: null, include_additional_file: true,
           name: form.kunde_name || '', email: form.kunde_email || '' };
       }
-      version.value = saved.version;
+      if (replacement) {
+        const { return_review: review } = await $fetch<InvoiceCorrections>(
+          '/api/v1/invoice-corrections/invoice/' + replacement.id);
+        if (!review?.pending || !review.allowed.length || !review.can_replace || saved.version !== replacement.version) {
+          throw { data: { detail: 'Die Rückbuchung wurde geändert oder ist nicht mehr bearbeitbar. Bitte den Vorgang neu öffnen.' } };
+        }
+        sourceNumber.value = form.rechnungsnummer || '';
+        form.rechnungsnummer = '';
+        form.rechnungsdatum = today();
+        manualInvoiceDate.value = false;
+        form.faelligkeitsdatum = dueDate(today(), paymentDays.value);
+        form.einleitung = `Diese Rechnung ersetzt die Rechnung ${sourceNumber.value}.\n\n${form.einleitung || ''}`.trim();
+        if (replacement.pass_fee && Number(review.fee)) {
+          const line = newDocumentLine(lines.value.length + 1, settings.settings);
+          line.beschreibung = 'Bankgebühr zur Rückbuchung';
+          line.einzelpreis_netto = returnFeeNet(review.fee!, line.umsatzsteuersatz);
+          lines.value.push(line);
+        }
+        recipientSnapshot.value = Object.fromEntries(Object.entries(form).filter(([key]) => key.startsWith('kunde') || key === 'lieferant_id'));
+      } else {
+        version.value = saved.version;
+      }
       budgetId.value = saved.budget_id;
       multipleBudgets.value = !!saved.budget_distribution?.length;
       sectionBudgets.value = {};
@@ -488,7 +518,7 @@ onMounted(async () => {
       notice.value =
         "Beim Überarbeiten werden die aktuellen Rechnungsstellerdaten verwendet. Bitte Kontoverbindung und Vorschau erneut prüfen.";
     }
-    if (!restored && !invoiceId.value && Number(route.query.recipient)) {
+    if (!restored && !invoiceId.value && !replacement && Number(route.query.recipient)) {
       const recipient = await $fetch<Choice>(`/api/v1/outgoing/recipients/${Number(route.query.recipient)}`);
       recipientId.value = recipient.id; useRecipient(recipient);
     }
@@ -506,7 +536,7 @@ onMounted(async () => {
       <div>
         <p class="page-eyebrow">Ausgangsrechnungen</p>
         <h1 class="page-title">
-          {{ invoiceId ? "Rechnung überarbeiten" : "Neue Rechnung" }}
+          {{ replacement ? 'Ersatzrechnung erstellen' : invoiceId ? "Rechnung überarbeiten" : "Neue Rechnung" }}
         </h1>
       </div>
       <template #description><p class="page-description">
@@ -523,6 +553,10 @@ onMounted(async () => {
     </WorkspacePageHeader>
     <RechnungenInvoiceDraftNotice v-if="draft.ready.value" :restored="draft.restored.value" :dirty="draft.dirty.value" :saving-file="draft.savingFile.value" :error="draft.error.value" :disabled="busy" @discard="discardDraft" />
     <p v-if="error && (!loaded || !issuer?.profile)" ref="errorElement" class="error-box" role="alert" tabindex="-1">{{ error }}</p>
+    <p v-if="replacement && sourceNumber" class="notice">
+      Erst beim Speichern wird {{ sourceNumber }} intern geschlossen. Die neue Rechnung bekommt eine eigene Nummer und durchläuft die reguläre Freigabe und den Versand.
+      <template v-if="replacement.pass_fee">Bitte die ergänzte Gebührenposition und ihre Steuerangaben prüfen.</template>
+    </p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">Rechnungsdaten werden geladen …</p>
     <section
@@ -793,7 +827,7 @@ onMounted(async () => {
       <p v-if="error" ref="errorElement" class="error-box" role="alert" tabindex="-1">{{ error }}</p>
       <template #actions>
         <button class="primary-button" type="button" :disabled="busy" @click="save">
-          {{ progress === 'save' || progress === 'navigate' ? 'Rechnung wird gespeichert …' : invoiceId ? 'Überarbeitung speichern' : 'Rechnung zur Freigabe speichern' }}
+          {{ progress === 'save' || progress === 'navigate' ? 'Rechnung wird gespeichert …' : replacement ? 'Original schließen und Ersatzrechnung speichern' : invoiceId ? 'Überarbeitung speichern' : 'Rechnung zur Freigabe speichern' }}
         </button>
       </template>
     </RechnungenInvoicePreviewDialog>

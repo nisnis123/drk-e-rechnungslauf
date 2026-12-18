@@ -9,6 +9,8 @@ import ts from 'typescript';
 import * as budgetWorkflow from '../utils/budgetWorkflow.ts';
 import * as presentation from '../utils/workflowPresentation.ts';
 import * as dispatch from '../utils/invoiceDispatch.ts';
+import * as bankImport from '../services/bankImport.ts';
+import * as outgoingDocument from '../services/outgoingDocument.ts';
 import * as invoiceDisplay from '../utils/invoiceDisplay.ts';
 import * as paymentDates from '../utils/paymentDates.ts';
 import * as support from '../utils/supportReference.ts';
@@ -73,6 +75,13 @@ const step = { invoice_id:7, invoice_version:1, step_id:'BUDGET_APPROVAL', step_
   description:'Budget prüfen', responsible:'Budgetverantwortung', action:'Freigeben', completed:false, completed_by:null, completed_at:null };
 const stepEvidence = component('../components/rechnungen/WorkflowStepEvidence.vue', name =>
   name === '~/utils/invoiceDisplay' ? invoiceDisplay : require(name));
+const returnDecision = component('../components/rechnungen/ReturnDecision.vue', name => {
+  if (name === '~/services/bankImport') return bankImport;
+  if (name === '~/services/outgoingDocument') return outgoingDocument;
+  if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
+  return require(name);
+}, { ref:vue.ref, computed:vue.computed, useId:vue.useId });
+
 async function renderProcess(actions, props = {}, steps = [step], corrections) {
   const componentFile = '../components/rechnungen/WorkflowStatus.vue';
   const view = component(componentFile, name => {
@@ -91,12 +100,32 @@ async function renderProcess(actions, props = {}, steps = [step], corrections) {
   }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:() => 0, $fetch:async () => corrections });
   const app = vue.createSSRApp(view, { invoiceId:'7', invoiceNumber:'TEST', version:1, currency:'EUR', outgoing:false, ...props });
   app.component('AppIcon', { render:() => vue.h('svg') });
-  for (const name of ['BudgetInvoiceControl', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoicePreviewDialog',
+  app.component('RechnungenReturnDecision', returnDecision);
+  for (const name of ['BankManualReturn', 'BudgetInvoiceControl', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoicePreviewDialog',
     'RechnungenInvoiceCreditDialog', 'RechnungenInvoiceWorkflowDialog', 'RechnungenInvoiceSettlementForm', 'RechnungenInvoiceWaiverDecision', 'RechnungenInvoiceCorrections', 'NuxtLink']) {
     app.component(name, { render:() => vue.h('div') });
   }
   return renderToString(app);
 }
+test('outgoing return decisions replace free text tasks, require a fee choice and respect read-only access', async () => {
+  const view = (review, outstanding = '154.70') => renderProcess({ is_outgoing:true }, {outgoing:true},
+    [{...step,step_id:'REMINDER_1_SENT'}], {
+      return_review:{pending:true,day:'2026-12-18',fee:'2.50',allowed:['clarify'],tasks:['clarify','fee'],can_replace:true,...review},
+      balance:{tracked:true,outstanding,refundable:'0'},timeline:[],credits:[],
+    });
+  const html = await view({});
+  assert.match(html,/Wer trägt die Bankgebühr von 2,50/);
+  assert.match(html,/154,70/);
+  assert.match(html,/Zahlungserinnerung.*Überarbeiten.*Vorgang einstellen/s);
+  assert.doesNotMatch(html,/Ergebnis der Prüfung|Prüfung abschließen/);
+  const paths = html.match(/<div class="paths"[^>]*>(.*?)<\/div>/s)?.[1] || '';
+  assert.equal((paths.match(/<button[^>]*\bdisabled\b/g) || []).length,3, paths);
+  assert.doesNotMatch(await view({fee:'0'}), /Wer trägt die Bankgebühr|Bitte zuerst die Gebühr/);
+  assert.doesNotMatch(await view({allowed:[]}), /Vorgang einstellen|Weiterberechnen/);
+  assert.match(await view({},'0'), /Rückbuchung abschließen/);
+  assert.match(await view({pending:false,decision:'remind',delivery:'sent',passed:'2.50'}), /Zahlungserinnerung versendet/);
+});
+
 test('only an allowed payment method change opens the menu and a restored transfer warns the cashier', async () => {
   const payment = [{ ...step, step_id:'MARK_AS_PAID' }];
   const permission = { action:true, payment_method_target:'transfer' };
@@ -113,6 +142,33 @@ test('an incoming rule alone makes the workflow menu available even for a closed
   assert.match(await renderProcess({}, props), /Weitere Vorgangsaktionen/);
   assert.doesNotMatch(await renderProcess({}, { ...props, canCreateRule: false }), /Weitere Vorgangsaktionen/);
   assert.doesNotMatch(await renderProcess({}, { ...props, outgoing: true }), /Weitere Vorgangsaktionen/);
+});
+
+test('bank posting precedes factual approval and leadership remains a separate active step', async () => {
+  const payment = { ...step, step_id:'MARK_AS_PAID', step_position:3, responsible:'Kasse',
+    description:'Zahlung im Konto prüfen und anschließend bestätigen.' };
+  const lead = { ...step, step_id:'LEAD_APPROVAL', step_position:2, responsible:'Leitung' };
+  const entry = { id:'bank-1', kind:'payment', date:'2026-12-18', recorded_at:'2026-12-18T18:16:09',
+    actor_name:'Test Kasse', amount:'136.85', early_bank_method:'direct_debit' };
+  const data = { balance:{tracked:true,outstanding:'0.00'}, timeline:[entry],
+    bank_review:{debit:true,can_verify:false,independent:false} };
+  const before = await renderProcess({}, {}, [step,payment],data);
+  assert.match(before,/Zahlungsausgang bestätigt[\s\S]*Lastschrift[\s\S]*136,85[\s\S]*Rechnung freigeben/);
+  assert.match(before,/1 \/ 3/);
+  assert.doesNotMatch(before,/Zahlung bestätigen|type="date"/);
+  const approved = {...step,completed:true,completed_at:'2026-12-18T18:16:36'};
+  const waiting = await renderProcess({}, {}, [approved,lead,payment],data);
+  assert.match(waiting,/Rechnung freigegeben[\s\S]*aria-current="step"[\s\S]*Leitungsfreigabe erteilen[\s\S]*Automatischer Abschluss nach Freigabe/);
+  assert.match(waiting,/Die Leitungsfreigabe steht noch aus/);
+  assert.match(waiting,/2 \/ 4/);
+  assert.doesNotMatch(waiting,/Zahlung bestätigen|Zahlung im Konto prüfen|Kontoauszug bestätigen|type="date"/);
+  const closed = await renderProcess({}, {closed:true}, [approved,
+    {...lead,completed:true,completed_at:'2026-12-18T18:17:00'},
+    {...payment,completed:true,statement_closure:true,completed_at:'2026-12-18T18:17:01',
+      completed_by_name:'System · Kontoauszug'}], {...data,bank_review:null});
+  assert.match(closed,/Zahlungsausgang bestätigt[\s\S]*Rechnung freigegeben[\s\S]*Leitungsfreigabe erteilt[\s\S]*Vorgang automatisch abgeschlossen[\s\S]*System · Kontoauszug/);
+  assert.match(closed,/4 \/ 4/);
+  assert.doesNotMatch(closed,/aria-current="step"|Zahlung bestätigen|type="date"/);
 });
 
 test('payment confirmation starts with an actual Berlin calendar date, without permanent help text', async () => {

@@ -6,6 +6,12 @@ function scaled(value: string | undefined, places: number): bigint {
   const [whole, fraction = ''] = text.split('.');
   return BigInt(whole!) * 10n ** BigInt(places) + BigInt(fraction.padEnd(places, '0'));
 }
+/** Calculate a unit price from the gross bank charge using the editor's tax rate. */
+export function returnFeeNet(gross: string, rate: string): string {
+  const divisor = 10000n + scaled(rate, 2);
+  const net = (scaled(gross, 2) * 10000n + divisor / 2n) / divisor;
+  return `${net / 100n}.${String(net % 100n).padStart(2, '0')}`;
+}
 export function lineNet(line: { menge: string; einzelpreis_netto: string; rabatt_prozent: string; rabatt_betrag?: string }): string {
   try {
     const base = (scaled(line.menge, 6) * scaled(line.einzelpreis_netto, 6) + 5000000000n) / 10000000000n;

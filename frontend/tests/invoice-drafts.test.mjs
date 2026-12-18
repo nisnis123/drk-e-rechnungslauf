@@ -22,11 +22,11 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function browser() {
   return { text: new Map(), files: new Map(), denyText: false, denyFiles: false, confirm: false, confirmations: [] };
 }
-function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', invoiceId = null, fetcher, navigate = async () => {} } = {}) {
+function harness({ storage = browser(), userId = 'alice', kind = 'outgoing', invoiceId = null, query = {}, fetcher, navigate = async () => {} } = {}) {
   const owner = vue.ref({ id: userId });
   const mounted = [], unmount = [], events = new Map(), guards = {};
   const effectScope = vue.effectScope();
-  const route = { path: '/rechnungen/' + (kind === 'outgoing' ? 'NeueRechnung' : 'EingangErfassen'), query: invoiceId ? { id: String(invoiceId) } : {} };
+  const route = { path: '/rechnungen/' + (kind === 'outgoing' ? 'NeueRechnung' : 'EingangErfassen'), query: invoiceId ? { id: String(invoiceId) } : query };
   const window = {
     localStorage: {
       get length() { return storage.text.size; },
@@ -250,6 +250,41 @@ async function outgoingFetch(url) {
   if (url === '/api/v1/outgoing/settings') return { settings };
   throw Error('offline');
 }
+
+test('return opens a distinct, restorable replacement draft with a fresh number and optional fee', async () => {
+  const rueckbuchung = 'be262040-898e-4577-8e30-865487c335ae';
+  const query = { rueckbuchung, version: '5', gebuehr:'ja' };
+  const fetcher = async url => {
+    if (url === '/api/v1/outgoing/settings') return { settings: { ...settings, tax_rate:'19', tax_category:'S', exemption_reason:null } };
+    if (url === '/api/v1/outgoing-e-invoices/invoice/' + rueckbuchung) return {
+      version:5, budget_id:11, format:'xrechnung', document:{ rechnungsnummer:'BI-2026-454', rechnungsdatum:'2026-12-01',
+        faelligkeitsdatum:'2026-12-30', kunde_name:'Beispielkunde', posten:[outgoingDocument.newDocumentLine(1)] },
+    };
+    if (url === '/api/v1/invoice-corrections/invoice/' + rueckbuchung) return {
+      return_review:{pending:true, allowed:['clarify'], can_replace:true, fee:'2.50'},
+    };
+    return outgoingFetch(url);
+  };
+  const h = harness({fetcher,query}), p = await h.editor();
+  assert.equal(p.error.value, '');
+  assert.equal(p.form.rechnungsnummer,'');
+  assert.equal(p.form.kunde_name,'Beispielkunde');
+  assert.equal(p.budgetId.value,11);
+  assert.match(p.form.einleitung,/BI-2026-454/);
+  assert.equal(p.lines.value[1].einzelpreis_netto,'2.10');
+  assert.equal(p.lines.value[1].beschreibung,'Bankgebühr zur Rückbuchung');
+  p.form.kunde_name='Geändert';
+  assert.equal(h.storage.text.has(h.key),false);
+  h.close();
+  const restored = harness({fetcher,query,storage:h.storage}), q = await restored.editor();
+  assert.equal(q.form.kunde_name,'Geändert');
+  assert.equal(q.lines.value.length,2);
+  restored.close();
+  const other = harness({fetcher,query:{...query,gebuehr:'nein'},storage:h.storage}), r = await other.editor();
+  assert.equal(r.form.kunde_name,'Beispielkunde');
+  assert.equal(r.lines.value.length,1);
+  other.close();
+});
 
 test('numeric Skontofrist from the browser reaches preview and save together with the reserved invoice number', async () => {
   let preview, saved;
