@@ -84,6 +84,11 @@ def corrected_income_shares(db, invoice, *, open_invoice):
         for inputs, in outgoing_credits(db, invoice).filter_by(state='issued').with_entities(OutgoingCredit.inputs):
             for key, amount in inputs['budget_shares'].items():
                 corrected[int(key)] -= Decimal(amount)
+    if value.return_fee and not value.cancelled:
+        # Fee reimbursement follows the primary revenue budget, separate from the bank expense.
+        primary = invoice.budget_id if invoice.budget_id in allocated else min(allocated)
+        allocated[primary] += value.return_fee
+        corrected[primary] += value.return_fee
     outstanding = proportional(value.outstanding, corrected) if open_invoice and value.outstanding else {}
 
     # Unlinked cash adjustments retain their prior proportional allocation.
@@ -122,7 +127,7 @@ def adjusted_incomes(db, budget_ids):
     closed = Invoice.status.in_(PAID | {InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED})
     for invoice, is_open in db.query(Invoice, outgoing & ~closed).options(load_only(
             Invoice.id, Invoice.amount, Invoice.budget_id, Invoice.currency, Invoice.is_outgoing,
-            Invoice.status, Invoice.payment_amount, Invoice.cash_paid_amount, Invoice.payment_date), selectinload(Invoice.budget_allocations)).filter(
+            Invoice.status, Invoice.payment_amount, Invoice.cash_paid_amount, Invoice.payment_date, Invoice.return_review), selectinload(Invoice.budget_allocations)).filter(
             Invoice.is_outgoing.is_(True), or_(scope(budget_ids), Invoice.id.in_(db.query(InvoiceYearShare.invoice_id)
                 .filter(InvoiceYearShare.budget_id.in_(budget_ids)))), has_balance_changes()):
         yield invoice, corrected_income_shares(db, invoice, open_invoice=is_open)

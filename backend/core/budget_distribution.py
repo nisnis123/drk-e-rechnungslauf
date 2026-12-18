@@ -154,8 +154,16 @@ def release(db, invoice):
     from api.invoices import lock_budgets, update_budget_remaining_amount, update_budget_outgoing_amount
     totals = amounts(invoice)
     if invoice.is_outgoing:
-        from core.invoice_balance import outgoing_credits
+        from core.invoice_balance import balance, outgoing_credits, proportional
         from models.invoice_correction import OutgoingCredit
+        if (invoice.return_review or {}).get('decision') == 'stop':
+            # A returned instalment doesn't invalidate the other receipts. A retained
+            # discount has already reduced the reservation in the budget journal.
+            from core.payment_discount import reduced_income_shares
+            value = balance(db, invoice)
+            totals = reduced_income_shares(invoice, value.reduction)
+            received = proportional(value.paid + value.offset_in, totals)
+            totals = {key: amount - received.get(key, 0) for key, amount in totals.items()}
         for inputs, in outgoing_credits(db, invoice).filter_by(state='issued').with_entities(OutgoingCredit.inputs):
             for key, value in inputs['budget_shares'].items():
                 totals[int(key)] -= Decimal(value)

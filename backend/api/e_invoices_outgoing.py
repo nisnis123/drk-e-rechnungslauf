@@ -172,6 +172,7 @@ from models.workflows import Workflows
 from schema.invoice import Invoice as InvoiceResponse
 from workflows.workflows import Workflow
 from core import budget_distribution as distribution
+from core.return_decisions import Replacement, replace_return
 from schema.budget_distribution import DistributionLine
 
 
@@ -193,6 +194,7 @@ def check_preview_number(document, request, db, budget_id, invoice_id):
 class SaveDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
     document: OutgoingInvoiceDocument
+    replaces_return: Replacement | None = None
     format: Literal["zugferd", "xrechnung"]
     budget_id: int = Field(gt=0)
     issuer_revision: int = Field(ge=1)
@@ -226,7 +228,7 @@ def read_document(
     if not invoice.is_outgoing:
         raise HTTPException(422, "Dies ist keine Ausgangsrechnung.")
     source = invoice.document_data or {}
-    if invoice.status == InvoiceStatus.OUT_DRAFT_CREATED and source and invoice.customer_email:
+    if (invoice.status == InvoiceStatus.OUT_DRAFT_CREATED or (invoice.return_review or {}).get('pending')) and source and invoice.customer_email:
         # A withdrawn, never-attempted delivery may have corrected a typo.
         source = {**source, 'kunde_email': invoice.customer_email}
     return {
@@ -254,6 +256,8 @@ def prepare_save(value, request, db, invoice_id=None):
             "Die finanzielle Verbuchung von Gutschriften ist noch nicht freigegeben. Die technische Dokumentprüfung bleibt verfügbar.",
         )
     current = None
+    if invoice_id and value.replaces_return:
+        raise HTTPException(422, 'Die Ersatzrechnung muss neu erstellt werden.')
     if invoice_id:
         current = validate_invoice_access(db, invoice_id, actor, global_finance)
         check_revision(current, request.headers.get("if-match"))
@@ -308,6 +312,8 @@ def persist_document(value, request, db, invoice_id, result, xml, pdf, report):
                 treasury_creator="treasurer" in roles_for(claims),
             )
             allocation.invoice_id = invoice.id
+            if value.replaces_return:
+                replace_return(db, invoice, actor, claims, value.replaces_return)
         else:
             invoice = validate_invoice_access(
                 db, invoice_id, actor, global_finance, for_update=True

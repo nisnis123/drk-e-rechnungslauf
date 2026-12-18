@@ -145,6 +145,8 @@ def invoice_base(db, invoice):
         dates += [created, booking]
         targets.update(('invoice', str(other)) for other in (source, target) if other and other != invoice.id)
     reasons = [] if invoice.status in CLOSED else ["Rechnungsprozess noch offen"]
+    if (invoice.return_review or {}).get('pending'):
+        reasons.append('Prüfung einer Zahlungsrückgabe noch offen')
     from models.incoming_cancellation import IncomingCancellation
     cancellation_query = db.query(IncomingCancellation).options(load_only(
         IncomingCancellation.id,IncomingCancellation.created_at,IncomingCancellation.applied_at,

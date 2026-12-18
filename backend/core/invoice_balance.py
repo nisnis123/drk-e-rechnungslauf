@@ -20,6 +20,7 @@ ZERO = Decimal(0)
 CENT = Decimal('.01')
 PAID = PAID_INVOICE_STATUSES
 REMINDERS = {'REMINDER_1_SENT', 'REMINDER_2_SENT'}
+QUEUED_REMINDERS = REMINDERS | {'RETURN_REMINDER'}
 
 
 def today():
@@ -44,6 +45,7 @@ class Balance:
     tracked: bool
     discount: Decimal = ZERO
     goodwill: Decimal = ZERO
+    return_fee: Decimal = ZERO
 
     @property
     def reduction(self):
@@ -63,7 +65,7 @@ class Balance:
 
     def payload(self):
         return {key: str(getattr(self, key)) for key in (
-            'original', 'credit', 'discount', 'goodwill', 'corrected', 'paid', 'offset_in', 'settled', 'outstanding', 'refundable')
+            'original', 'credit', 'discount', 'goodwill', 'return_fee', 'corrected', 'paid', 'offset_in', 'settled', 'outstanding', 'refundable')
         } | {'cancelled': self.cancelled, 'correction_pending': self.correction_pending, 'tracked': self.tracked}
 
     def gross(self, original_gross):
@@ -170,14 +172,19 @@ def balance(db, invoice):
         paid = max(paid, legacy_refund)
     reductions = {}
     if invoice.cash_paid_amount is not None:
-        reductions = dict(events.filter(InvoiceSettlement.invoice_id == invoice.id,
+        reductions = dict(events.filter(InvoiceSettlement.invoice_id == invoice.id, unreversed(),
             InvoiceSettlement.kind.in_(['discount', 'goodwill'])).with_entities(
             InvoiceSettlement.kind, func.sum(InvoiceSettlement.amount)).group_by(InvoiceSettlement.kind).all())
     discount, goodwill = reductions.get('discount', ZERO), reductions.get('goodwill', ZERO)
-    corrected = ZERO if cancelled else max(ZERO, original - credit - discount - goodwill)
+    review = (invoice.return_review or {}) if invoice.is_outgoing and invoice.cash_paid_amount is not None else {}
+    return_fee = Decimal(review.get('charged', '0'))
+    stopped = review.get('decision') in ('stop', 'replace')
+    corrected = ZERO if cancelled else max(ZERO, original + return_fee - credit - discount - goodwill)
+    if stopped:
+        corrected = paid + offset_in - settled
     return Balance(original, invoice.amount if cancelled else credit, corrected, paid, offset_in, settled,
                    cancelled, pending, invoice.cash_paid_amount is not None or bool(credit or offset_in or settled or cancelled),
-                   discount, goodwill)
+                   discount, goodwill, return_fee)
 
 
 def adjust_budget(db, invoice, budget_id, amount, reason):
@@ -236,7 +243,7 @@ def has_pending_delivery(db, invoice, *, allow_queued_reminders=False):
         MailOutbox.state.notin_(['sent', 'cancelled']))
     if invoice.is_outgoing and allow_queued_reminders:
         pending = pending.filter(or_(MailOutbox.state != 'queued', MailOutbox.purpose.is_(None),
-                                    MailOutbox.purpose.notin_(REMINDERS)))
+                                    MailOutbox.purpose.notin_(QUEUED_REMINDERS)))
     return pending.first() is not None
 
 
@@ -244,19 +251,33 @@ def cancel_stale_reminders(db, invoice, *, queued_only=False):
     if not invoice.is_outgoing:
         return
     states = ['queued'] if queued_only else ['queued', 'sending', 'uncertain']
-    mails = db.query(MailOutbox).filter(MailOutbox.invoice_id == invoice.id, MailOutbox.purpose.in_(REMINDERS),
+    mails = db.query(MailOutbox).filter(MailOutbox.invoice_id == invoice.id, MailOutbox.purpose.in_(QUEUED_REMINDERS),
         MailOutbox.state.in_(states)).with_for_update().all()
     if any(mail.state != 'queued' for mail in mails):
         raise HTTPException(409, 'Bitte zuerst den laufenden oder ungeklärten Mahnungsversand im Postausgang klären.')
     for mail in mails:
         mail.state = 'cancelled'
+        if mail.purpose == 'RETURN_REMINDER':
+            if (invoice.return_review or {}).get('delivery') == 'queued':
+                invoice.return_review = dict(invoice.return_review, delivery='cancelled')
+            continue
         step = db.query(Workflows).filter_by(invoice_id=invoice.id, step_id=mail.purpose).first()
         if step:
             step.completed, step.completed_at, step.completed_by = False, None, None
 
 
+def reminder_pause_until(invoice):
+    from datetime import date
+    until = (invoice.return_review or {}).get('pause_until')
+    return date.fromisoformat(until) if until and today().isoformat() < until else None
+
+
 def reminder_balance(db, invoice):
     from core.receipt_waiver import pending
+    if (invoice.return_review or {}).get('pending'):
+        raise HTTPException(409, 'Bitte zuerst über die Rückbuchung entscheiden.')
+    if until := reminder_pause_until(invoice):
+        raise HTTPException(409, f'Zahlungsrückgabe · Mahnungen sind bis zum {until:%d.%m.%Y} pausiert.')
     if pending(invoice):
         raise HTTPException(409, 'Die Mahnung pausiert bis zur Entscheidung über den Restbetrag.')
     value = balance(db, invoice)
@@ -267,9 +288,10 @@ def reminder_balance(db, invoice):
     return value
 
 
-def record_settlement(db, invoice, actor, kind, amount, booking_date, evidence, *, offset=None):
+def record_settlement(db, invoice, actor, kind, amount, booking_date, evidence, *, offset=None, reverses=None, details=None):
     event = InvoiceSettlement(invoice_id=invoice.id, invoice_number=invoice.invoice_number or invoice.id, kind=kind, amount=amount, booking_date=booking_date,
-                              evidence=evidence, created_at=utcnow(), created_by=actor)
+                              evidence=evidence, created_at=utcnow(), created_by=actor,
+                              reverses_id=reverses, return_details=details)
     if offset:
         event.offset_invoice_id, event.offset_number = offset.id, offset.invoice_number
         if offset.cash_paid_amount is None:

@@ -19,7 +19,7 @@ from workflows.action_validaton_utils import ActionValidationUtils
 def may_cancel(db, invoice, actor):
     from core.invoice_balance import PAID
     from core.failed_delivery import pending
-    if pending(invoice):
+    if pending(invoice) or (invoice.return_review or {}).get('pending'):
         return False
     if not invoice.is_outgoing or invoice.is_archived or invoice.status in PAID | {InvoiceStatus.REJECTED, InvoiceStatus.ARCHIVED}:
         return False
@@ -98,9 +98,14 @@ def require_intact(cancellation, *, label='Stornorechnung'):
         raise HTTPException(409, f'Der Prüfbericht gehört nicht zur gespeicherten {label}.')
 
 
-def finish(db, invoice, actor, command):
+def finish(db, invoice, actor, command, *, return_action=False):
     from core.invoice_balance import balance, has_partial_credit
-    require_cancellable(db, invoice, actor)
+    if return_action:
+        # The return decision already holds the invoice lock and checked its narrower actor scope.
+        if command.send_cancellation or invoice.is_archived or (invoice.return_review or {}).get('decision') not in ('stop', 'replace'):
+            raise HTTPException(409, 'Die Rückbuchung ist nicht mehr offen.')
+    else:
+        require_cancellable(db, invoice, actor)
     if has_partial_credit(db, invoice):
         if balance(db, invoice).correction_pending:
             raise HTTPException(409, 'Bitte zuerst den ausstehenden Versand der Teilgutschrift im Postausgang klären.')
@@ -149,7 +154,7 @@ def finish(db, invoice, actor, command):
     # The financial/configuration lock also serializes mail-worker claims.
     # A mail already sending or uncertain is retained as delivery evidence.
     for pending in db.query(MailOutbox).filter(MailOutbox.invoice_id == invoice.id,
-            MailOutbox.purpose.in_(['SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT']),
+            MailOutbox.purpose.in_(['SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT', 'RETURN_REMINDER']),
             MailOutbox.state == 'queued').with_for_update():
         pending.state = 'cancelled'
     cancellation.mode = 'storno' if command.send_cancellation else 'internal'
@@ -173,6 +178,7 @@ def finish(db, invoice, actor, command):
         invoice_number=cancellation.invoice_number if command.send_cancellation else None,
         original_invoice_number=invoice.invoice_number, mail_id=cancellation.mail_id,
         artifacts=(cancellation.document_data or {}).get('_artifacts') if command.send_cancellation else None))
-    db.commit()
+    if not return_action:
+        db.commit()
     return {'message': 'Workflow abgebrochen. Die Stornorechnung ist zum Versand vorgemerkt.' if command.send_cancellation
             else 'Workflow intern abgebrochen. Es wurde keine Stornorechnung versendet.'}

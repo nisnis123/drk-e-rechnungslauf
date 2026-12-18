@@ -252,7 +252,8 @@ def confirm_payment(db, invoice, actor, requested):
     if paid > day or paid.year < day.year - 1 or (
             requested and invoice.invoice_date and paid < invoice.invoice_date.date()):
         raise HTTPException(422, 'Das Bezahldatum muss zwischen Rechnungsdatum und heute im laufenden Jahr oder Vorjahr liegen.')
-    entries = db.query(InvoiceSettlement).filter(
+    from core.invoice_balance import unreversed
+    entries = db.query(InvoiceSettlement).filter(unreversed(),
         ((InvoiceSettlement.invoice_id == invoice.id) & InvoiceSettlement.kind.in_(['payment', 'offset'] if invoice.is_supplier_credit else ['payment']))
         | (InvoiceSettlement.offset_invoice_id == invoice.id))
     if entries.filter(InvoiceSettlement.booking_date > paid).first():

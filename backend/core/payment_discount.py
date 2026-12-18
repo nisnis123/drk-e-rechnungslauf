@@ -18,7 +18,9 @@ def _eligible(invoice):
 
 
 def payment_options(invoice, value):
-    if value.tracked or not _eligible(invoice):
+    if (value.tracked and not (invoice.return_review and not value.paid and value.outstanding == value.original
+                               and not value.credit and not value.reduction and not value.offset_in and not value.settled)
+            or not _eligible(invoice)):
         return []
     data = invoice.document_data or {}
     return _options(invoice, value.original, data.get('metadata') or {}, data.get('manual_discount'))
@@ -165,8 +167,9 @@ def receipt_options(db, invoice, value):
         return None, None
     last = None
     if value.paid:
+        from core.invoice_balance import unreversed
         total, latest = db.query(func.sum(InvoiceSettlement.amount), func.max(InvoiceSettlement.booking_date)).filter_by(
-            invoice_id=invoice.id, kind='payment').one()
+            invoice_id=invoice.id, kind='payment').filter(unreversed()).one()
         if total != value.paid or not latest:
             return None, None
         last = latest.isoformat()

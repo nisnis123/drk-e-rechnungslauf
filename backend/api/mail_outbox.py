@@ -116,7 +116,7 @@ def resolve(mail_id: str, value: Resolution, db: Session = Depends(get_db), toke
         mail.state, mail.sent_at, mail.error_code = "sent", utcnow(), None
         accepted(db, mail)
     else:
-        if invoice_id and mail.purpose in {'SENT2CUSTOMER', 'CUSTOMER_RESEND', 'REMINDER_1_SENT', 'REMINDER_2_SENT'}:
+        if invoice_id and mail.purpose in {'SENT2CUSTOMER', 'CUSTOMER_RESEND', 'RETURN_REMINDER', 'REMINDER_1_SENT', 'REMINDER_2_SENT'}:
             from models.outgoing_cancellation import OutgoingCancellation
             cancellation = db.get(OutgoingCancellation, invoice_id)
             if cancellation and cancellation.completed_at:
