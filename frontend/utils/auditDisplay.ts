@@ -17,6 +17,8 @@ export const auditLabels: Record<string, string> = {
   'mail.delivery_resolved': 'Versandstatus nach Prüfung geklärt', 'notifications.policy_updated': 'Benachrichtigungsregeln geändert', 'organization.group_assigned': 'Gruppe einer Organisationseinheit zugeordnet', 'organization.group_removed': 'Gruppenzuordnung entfernt',
   'retention.hold_created': 'Aufbewahrungssperre gesetzt', 'retention.hold_released': 'Aufbewahrungssperre aufgehoben', 'retention.policy_updated': 'Aufbewahrungsregeln geändert', 'retention.run_requested': 'Aufbewahrungslauf angefordert', 'retention.standard_adopted': 'Aufbewahrungsstandard übernommen', 'ai.updated': 'Lokale KI konfiguriert', 'ai.tested': 'Lokale KI getestet',
   'process.reauthentication_failed': 'Erneute Anmeldung zur Prozessfreigabe fehlgeschlagen',
+  'process.draft_deleted': 'Prozessentwurf gelöscht', 'organization.temporary_responsibility': 'Vertretung befristet zugewiesen',
+  'review.ask': 'Rückfrage gestellt', 'review.reply': 'Rückfrage beantwortet', 'review.withdraw': 'Rückfrage zurückgezogen',
   'process.draft_created': 'Prozessentwurf angelegt', 'process.draft_updated': 'Prozessentwurf bearbeitet',
   'process.signed_activated': 'Prozess signiert und aktiviert',
   'process.top_level_approval': 'Freigabe im obersten gewählten Gremium eingerichtet',
@@ -29,7 +31,7 @@ export const auditLabels: Record<string, string> = {
   'scim.group_roles_changed': 'Gruppenrollen geändert', 'scim.created': 'SCIM-Ressource angelegt',
   'scim.replaced': 'SCIM-Ressource ersetzt', 'scim.patched': 'SCIM-Ressource aktualisiert', 'scim.deleted': 'SCIM-Ressource entfernt',
 
-  'budget.limit_approved': 'Einzelausgabe durch Vorstand genehmigt', 'budget.monitoring_state': 'Budgetampel geändert', 'budget.monitoring_policy_updated': 'Budgetregeln geändert', 'budget.updated': 'Budget geändert',
+  'budget.limit_approved': 'Zusätzliche Einzelfreigabe erteilt', 'budget.monitoring_state': 'Budgetampel geändert', 'budget.monitoring_policy_updated': 'Budgetregeln geändert', 'budget.updated': 'Budget geändert',
   'mail.delivery_failed': 'E-Mail konnte nicht zugestellt werden',
   'mail.resend_queued': 'Erneuten Versand beauftragt',
   'mail.redelivered': 'Erneuter Versand vom Mailserver bestätigt',

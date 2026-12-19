@@ -1,11 +1,11 @@
 <script setup lang="ts">
 const comment = defineModel<string>({ default: '' });
-defineProps<{ disabled?: boolean; hideLabel?: boolean }>();
+defineProps<{ disabled?: boolean; hideLabel?: boolean; required?: boolean }>();
 </script>
 <template>
   <label class="action-comment-field">
-    <template v-if="!hideLabel">Kommentar (optional)</template>
-    <textarea v-model="comment" rows="3" maxlength="2000" :disabled="disabled" :aria-label="hideLabel ? 'Interner Kommentar (optional)' : undefined" placeholder="Optionalen Kommentar ergänzen …" />
+    <template v-if="!hideLabel">Kommentar {{ required ? '(erforderlich)' : '(optional)' }}</template>
+    <textarea v-model="comment" rows="3" maxlength="2000" :disabled="disabled" :aria-label="hideLabel ? 'Interner Kommentar (optional)' : undefined" :required="required" :placeholder="required ? 'Prüfung begründen …' : 'Optionalen Kommentar ergänzen …'" />
   </label>
 </template>
 <style scoped>

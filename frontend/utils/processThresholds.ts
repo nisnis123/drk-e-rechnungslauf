@@ -17,10 +17,10 @@ export function parseThreshold(value: string, allowZero = false): string | null 
   return `${whole}.${cents.padEnd(2, '0')}`;
 }
 
-export function validThresholds(value: ProcessThresholds): ProcessThresholds | null {
+export function validThresholds(value: ProcessThresholds, requireOrder = true): ProcessThresholds | null {
   const lower = parseThreshold(value.leadership_information_eur_from);
   const upper = parseThreshold(value.leadership_approval_eur_above);
-  return lower && upper && Number(lower) < Number(upper)
+  return lower && upper && (!requireOrder || Number(lower) < Number(upper))
     ? { leadership_information_eur_from: lower, leadership_approval_eur_above: upper } : null;
 }
 

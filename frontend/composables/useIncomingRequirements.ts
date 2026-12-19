@@ -1,7 +1,8 @@
 import { intakeLabels, validateIncoming } from '~/utils/incomingValidation';
 
-export function useIncomingRequirements() {
-  const requirements = ref<{ required_fields: string[]; version_number: number; version_id: string } | null>(null);
+type Conditions = { payment_method: string; kind: string; fields: string[] };
+export function useIncomingRequirements(context?: () => { kind: string; method: string }) {
+  const requirements = ref<{ required_fields: string[]; version_number: number; version_id: string; conditional_fields?: Conditions[]; base_fields?: string[] } | null>(null);
   const fieldErrors = ref<Record<string, string>>({});
   function linkPayable(form: { amount: string; payment_amount: string }) {
     const overridden = ref(false);
@@ -26,9 +27,17 @@ export function useIncomingRequirements() {
   async function loadRequirements(invoiceId?: string | null) {
     requirements.value = await $fetch<NonNullable<typeof requirements.value>>('/api/v1/incoming-e-invoices/requirements', { query: invoiceId ? { invoice_id: invoiceId } : {} });
   }
-  function required(field: string) { return requirements.value?.required_fields.includes(field) || false; }
+  const effective = computed(() => {
+    const policy = requirements.value;
+    if (!context || !policy?.conditional_fields) return policy?.required_fields || [];
+    const { method, kind } = context();
+    const matching = policy.conditional_fields.filter(rule =>
+      ['any', method].includes(rule.payment_method) && ['any', kind].includes(rule.kind));
+    return [...new Set([...(policy.base_fields || []), ...matching.flatMap(rule => rule.fields)])];
+  });
+  function required(field: string) { return effective.value.includes(field); }
   function validate(values: Record<string, unknown>, reviewed: boolean, reason: string, structured: boolean) {
-    fieldErrors.value = validateIncoming(values, requirements.value?.required_fields || []);
+    fieldErrors.value = validateIncoming(values, effective.value);
     if (!values.budget_id) fieldErrors.value.budget_id = 'Bitte ein zugängliches Budget auswählen.';
     if (!reviewed) fieldErrors.value.reviewed = 'Bitte die Angaben am Original prüfen und die Prüfung bestätigen.';
     if (!structured && reason.trim().length < 10) fieldErrors.value.review_reason = 'Bitte die manuelle Prüfung mit mindestens 10 Zeichen beschreiben.';

@@ -112,7 +112,7 @@ export function workflowEvidence(step: DisplayWorkflowStep, control?: InvoiceBud
     at:step.completed_at,label:decisionLabel(step)});
   return result;
 }
-export function workflowHelp(options: {outgoing:boolean;directDebit:boolean;budgetLock:boolean;legacy:boolean}) {
+export function workflowHelp(options: {boardName?:string;outgoing:boolean;directDebit:boolean;budgetLock:boolean;legacy:boolean}) {
   let text = options.outgoing
     ? 'Die Rechnung wird zuerst freigegeben und versendet. Nach dem Geldeingang bestätigt die Kasse die Zahlung. Erinnerungen und Mahnverfahren sind optional.'
     : options.directDebit
@@ -120,7 +120,7 @@ export function workflowHelp(options: {outgoing:boolean;directDebit:boolean;budg
       : 'Die Budgetverantwortung prüft die Rechnung und gibt sie frei. Nach den erforderlichen Freigaben bestätigt die Kasse die Zahlung anhand des Kontos.';
   if (options.legacy) text = 'Dieser Vorgang wird noch nach dem früheren Ablauf bearbeitet. Die angezeigten Schritte zeigen, wer nacheinander prüft und freigibt. ' +
     (options.directDebit ? 'Die Kasse bestätigt danach den tatsächlichen Lastschrifteinzug im Konto. Bei Ablehnung muss sie den Einzug blockieren.' : options.outgoing ? 'Nach dem Versand bestätigt die Kasse den Zahlungseingang. Erinnerungen sind optional.' : 'Die Kasse bestätigt danach die Zahlung im Konto.');
-  if (options.budgetLock) text += ' Wegen der Budgetsperre muss der Vorstand dieser Ausgabe zusätzlich zustimmen. Die Einzelfreigabe hebt die Sperre nicht auf.';
+  if (options.budgetLock) text += ' Wegen der Budgetsperre muss '+(options.boardName || 'das oberste Gremium')+' dieser Ausgabe zusätzlich zustimmen. Die Einzelfreigabe hebt die Sperre nicht auf.';
   else text += ' Weitere Freigaben erscheinen als eigene Schritte, wenn sie für diesen Vorgang nötig sind.';
   text += ' Bei mehreren Budgets müssen alle betroffenen Anteile freigegeben sein.';
   return text;

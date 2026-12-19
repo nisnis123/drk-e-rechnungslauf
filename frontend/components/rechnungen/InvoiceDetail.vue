@@ -380,7 +380,7 @@ async function load() {
     }
     if (stepsResult.status === 'fulfilled') {
       started.value = stepsResult.value.some(step => step.completed);
-      nextStep.value = [...stepsResult.value].sort((a, b) => a.step_position - b.step_position).find(step => !step.completed) || null;
+      nextStep.value = [...stepsResult.value].sort((a, b) => (a.execution_order ?? a.step_position) - (b.execution_order ?? b.step_position)).find(step => !step.completed) || null;
     }
     else workflowError.value = 'Die Freigabeschritte konnten nicht geladen werden. Bearbeitung vorerst gesperrt.';
   } catch (caught: unknown) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const boardName = useBoardName();
 type Setting = { revision: number; enabled: boolean; current_year: number };
 const api = useApi();
 const url = '/api/v1/admin/budget-year';
@@ -19,6 +20,7 @@ async function sync(save = false) {
     enabled.value = state.value.enabled;
     success.value = save;
   } catch (issue) {
+    if (state.value) enabled.value = state.value.enabled;
     error.value = (issue as Error).message || 'Die Einstellung konnte nicht aktualisiert werden.';
   } finally { busy.value = false; }
 }
@@ -29,14 +31,13 @@ onMounted(() => sync());
   <section class="surface-card year-setting" aria-labelledby="year-title">
     <h2 id="year-title">Automatische, vorläufige Haushaltsführung bei Jahreswechsel</h2>
     <p class="subtle">Zum 1. Januar werden die aktiven Budgets des Vorjahres mit je 0 € für Ausgaben und Einnahmen übernommen. Bereits geplante Budgets bleiben erhalten.</p>
-    <p class="subtle">Bis zur Budgetfreigabe können Verantwortliche Ausgangsrechnungen erstellen und Eingangsrechnungen bearbeiten. Für jede Eingangsrechnung muss der Vorstand zustimmen. Vorläufige Budgets erscheinen nicht in den Budgethinweisen.</p>
+    <p class="subtle">Bis zur Budgetfreigabe können Verantwortliche Ausgangsrechnungen erstellen und Eingangsrechnungen bearbeiten. Für jede Eingangsrechnung muss {{ boardName }} zustimmen. Vorläufige Budgets erscheinen nicht in den Budgethinweisen.</p>
     <p class="subtle">Das Standardbudget für Spenden wird unabhängig von dieser Einstellung übernommen. Erkanntes Spendengeld kann die Kasse über den Bankimport verbuchen.</p>
-    <form v-if="state" @submit.prevent="sync(true)">
-      <label><input v-model="enabled" type="checkbox" :disabled="busy" @change="success = false"> Ab 1. Januar {{ state.current_year + 1 }} automatisch übernehmen</label>
-      <button class="secondary-button" :disabled="busy || enabled === state.enabled">Speichern</button>
-    </form>
-    <p v-if="state?.enabled && !enabled" class="subtle">Beim Ausschalten werden die übrigen vorläufigen Budgets für neue Vorgänge gesperrt. Laufende Vorgänge bleiben erhalten.</p>
-    <small v-else role="status">{{ success ? 'Gespeichert. ' : '' }}Diese Einstellung benötigt keine neue Prozesssignatur.</small>
+    <div v-if="state">
+      <label><input v-model="enabled" type="checkbox" :disabled="busy" @change="sync(true)"> Ab 1. Januar {{ state.current_year + 1 }} automatisch übernehmen</label>
+    </div>
+    <p v-if="state?.enabled" class="subtle">Beim Ausschalten werden die übrigen vorläufigen Budgets für neue Vorgänge gesperrt. Laufende Vorgänge bleiben erhalten.</p>
+    <p role="status" :class="success?'notice':'subtle'">{{ busy ? 'Wird verarbeitet …' : success ? 'Gespeichert · Automatische Übernahme '+(enabled?'aktiviert.':'deaktiviert.') : '' }}</p>
     <p v-if="error" class="error-box" role="alert">{{ error }} <button type="button" class="text-button" :disabled="busy" @click="sync()">Neu laden</button></p>
   </section>
 </template>
