@@ -236,6 +236,141 @@ class ExecutionTests(TestCase):
             self.assertEqual(rules.current_step(db,id).step_id,'MARK_AS_PAID')
         self.assertEqual(self.client.get(f'/api/v1/invoices/{id}',headers=self.headers('outsider')).status_code,403)
 
+    def queue_information(self, *, temporary=False):
+        from core.config import settings
+        from core.notification_recipients import recipients
+        from models.notifications import NotificationEvent
+        from workflows.notification_batch import NotificationBatch
+        from workflows.notification_dispatch import dispatch_events
+
+        self.controlling()
+        if temporary:
+            with database.SessionLocal() as db:
+                assignment = db.query(UserOrgUnit).filter_by(user_id=4).one()
+                assignment.valid_from, assignment.valid_until = date(2026, 12, 1), date(2026, 12, 31)
+                db.commit()
+        configure(plan(relations=[], approvers=[2], inform=True))
+        invoice_id = self.make_invoice()
+        self.enterContext(patch.object(settings, 'MAIL_ENABLED', True))
+        self.enterContext(patch('app.mail_worker.SessionLocal', database.SessionLocal))
+        self.enterContext(patch('core.notification_recipients.keycloak_directory',
+                                return_value=[({'id': 'outsider'}, set())]))
+        with database.SessionLocal(autoflush=False) as db:
+            people = recipients(db)
+            now = datetime.now()
+            batch = NotificationBatch(db, people, {}, now)
+            self.assertEqual(dispatch_events(db, people, now, {}, batch=batch), 1)
+            batch.flush()
+            event = db.query(NotificationEvent).filter_by(invoice_id=invoice_id, kind='process_info').one()
+            mail = db.get(MailOutbox, event.mail_id)
+            self.assertEqual(mail.purpose, 'notification.process_info')
+            self.assertEqual(mail.recipients, ['outsider@example.org'])
+            self.assertEqual(mail.state, 'queued')
+            mail_id = mail.id
+            db.commit()
+        return mail_id
+
+    def test_information_worker_checks_responsibility_before_sending(self):
+        from app.mail_worker import deliver_one
+        from models.notifications import NotificationEvent
+        mail_id = self.queue_information()
+        with database.SessionLocal() as db:
+            db.query(UserOrgUnit).filter_by(user_id=4).one().responsible = False
+            db.commit()
+        delivered = []
+        self.assertTrue(deliver_one(lambda *args: delivered.append(args)))
+        self.assertEqual(len(delivered), 0)
+        with database.SessionLocal() as db:
+            mail = db.get(MailOutbox, mail_id)
+            self.assertEqual((mail.state, mail.attempt_count), ('cancelled', 0))
+            event = db.query(NotificationEvent).filter_by(kind='process_info').one()
+            self.assertIsNone(event.mail_id)
+            self.assertIsNone(event.processed_at)
+
+    def test_information_worker_checks_end_of_temporary_responsibility(self):
+        from app.mail_worker import deliver_one
+        with patch('core.budget_year.today', return_value=date(2026, 12, 31)):
+            mail_id = self.queue_information(temporary=True)
+        delivered = []
+        with patch('core.budget_year.today', return_value=date(2027, 1, 1)):
+            self.assertTrue(deliver_one(lambda *args: delivered.append(args)))
+        self.assertEqual(len(delivered), 0)
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(MailOutbox, mail_id).state, 'cancelled')
+
+    def test_information_worker_waits_for_directory(self):
+        from app.mail_worker import deliver_one
+        mail_id = self.queue_information()
+        delivered = []
+        with patch('core.notification_recipients.keycloak_directory', side_effect=TimeoutError):
+            self.assertFalse(deliver_one(lambda *args: delivered.append(args)))
+        with database.SessionLocal() as db:
+            mail = db.get(MailOutbox, mail_id)
+            self.assertEqual((mail.state, mail.attempt_count), ('queued', 0))
+        self.assertTrue(deliver_one(lambda *args: delivered.append(args)))
+        self.assertEqual(len(delivered), 1)
+
+    def test_information_worker_preserves_limited_content_for_responsible_recipient(self):
+        from app.mail_worker import deliver_one
+        from email import policy
+        from email.parser import BytesParser
+        self.queue_information()
+        delivered = []
+        self.assertTrue(deliver_one(lambda *args: delivered.append(args)))
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(delivered[0][1], ['outsider@example.org'])
+        message = BytesParser(policy=policy.default).parsebytes(delivered[0][2])
+        for part in ('plain', 'html'):
+            body = message.get_body((part,)).get_content()
+            self.assertIn('SYNTHETIC-', body)
+            self.assertIn('100.00 EUR', body)
+            self.assertIn('Nur zur Information', body)
+            self.assertNotIn('Synthetic only', body)
+            self.assertNotIn('/rechnungen/', body)
+        self.assertFalse(list(message.iter_attachments()))
+
+    def queue_information_retry(self):
+        from app.mail_worker import deliver_one
+        from unittest.mock import Mock
+        mail_id = self.queue_information()
+        self.assertTrue(deliver_one(Mock(side_effect=TimeoutError)))
+        with database.SessionLocal() as db:
+            mail = db.get(MailOutbox, mail_id)
+            self.assertEqual((mail.state, mail.attempt_count), ('uncertain', 1))
+            retry = dict(attempt_id=mail.attempt_id, action='retry', reason='Extern geprüft und nicht zugestellt',
+                         confirmed_external_check=True)
+            db.commit()
+        result = self.client.post(f'/api/v1/mail-outbox/{mail_id}/resolve', headers=self.headers('treasurer'), json=retry)
+        self.assertEqual(result.status_code, 200, result.text)
+        return mail_id
+
+    def test_information_worker_allows_authorized_manual_retry(self):
+        from app.mail_worker import deliver_one
+        mail_id = self.queue_information_retry()
+        delivered = []
+        self.assertTrue(deliver_one(lambda *args: delivered.append(args)))
+        self.assertEqual(len(delivered), 1)
+        with database.SessionLocal() as db:
+            mail = db.get(MailOutbox, mail_id)
+            self.assertEqual((mail.state, mail.attempt_count), ('sent', 2))
+
+    def test_information_worker_rechecks_manual_retry_without_replaying_events(self):
+        from app.mail_worker import deliver_one
+        from models.notifications import NotificationEvent
+        mail_id = self.queue_information_retry()
+        with database.SessionLocal() as db:
+            db.query(UserOrgUnit).filter_by(user_id=4).one().responsible = False
+            db.commit()
+        delivered = []
+        self.assertTrue(deliver_one(lambda *args: delivered.append(args)))
+        self.assertEqual(len(delivered), 0)
+        with database.SessionLocal() as db:
+            mail = db.get(MailOutbox, mail_id)
+            self.assertEqual((mail.state, mail.attempt_count), ('cancelled', 1))
+            event = db.query(NotificationEvent).filter_by(kind='process_info').one()
+            self.assertEqual(event.mail_id, mail_id)
+            self.assertIsNotNone(event.processed_at)
+
     def test_dynamic_root_and_explicit_units_all(self):
         self.controlling()
         self.assertEqual(self.client.get('/api/v1/users/me/access',headers=self.headers()).json()['board_name'],'Ausschuss')
