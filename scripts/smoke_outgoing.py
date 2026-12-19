@@ -41,6 +41,12 @@ def call(path, token, *, method="GET", data=None, version=None, expected=200):
     return (json.loads(raw) if "json" in response_headers.get("Content-Type", "") and raw else raw)
 
 
+def demo_budget(actor):
+    name = "Testbudget Test-Bereitschaft 2026"
+    result = call("/budgets/?" + urlencode({"search": name}), actor)
+    return next(budget for budget in result["items"] if budget["name"] == name)
+
+
 def check_offline_delivery(invoice_id, actor):
     """Check both server-side rejection and manual evidence for the same preview."""
     url = f"/workflows/invoice/{invoice_id}"
@@ -85,8 +91,7 @@ def main():
             tokens[user] = json.load(response)["access_token"]
     member, treasurer = tokens["member"], tokens["treasurer"]
     issuer = call("/issuer", member)
-    budget = next(x for x in call("/budgets/", member)["items"]
-                  if x["name"] == "Testbudget Test-Bereitschaft 2026")
+    budget = demo_budget(member)
     before = Decimal(str(budget["outgoing_amount"]))
     data = invoice_data(betreff="DEMO – keine echte Forderung")
     number = call('/outgoing/number', member, method='POST', data={'budget_id': budget['id'], 'invoice_date': data['rechnungsdatum'], 'key': str(uuid4())})['number']
