@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BudgetMonitoring } from '~/types/budgetMonitoring';
+const boardName = useBoardName();
 const props = withDefaults(defineProps<{
   modelValue: number | null;
   label?: string;
@@ -40,8 +41,8 @@ watch([() => props.modelValue, () => props.income, () => props.targets], async (
       </template>
     </AutocompleteChoice>
     <BudgetMonitoringBadge v-if="monitoring" :value="monitoring" />
-    <p v-if="monitoring?.state === 'provisional'">Vorläufiger Haushalt · jede Eingangsrechnung braucht eine Vorstandsfreigabe.</p>
-    <p v-else-if="monitoring?.locked">Budget gesperrt · zusätzliche Vorstandfreigabe erforderlich.</p>
+    <p v-if="monitoring?.state === 'provisional'">Vorläufiger Haushalt · jede Eingangsrechnung braucht eine Freigabe durch {{ boardName }}.</p>
+    <p v-else-if="monitoring?.locked">Budget gesperrt · zusätzliche Freigabe durch {{ boardName }} erforderlich.</p>
   </div>
 </template>
 <style scoped>

@@ -2,14 +2,15 @@
   <div
     class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
   >
-    <div class="bg-white rounded-lg shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+    <div class="budget-dialog bg-white rounded-lg shadow-xl w-full max-w-md max-h-[90dvh] overflow-y-auto">
       <div
-        class="flex justify-between items-center p-4 border-b border-mittelgrau"
+        class="flex justify-between items-center px-4 py-3 border-b border-mittelgrau"
       >
         <h2 class="text-lg font-medium text-dunkelgrau">
           {{ editMode ? "Budget bearbeiten" : "Budget anlegen" }}
         </h2>
         <button
+          aria-label="Budgetdialog schließen"
           class="text-mittelgrau hover:text-dunkelrot"
           @click="$emit('cancel')"
         >
@@ -35,7 +36,7 @@
         <p class="subtle text-sm">Vorläufige Haushaltsführung für {{ currentYear }}. Die Beträge und die Freigabe bearbeitest du in der Budgetplanung.</p>
         <button type="button" class="text-button" :disabled="busy" @click="emit('plan')">Zur Sammelbearbeitung</button>
       </div>
-      <div v-else class="p-4 space-y-4">
+      <div v-else class="p-4 space-y-3">
         <div v-if="editMode">
           <label
             for="budgetId"
@@ -52,26 +53,19 @@
           >
         </div>
 
-        <!-- GEÄNDERT: Geschäftsjahr statt Datum -->
-        <div>
-          <label
-            for="geschaeftsjahr"
-            class="block text-sm font-medium text-dunkelgrau mb-1"
-          >
-            Geschäftsjahr
-          </label>
+        <div class="form-field budget-choice">
+          <label for="geschaeftsjahr">Geschäftsjahr</label>
           <select
             id="geschaeftsjahr"
             v-model="form.geschaeftsjahr"
-            :disabled="editMode"
-            class="w-full p-2 border rounded-md focus:ring-drk_rot focus:border-drk_rot"
+            :disabled="editMode || busy"
           >
             <option value="">Bitte wählen</option>
             <option v-for="year in availableYears" :key="year" :value="year">
               {{ year }}
             </option>
           </select>
-          <p class="mt-1 text-xs text-mittelgrau">
+          <p class="subtle">
             Das Budget gilt für das gesamte Geschäftsjahr (01.01. bis 31.12.)
           </p>
           <p v-if="errors.geschaeftsjahr" class="mt-1 text-sm text-drk_rot">
@@ -79,30 +73,26 @@
           </p>
         </div>
 
-        <div>
-          <label
-            for="organisationseinheit"
-            class="block text-sm font-medium text-dunkelgrau mb-1"
-          >
-            Organisationseinheit
-          </label>
-          <select
-            id="organisationseinheit"
-            v-model="form.organisationseinheitId"
-            class="w-full p-2 border rounded-md focus:ring-drk_rot focus:border-drk_rot"
-            @change="updateOrgUnitName"
-          >
-            <option value="">Bitte wählen</option>
-            <option v-for="unit in orgUnits" :key="unit.id" :value="unit.id">
-              {{ unit.name }}
-            </option>
-          </select>
-          <p
-            v-if="errors.organisationseinheit"
-            class="mt-1 text-sm text-drk_rot"
-          >
-            {{ errors.organisationseinheit }}
+        <div class="budget-choice">
+          <AutocompleteChoice
+            :model-value="selectedUnit?.id ?? null"
+            :options="orgUnits"
+            :disabled="busy || loadingUnits || !!unitLoadError || !orgUnits.length"
+            kind="unit" label="Organisationseinheit" first-on-enter required
+            :placeholder="unitPlaceholder"
+            @update:model-value="selectUnit"
+          />
+          <p v-if="unitLoadError" class="field-error" role="alert">
+            {{ unitLoadError }}
+            <button type="button" class="text-button" @click="loadOrgUnits">Erneut laden</button>
           </p>
+          <p v-else-if="!loadingUnits && !orgUnits.length" class="field-error" role="alert">
+            Keine aktive Organisationseinheit verfügbar.
+          </p>
+          <p v-else-if="!loadingUnits && form.organisationseinheitId && !selectedUnit" class="subtle">
+            Die bisherige Einheit „{{ budget.organisationseinheit }}“ ist nicht mehr auswählbar.
+          </p>
+          <p v-if="errors.organisationseinheit" class="field-error" role="alert">{{ errors.organisationseinheit }}</p>
         </div>
 
         <div>
@@ -153,9 +143,9 @@
           </p>
         </div>
 
-        <fieldset class="space-y-3 border-t pt-4">
+        <fieldset class="space-y-3 border-t border-mittelgrau pt-2">
           <legend class="font-medium text-sm">Budgetüberwachung</legend>
-          <label class="flex gap-3 items-start text-sm"><input v-model="form.monitoring_enabled" type="checkbox" class="mt-1"><span>Ampel und zusätzliche Vorstandfreigabe aktiv</span></label>
+          <label class="flex gap-3 items-start text-sm"><input v-model="form.monitoring_enabled" type="checkbox" class="mt-1 shrink-0"><span>Ampel und zusätzliche Freigabe durch {{ boardName }} aktiv</span></label>
           <template v-if="!form.monitoring_enabled">
             <p class="text-xs text-mittelgrau">Überschreitungen werden lila angezeigt. Die üblichen Rechnungsfreigaben gelten weiterhin.</p>
             <label class="block text-sm">Begründung der Ausnahme<textarea v-model="form.monitoring_reason" required maxlength="1000" rows="3" class="w-full p-2 border rounded-md" /></label>
@@ -208,7 +198,7 @@
         </p>
       </section>
       <p v-if="saveError" class="error-box mx-4 mb-3" role="alert">{{ saveError }}</p>
-      <div class="flex justify-end gap-2 p-4 border-t border-mittelgrau">
+      <div class="flex justify-end gap-2 px-4 py-3 border-t border-mittelgrau">
         <button
           class="px-4 py-2 bg-hellgrau text-dunkelgrau rounded-md hover:bg-mittelgrau"
           @click="$emit('cancel')"
@@ -217,7 +207,7 @@
         </button>
         <button
           class="px-4 py-2 bg-drk_rot text-white rounded-md hover:bg-dunkelrot"
-          :disabled="busy || (provisional && standard === !!budget.is_donation_default)"
+          :disabled="busy || loadingUnits || !!unitLoadError || (provisional && standard === !!budget.is_donation_default)"
           @click="handleSubmit"
         >
           Speichern
@@ -230,7 +220,9 @@
 <script setup>
 import { ref, reactive, watch, onMounted, computed } from "vue";
 import { useOrgUnitService } from "~/services/orgUnitService";
+import { orgUnitChoices } from "~/utils/organizationTree";
 import { getAvailableBusinessYears, parseBudgetAmount } from "~/components/budget/types";
+const boardName = useBoardName();
 
 // Props und Emits
 const props = defineProps({
@@ -258,6 +250,8 @@ const orgUnitService = useOrgUnitService();
 
 // State
 const orgUnits = ref([]);
+const loadingUnits = ref(false);
+const unitLoadError = ref("");
 const tilgungsbetragNumericValue = ref(0);
 const zielbetragAusgangNumericValue = ref(0);
 
@@ -269,7 +263,6 @@ const form = reactive({
   monitoring_enabled: true, monitoring_reason: "", monitoring_reference: "",
   budgetId: "",
   geschaeftsjahr: "", // GEÄNDERT: von datum zu geschaeftsjahr
-  organisationseinheit: "",
   organisationseinheitId: null,
   beschreibung: "",
   tilgungsbetrag: "", // GEÄNDERT: von betrag zu tilgungsbetrag
@@ -286,24 +279,28 @@ const errors = reactive({
   zielbetragAusgang: "", // NEU
 });
 
-// Load org units
+const selectedUnit = computed(() => orgUnits.value.find(unit => unit.id === form.organisationseinheitId));
+const unitPlaceholder = computed(() => {
+  if (loadingUnits.value) return "Organisationseinheiten werden geladen …";
+  if (form.organisationseinheitId && !selectedUnit.value) return props.budget.organisationseinheit || "Einheit wählen";
+  return "Einheit oder übergeordnete OE suchen …";
+});
+
 const loadOrgUnits = async () => {
+  loadingUnits.value = true;
+  unitLoadError.value = "";
   try {
-    const response = await orgUnitService.getOrgUnits(1, 100);
-    orgUnits.value = response.items;
+    orgUnits.value = orgUnitChoices(await orgUnitService.getOrgUnitsTree(true));
   } catch {
-    errors.organisationseinheit = "Organisationseinheiten konnten nicht geladen werden.";
+    unitLoadError.value = "Organisationseinheiten konnten nicht geladen werden.";
+  } finally {
+    loadingUnits.value = false;
   }
 };
 
-// Update org unit name when selection changes
-const updateOrgUnitName = () => {
-  const selectedUnit = orgUnits.value.find(
-    (unit) => unit.id === form.organisationseinheitId
-  );
-  if (selectedUnit) {
-    form.organisationseinheit = selectedUnit.name;
-  }
+const selectUnit = (id) => {
+  form.organisationseinheitId = id;
+  errors.organisationseinheit = "";
 };
 
 /**
@@ -324,7 +321,6 @@ const initForm = () => {
     form.geschaeftsjahr = props.budget.geschaeftsjahr || "";
   }
   
-  form.organisationseinheit = props.budget.organisationseinheit || "";
   form.organisationseinheitId = props.budget.organisationseinheitId || null;
   form.beschreibung = props.budget.beschreibung || "";
 
@@ -478,8 +474,8 @@ const validateForm = () => {
   }
 
   // Organisationseinheit validieren
-  if (!form.organisationseinheitId) {
-    errors.organisationseinheit = "Bitte wählen Sie eine Organisationseinheit";
+  if (!selectedUnit.value) {
+    errors.organisationseinheit = "Bitte eine Organisationseinheit aus der Trefferliste auswählen.";
     isValid = false;
   }
 
@@ -546,7 +542,7 @@ const handleSubmit = () => {
       monitoring_enabled: form.monitoring_enabled, monitoring_reason: form.monitoring_reason, monitoring_reference: form.monitoring_reference,
       budgetId: form.budgetId || "",
       geschaeftsjahr: form.geschaeftsjahr,
-      organisationseinheit: form.organisationseinheit,
+      organisationseinheit: selectedUnit.value.name,
       organisationseinheitId: form.organisationseinheitId,
       beschreibung: form.beschreibung,
       tilgungsbetrag: formattedTilgungsbetrag,
@@ -574,6 +570,19 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.budget-choice { min-width:0; overflow-wrap:anywhere; gap:6px; font-size:14px; font-weight:500; }
+.budget-choice :deep(.choice-label) { font-size:14px; font-weight:500; }
+.budget-dialog input[type=text],.budget-choice select,.budget-choice :deep(.choice-input input) {
+  width:100%; min-width:0; height:44px; padding-block:0; font-size:14px; font-weight:400;
+  border:1px solid var(--field-border); border-radius:8px; text-overflow:ellipsis;
+}
+.budget-dialog input[type=text] { padding-inline-start:12px; }
+.budget-choice .subtle,.budget-choice :deep(.subtle),.budget-choice :deep(.suggestions small) {
+  font-size:12px; font-weight:400; line-height:1.5; color:var(--muted);
+}
+.budget-choice :deep(.suggestions) { max-height:min(260px,36dvh); overscroll-behavior:contain; }
+.budget-choice :deep(.suggestions li[aria-selected=true]) { background:var(--accent-soft); color:var(--accent-text); }
+.budget-choice .field-error { font-size:13px; margin-top:4px; color:var(--danger-text); }
 .donation-setting { margin: 0 16px 16px; padding: 14px; border: 1px solid var(--line); background: var(--surface-subtle); border-radius: 10px; }
 .donation-setting label { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--heading); cursor: pointer; }
 .donation-setting input { width: 16px; height: 16px; accent-color: var(--accent); }
