@@ -17,6 +17,6 @@ pikepdf>=9.0.0
 python-keycloak[requests]>=3.5.0
 lxml>=6.0.2
 httpx>=0.28.1
-alembic==1.20.0
+alembic==1.20.1
 urllib3>=2.6.3
 certifi
