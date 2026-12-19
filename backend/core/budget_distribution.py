@@ -186,7 +186,7 @@ def expected_steps(invoice, steps):
         from processes.thresholds import amounts as thresholds
         from processes.standard_v2 import LEAD
         version = getattr(invoice, 'process_version', None)
-        approval_above = thresholds(version.document if version else {})[1]
+        approval_above = thresholds(version.document if version else {}, outgoing=invoice.is_outgoing)[1]
         if invoice.amount > approval_above and not any(s['id'] == 'LEAD_APPROVAL' for s in steps):
             budget_position = next(i for i, s in enumerate(steps) if s['id'] in {'BUDGET_APPROVAL', APPROVAL['id']})
             steps.insert(budget_position + 1, deepcopy(LEAD))

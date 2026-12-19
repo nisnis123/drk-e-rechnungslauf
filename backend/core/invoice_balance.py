@@ -272,7 +272,33 @@ def reminder_pause_until(invoice):
     return date.fromisoformat(until) if until and today().isoformat() < until else None
 
 
-def reminder_balance(db, invoice):
+def reminder_date(db, invoice):
+    from datetime import timedelta
+    from processes.rules import current_step
+    if not invoice.process_version or invoice.process_version.document.get('policy_version') != 4:
+        return None
+    doc = invoice.process_version.document
+    step = current_step(db, invoice.id)
+    if step and step.step_id == 'REMINDER_1_SENT' and doc.get('first_reminder_days') is not None:
+        if not invoice.due_date:
+            raise HTTPException(409, 'Bitte zuerst die Fälligkeit der Rechnung klären.')
+        return invoice.due_date.date() + timedelta(days=doc['first_reminder_days'])
+    if step and step.step_id == 'REMINDER_2_SENT' and doc.get('second_reminder_days') is not None:
+        from datetime import timezone
+        from zoneinfo import ZoneInfo
+        first = db.query(Workflows).filter_by(invoice_id=invoice.id, step_id='REMINDER_1_SENT', completed=True).first()
+        if not first or not first.completed_at:
+            raise HTTPException(409, 'Der Zeitpunkt der ersten Erinnerung fehlt.')
+        return first.completed_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Europe/Berlin')).date() + timedelta(days=doc['second_reminder_days'])
+    return None
+
+
+def reminder_balance(db, invoice, *, check_date=True):
+    # The executor recalculates the balance after marking this step complete.
+    # Only the pre-command check may consult the pending reminder's deadline.
+    earliest = reminder_date(db, invoice) if check_date else None
+    if earliest and today() < earliest:
+        raise HTTPException(409, f'Erinnerung laut Prozess ab {earliest:%d.%m.%Y} möglich.')
     from core.receipt_waiver import pending
     if (invoice.return_review or {}).get('pending'):
         raise HTTPException(409, 'Bitte zuerst über die Rückbuchung entscheiden.')

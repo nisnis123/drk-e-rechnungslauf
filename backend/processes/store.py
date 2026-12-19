@@ -92,6 +92,10 @@ def draft(db, version_id, revision, *, actor_id=None):
 
 def save_draft(db, version, document, editor_id):
     try:
+        from processes.rules import check_positions, check_references
+        if document.get('policy_version') in (3, 4):
+            check_positions(document)
+            check_references(db, document)
         version.document = validated(document, [r['id'] for r in catalog(db)])
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -104,6 +108,15 @@ def save_draft(db, version, document, editor_id):
 
 def activate(db, version, identity, auth_time):
     current = head(db)
+    if current.draft_id != version.id or version.state != 'draft':
+        raise HTTPException(409, 'Dieser Entwurf ist nicht mehr aktuell.')
+    if version.document.get('policy_version') in (3, 4):
+        from processes.rules import check_positions, check_references
+        try:
+            check_positions(version.document)
+            check_references(db, version.document)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     attestation = {**content_identity(db, version), 'key_id': key_id(),
         'signed_at': utcnow().isoformat(), 'signer_id': identity.user_id,
         'identity_id': identity.id, 'provider_key': identity.provider_key,
@@ -124,11 +137,11 @@ def selected_branch(document, invoice, voted, *, treasurer=False):
         # Multi-budget approvals always use the total; creator-role exceptions
         # must not bypass approvals for other organizational units.
         treasurer, voted = False, False
-    if document.get('policy_version', 1) in {2, 3}:
-        information_from, approval_above = amounts(document)
+    if document.get('policy_version', 1) in {2, 3, 4}:
+        information_from, approval_above = amounts(document, outgoing=invoice.is_outgoing)
         if invoice.is_outgoing:
             key = ('OUTGOING_FOREIGN' if invoice.currency != 'EUR' else 'OUTGOING_TREASURY' if treasurer
-                   else 'OUTGOING_ELECTED' if document.get('policy_version') == 3 and voted
+                   else 'OUTGOING_ELECTED' if document.get('policy_version') in {3, 4} and voted
                    else 'OUTGOING_HIGH' if invoice.amount > approval_above else 'OUTGOING_DIRECT')
         else:
             key = ('INCOMING_FOREIGN' if invoice.currency != 'EUR' else 'INCOMING_HIGH' if invoice.amount > approval_above
@@ -146,12 +159,19 @@ def selected_branch(document, invoice, voted, *, treasurer=False):
 
 
 def step_rules(step):
-    return {'role_ids': step['role_ids'], 'relations': step['relations']}
+    rules = {'role_ids': step['role_ids'], 'relations': step['relations']}
+    if step.get('review'):
+        rules['review'] = step['review']
+    return rules
 
 
-def responsible_label(db, step):
-    names = {r['id']: r['name'] for r in catalog(db)}
-    return ', '.join([names[r] for r in step['role_ids']] + [RELATIONS[r] for r in step['relations']])
+def responsible_label(db, step, names=None):
+    if names is None:
+        names = {r['id']: r['name'] for r in catalog(db)}
+    from models.organizational_unit import OrganizationalUnit
+    units = (step.get('review') or {}).get('assigned', [])
+    labels = [unit.name if (unit := db.get(OrganizationalUnit, uid)) else f'Einheit {uid}' for uid in units]
+    return ', '.join([names[r] for r in step['role_ids']] + [RELATIONS[r] for r in step['relations']] + labels)
 
 
 def invoice_version(db, invoice):
@@ -170,7 +190,7 @@ def validate_invoice_flow(invoice, version, steps):
     if version is None:
         raise HTTPException(409, 'Der bisherige Rechnungsprozess muss zuerst von der Administration geprüft und signiert übernommen werden.')
     branch = next((b for b in version.document['branches'] if b['key'] == invoice.process_branch), None)
-    if branch and version.document.get('policy_version', 1) in {2, 3}:
+    if branch and version.document.get('policy_version', 1) in {2, 3, 4}:
         expected_branch = selected_branch(version.document, invoice, invoice.process_branch == 'OUTGOING_ELECTED',
                                           treasurer=invoice.process_branch == 'OUTGOING_TREASURY')
         if branch['key'] != expected_branch['key']:
@@ -180,7 +200,7 @@ def validate_invoice_flow(invoice, version, steps):
     # Terminal audit markers appended by existing commands are not approvals.
     flow = [s for s in steps if s.step_id not in {'PAID', 'DECLINED'}]
     from workflows.treasury_review import expected_steps
-    expected = expected_steps(invoice, branch)
+    expected = expected_steps(invoice, branch, version.document)
     from core.budget_distribution import is_scoped_step
     for step in flow:
         if step.completed and is_scoped_step(invoice, step):
@@ -193,4 +213,7 @@ def validate_invoice_flow(invoice, version, steps):
         or s.description != e['description'] or s.action != e['action']
         for p, (s, e) in enumerate(zip(flow, expected), 1)):
         raise HTTPException(409, 'Der gespeicherte Rechnungsprozess weicht von der signierten Version ab.')
+    if version.document.get('policy_version') == 4:
+        from processes.rules import validate_evidence
+        validate_evidence(invoice, flow)
     return version, branch

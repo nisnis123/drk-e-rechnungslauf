@@ -13,7 +13,11 @@ def active_provider_key(db):
 
 
 def effective_assignments(db):
-    direct = select(UserOrgUnit.user_id, UserOrgUnit.org_unit_id, UserOrgUnit.responsible)
+    from core.budget_year import today
+    day = today()
+    direct = select(UserOrgUnit.user_id, UserOrgUnit.org_unit_id, UserOrgUnit.responsible).where(
+        (UserOrgUnit.valid_from.is_(None) & UserOrgUnit.valid_until.is_(None)) |
+        ((UserOrgUnit.valid_from <= day) & (UserOrgUnit.valid_until >= day)))
     groups = (select(UserIdentity.user_id, GroupOrgUnit.org_unit_id, GroupOrgUnit.responsible)
         .select_from(GroupOrgUnit)
         .join(ScimGroup, ScimGroup.id == GroupOrgUnit.group_id)

@@ -129,6 +129,7 @@ class Invoice(Base):
     budget_id = Column(Integer, ForeignKey("budgets.id", ondelete="SET NULL"), nullable=True)
     process_version_id = Column(String(36), ForeignKey("process_versions.id", ondelete="RESTRICT"), nullable=True)
     process_branch = Column(String(40), nullable=True)
+    process_context = Column(JSON, nullable=True)
     treasury_review_required = Column(Boolean, nullable=False, default=False, server_default="false")
     top_level_approval = Column(Boolean, nullable=False, default=False, server_default="false")
     process_version = relationship('ProcessVersion')

@@ -329,7 +329,8 @@ def can_review(db, token, invoice, actor):
     if db.query(Budget.id).filter(Budget.id.in_(list(amounts(invoice))),
             Budget.org_unit_id.in_(responsible_org_ids(db, actor))).first():
         return True
-    step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
+    from processes.rules import current_step
+    step = current_step(db, invoice.id)
     if not step:
         return False
     return ActionValidationUtils(db=db, user_id=actor, invoice=invoice, workflow_step=step,

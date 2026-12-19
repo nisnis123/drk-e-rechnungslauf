@@ -18,28 +18,61 @@ def open_legacy(db):
 
 def match(db, invoice, document):
     actual = db.query(Workflows).filter_by(invoice_id=invoice.id).order_by(Workflows.step_position).all()
-    if not actual:
+    from types import SimpleNamespace
+    from processes.store import selected_branch
+    from processes.rules import capture_context
+    from workflows.top_level_approval import applies
+    from workflows.treasury_review import expected_steps
+    if (not actual or not invoice.budget or not invoice.budget.org_unit or invoice.amount is None
+            or not invoice.currency or invoice.budget_allocations):
         return None
-    for candidate in document['branches']:
-        if (candidate['key'] == 'OUTGOING_INVOICE') != bool(invoice.is_outgoing):
-            continue
-        expected = candidate['steps']
-        if [s.step_id for s in actual] != [s['id'] for s in expected]:
-            continue
-        consistent = True
-        for step, target in zip(actual, expected):
-            rules = {RELATION_RULES[r]: True for r in target['relations']}
-            if target['role_ids'] == [2]:
-                rules['is_treasurer'] = True
-            elif target['role_ids']:
-                consistent = False
-                break
-            if {k:v for k,v in (step.auth_rules or {}).items() if v} != rules:
-                consistent = False
-                break
-        if consistent:
-            return candidate, actual
-    return None
+    document_version = document.get('policy_version', 1)
+    old_key = invoice.process_branch
+    # Current roles cannot establish who acted as treasurer at creation.
+    # An unrecorded elected exception would be indistinguishable from a
+    # direct EUR send. Do not grant either privilege based on today's roles.
+    elected = bool(invoice.budget.org_unit.voted)
+    if document_version >= 2 and invoice.is_outgoing:
+        if old_key == 'OUTGOING_ELECTED' and not elected:
+            return None
+        if not old_key and elected and document_version >= 3 and invoice.currency == 'EUR':
+            return None
+        elected = old_key == 'OUTGOING_ELECTED'
+    candidate = selected_branch(document, invoice, elected, treasurer=old_key == 'OUTGOING_TREASURY')
+    if old_key and old_key != candidate['key']:
+        return None
+    version = SimpleNamespace(document=document)
+    top = applies(invoice, version)
+    if bool(invoice.top_level_approval) != top or invoice.treasury_review_required:
+        return None
+    sample = SimpleNamespace(is_outgoing=invoice.is_outgoing, amount=invoice.amount, currency=invoice.currency,
+        top_level_approval=top, treasury_review_required=False, budget_id=invoice.budget_id,
+        process_context=capture_context(db, invoice), budget_allocations=[], process_version=version)
+    expected = expected_steps(sample, candidate, document)
+    if [s.step_id for s in actual] != [s['id'] for s in expected]:
+        return None
+    pending = False
+    for step, target in zip(actual, expected):
+        if target.get('review') or step.review_evidence:
+            return None
+        if step.completed and (pending or not step.completed_at or not step.completed_by):
+            return None
+        if not step.completed:
+            if step.completed_by or step.completed_at:
+                return None
+            pending = True
+        if document_version >= 2 and step.completed:
+            # Missing independence and notification evidence cannot be
+            # reconstructed retroactively from a completed legacy flag.
+            return None
+        rules = {RELATION_RULES[r]: True for r in target['relations']}
+        if target['role_ids'] == [2]:
+            rules['is_treasurer'] = True
+        elif target['role_ids']:
+            return None
+        if {k:v for k,v in (step.auth_rules or {}).items() if v} != rules:
+            return None
+    return {**candidate, 'steps': expected}, actual
 
 
 def summary(db, document=None):
@@ -78,6 +111,13 @@ def adopt(db, version, ids, actor_id):
                 auth_rules=step_rules(target), completed=old.completed,
                 completed_by=old.completed_by, completed_at=old.completed_at))
         invoice.process_version_id, invoice.process_branch = version.id, branch['key']
+        invoice.process_version = version
+        if version.document.get('policy_version') == 4:
+            from processes.rules import capture_context
+            invoice.process_context = capture_context(db, invoice)
+        db.flush()
+        from processes.store import invoice_version
+        invoice_version(db, invoice)
         record_invoice_change(db, invoice, actor_id, 'process.legacy_adopted',
                               routing={'process_version_id': version.id, 'previous_workflow': snapshot})
     db.flush()

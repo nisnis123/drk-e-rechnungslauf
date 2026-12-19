@@ -551,7 +551,7 @@ class BudgetRolloverReview(unittest.TestCase):
         before = self.version(key)
         for denied in [self.step(key, 'treasurer'), self.paid(key, NEW), self.settle(key, NEW, '0.01')]:
             self.assertIn(denied.status_code, (403, 409), denied.text)
-            self.assertIn('Vorstand', denied.text)
+            self.assertIn('Freigabe durch ', denied.text)
         self.assertEqual(self.version(key), before)
         path = f'/api/v1/invoices/{key}/budget-control/approve'
         body = dict(expected_invoice_version=before, reason='Notwendige Ausgabe im Übergang')
@@ -579,7 +579,7 @@ class BudgetRolloverReview(unittest.TestCase):
         self.assertEqual(self.step(key).status_code, 200)
         denied = self.paid(key, NEW)
         self.assertIn(denied.status_code, (403, 409), denied.text)
-        self.assertIn('Vorstand', denied.text)
+        self.assertIn('Freigabe durch ', denied.text)
 
     def test_board_controls_the_provisional_share_even_if_primary_budget_is_released(self):
         self.day.return_value = OLD
@@ -598,7 +598,7 @@ class BudgetRolloverReview(unittest.TestCase):
         self.assertEqual(self.client.get('/api/v1/workspace', headers=self.headers()).json()['budget_notices'], [])
         denied = self.step(key, 'treasurer')
         self.assertIn(denied.status_code, (403, 409), denied.text)
-        self.assertIn('Vorstand', denied.text)
+        self.assertIn('Freigabe durch ', denied.text)
         approved = self.client.post(f'/api/v1/invoices/{key}/budget-control/approve', headers=self.headers('admin'),
                                     json=dict(expected_invoice_version=self.version(key),
                                               reason='Sachlich notwendige Jahresausgabe'))
@@ -624,7 +624,7 @@ class BudgetRolloverReview(unittest.TestCase):
         self.assertEqual(self.step(key).status_code, 200)
         denied = self.settle(key, NEW, '10.05')
         self.assertEqual(denied.status_code, 409, denied.text)
-        self.assertIn('Vorstand', denied.text)
+        self.assertIn('Freigabe durch ', denied.text)
         approved = self.client.post(f'/api/v1/invoices/{key}/budget-control/approve', headers=self.headers('admin'),
                                     json=dict(expected_invoice_version=self.version(key),
                                               reason='Sachlich notwendige Jahresausgabe'))
@@ -654,7 +654,7 @@ class BudgetRolloverReview(unittest.TestCase):
         self.assertEqual(self.step(key).status_code, 200)
         denied = self.step(key, 'treasurer')
         self.assertIn(denied.status_code, (403, 409), denied.text)
-        self.assertIn('Vorstand', denied.text)
+        self.assertIn('Freigabe durch ', denied.text)
 
 
 class BudgetReleaseNotifications(unittest.TestCase):

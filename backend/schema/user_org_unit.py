@@ -1,4 +1,5 @@
-from pydantic import BaseModel, Field
+from datetime import date
+from pydantic import BaseModel, Field, model_validator
 from typing import List
 
 class UserOrgUnitBase(BaseModel):
@@ -21,6 +22,17 @@ class UserOrgUnitAssignmentEntry(BaseModel):
     user_id: int = Field(..., description="ID des Benutzers")
     responsible: bool = Field(False, description="Ob der Benutzer verantwortlich ist")
 
+    valid_from: date | None = None
+    valid_until: date | None = None
+
+    @model_validator(mode='after')
+    def term(self):
+        if self.valid_from or self.valid_until:
+            if not self.responsible or not (self.valid_from and self.valid_until and self.valid_from <= self.valid_until):
+                raise ValueError('Für eine Vertretung Anfang und Ende in gültiger Reihenfolge angeben.')
+        return self
+
+
 class UserOrgUnitAssignmentRequest(BaseModel):
     """Anfrage zur Zuordnung mehrerer Benutzer."""
     assignments: List[UserOrgUnitAssignmentEntry]
@@ -34,3 +46,5 @@ class UserIdResponsible(BaseModel):
     responsible: bool
     first_name: str
     last_name: str
+    valid_from: date | None = None
+    valid_until: date | None = None

@@ -193,6 +193,11 @@ class DigestValidator:
                         from core.budget_monitoring import notice_current
                         if not notice_current(self.db, event, budget):
                             return False
+                    if kind == 'process_info':
+                        from processes.units import information_text
+                        if not information_text(self.db, invoice, event, person):
+                            return False
+                        continue
                     if not ((invoice and person.can_read(invoice)) or
                             (budget and (person.roles & FINANCE_ROLES or budget.org_unit_id in person.org_ids))):
                         return False

@@ -336,6 +336,13 @@ def confirm_payment(db, invoice, actor, requested):
         if key != mapping[key]:
             adjust_budget(db, invoice, key, amount, 'invoice.year_release')
             adjust_budget(db, invoice, mapping[key], -amount, 'invoice.year_reserve')
+    # Approval evidence stays bound to the capture-year budgets. A payment or
+    # later return may instead refer to their successors in the cash ledger.
+    if invoice.process_context and 'units' in invoice.process_context:
+        context = invoice.process_context
+        posted = context.get('posted', {})
+        invoice.process_context = {**context, 'posted': {
+            key: mapping[posted.get(key, int(key))] for key in context['units']}}
     if invoice.budget_id:
         invoice.budget_id = mapping[invoice.budget_id]
     for allocation in invoice.budget_allocations:

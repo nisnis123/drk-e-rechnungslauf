@@ -3,6 +3,7 @@
 This fixed security overlay strengthens the signed plan without changing any
 signed document or historical approval. It survives subsequent role changes.
 """
+from core.board import board_name
 from copy import deepcopy
 from fastapi import HTTPException
 from sqlalchemy.orm import defer
@@ -37,8 +38,9 @@ def treasury_members(db):
     return members
 
 
-def expected_steps(invoice, branch):
-    steps = deepcopy(branch['steps'])
+def expected_steps(invoice, branch, document=None, *, include_info=False):
+    from processes.rules import planned_steps
+    steps = deepcopy(planned_steps(invoice, branch, document or invoice.process_version.document, include_info=include_info))
     if invoice.top_level_approval:
         steps = [s for s in steps if s['id'] != 'LEAD_APPROVAL']
     if invoice.treasury_review_required:
@@ -65,7 +67,7 @@ def require_other_leader(db, invoice, actor_id):
     from core.org_memberships import elected_units, responsible_users
     unit = leadership_unit(invoice, db=db)
     if not any(u.id != actor_id for body in elected_units(unit) for u in responsible_users(db, body.id)):
-        raise HTTPException(422, 'Als einziger Kassier benötigen Sie eine weitere verantwortliche Leitungsperson. Bitte zuerst eine andere Person in der übergeordneten Leitung bzw. im Vorstand zuordnen.')
+        raise HTTPException(422, f'Als einziger Kassier benötigen Sie eine weitere verantwortliche Leitungsperson. Bitte die Zuordnung zur übergeordneten Leitung oder zu „{board_name(db, invoice.budget)}“ prüfen.')
 
 
 def enable(db, invoice):
@@ -73,7 +75,7 @@ def enable(db, invoice):
     if invoice.treasury_review_required:
         return False
     version, branch = invoice_version(db, invoice)
-    if version.document.get('policy_version') not in {2, 3} or invoice.is_outgoing:
+    if version.document.get('policy_version') not in {2, 3, 4} or invoice.is_outgoing:
         return False
     invoice.treasury_review_required = True
     if not any(s.step_id == 'LEAD_APPROVAL' for s in invoice.workflows):

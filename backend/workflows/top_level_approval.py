@@ -13,7 +13,7 @@ def applies(invoice, version):
     from core.budget_distribution import distributed
     from workflows.notifications import leadership_unit
     own = invoice.budget.org_unit if invoice.budget else None
-    return bool(version.document.get('policy_version') in {2, 3} and not invoice.is_outgoing
+    return bool(version.document.get('policy_version') in {2, 3, 4} and not invoice.is_outgoing
                 and invoice.currency == 'EUR' and not distributed(invoice)
                 and own and own.voted and not own.is_archived and leadership_unit(invoice) is None)
 

@@ -141,7 +141,7 @@ def require_switchable(db, invoice):
 def accessible_invoice(db, token, invoice_id, *, locked=False):
     from models.user import User
     return validate_invoice_access(db, invoice_id, User.get_internal_id_by_keycloak_id(db, token['sub']),
-                                   bool(roles_for(token) & FINANCE_ROLES), for_update=locked)
+                                   bool(roles_for(token) & FINANCE_ROLES), for_update=locked, review_read=not locked)
 
 
 def invoice_rows(db, invoice_id):
@@ -250,6 +250,7 @@ async def switch_source(invoice_id: InvoiceId, value: SourceSelection, request: 
         # Preserve the signed plan; repeated initial checks get fresh actor evidence.
         for step in db.query(Workflows).filter_by(invoice_id=invoice.id).all():
             step.completed, step.completed_at, step.completed_by = False, None, None
+            step.review_evidence = None
         invoice.status = InvoiceStatus.PENDING
         selected.version += 1
         selected.modified_at = utcnow()

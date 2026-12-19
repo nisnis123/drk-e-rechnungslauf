@@ -77,7 +77,7 @@ def discard_progress(db, invoice, *, returning_to_draft=False):
     """A closed or withdrawn invoice supersedes unattempted progress messages."""
     kinds = ['status', 'approval', 'direct_debit_info']
     if returning_to_draft:
-        kinds.extend(['leadership_info', 'sent_copy'])
+        kinds.extend(['leadership_info', 'sent_copy', 'process_info'])
     discard_events(db, invoice, kinds)
 
 

@@ -7,7 +7,7 @@ from models.budget import Budget
 from models.budget_monitoring import BudgetMonitoringPolicy, BudgetLimitApproval
 from models.audit import AuditEvent
 
-LABELS = dict(provisional='Vorläufig · Vorstand erforderlich', carried='Aus Vorjahr', green='Im Rahmen', yellow='Vorwarnung', orange='Warnstufe', red='Gesperrt',
+LABELS = dict(provisional='Vorläufig · zusätzliche Freigabe erforderlich', carried='Aus Vorjahr', green='Im Rahmen', yellow='Vorwarnung', orange='Warnstufe', red='Gesperrt',
               purple='Ausgenommen · überschritten', exempt='Ausgenommen',
               unplanned='Unter Freigabegrenze', archived='Archiviert', disabled='Budgetampel deaktiviert')
 PAYMENT_STEPS = {'MARK_AS_PAID', 'PAID'}
@@ -136,7 +136,7 @@ def message(budget, view):
             f"Ausgabenplan: {_euro(budget.total_amount)}. Belastung einschließlich offener Rechnungen: {_euro(view['used_amount'])}.\n"
             + (f"Das Budget ist um {_euro(view['used_amount'] - budget.total_amount)} überschritten.\n"
                if view['used_amount'] > budget.total_amount else '')
-            + ('Weitere Ausgaben benötigen die zusätzliche Freigabe des Vorstands. Erfassung und sachliche Prüfung bleiben möglich. Eine Einzelfreigabe hebt die Budgetsperre nicht auf.'
+            + (f'Weitere Ausgaben benötigen die zusätzliche Freigabe durch {board_unit(budget).name if board_unit(budget) else "das oberste Gremium"}. Erfassung und sachliche Prüfung bleiben möglich. Eine Einzelfreigabe hebt die Budgetsperre nicht auf.'
                if view['locked'] else 'Bitte die Budgetentwicklung prüfen.'))
 
 

@@ -58,6 +58,7 @@ def readable_org_ids(db, token):
 
 
 def access_summary(db, token):
+    from core.board import board_name
     roles = roles_for(token)
     permissions = set().union(*(ROLE_PERMISSIONS[r] for r in roles))
     finance_ids = finance_org_ids(db, token)
@@ -76,6 +77,7 @@ def access_summary(db, token):
         OrganizationalUnit.is_archived.is_(False)).first():
         permissions.add("contacts.manage")
     return {
+        "board_name": board_name(db),
         "roles": sorted(roles), "permissions": sorted(permissions),
         "finance_org_ids": finance_ids,
         "responsible_org_ids": sorted(responsible_ids),

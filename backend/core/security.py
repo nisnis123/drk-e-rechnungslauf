@@ -105,7 +105,22 @@ def get_accessible_invoice(
     db: Session = Depends(get_db),
     accessible_org_ids: List[int] = Depends(get_current_user_accessible_org_ids),
     token_data: dict = Depends(valid_access_token),
-) -> InvoiceModel: # Return the invoice object if accessible
+) -> InvoiceModel:
+    return _resolve_invoice(request, invoice_id, db, accessible_org_ids, token_data, review_command=False)
+
+
+def get_reviewable_invoice(
+    request: Request,
+    invoice_id: InvoiceId,
+    db: Session = Depends(get_db),
+    accessible_org_ids: List[int] = Depends(get_current_user_accessible_org_ids),
+    token_data: dict = Depends(valid_access_token),
+) -> InvoiceModel:
+    """Only approve, decline and ask/reply may use the temporary assignment for writes."""
+    return _resolve_invoice(request, invoice_id, db, accessible_org_ids, token_data, review_command=True)
+
+
+def _resolve_invoice(request, invoice_id, db, accessible_org_ids, token_data, *, review_command):
     """
     Dependency to check if an invoice is accessible to the current user.
     An invoice is accessible if it's linked to a budget whose organizational unit
@@ -141,6 +156,11 @@ def get_accessible_invoice(
 
     from core.budget_distribution import amounts
     permitted = db.query(BudgetModel.id).filter(BudgetModel.id.in_(amounts(invoice)), BudgetModel.org_unit_id.in_(accessible_org_ids)).first()
+    if not permitted and (request.method in {'GET', 'HEAD'} or review_command):
+        from processes.units import review_access
+        if review_access(db, invoice, UserModel.get_internal_id_by_keycloak_id(db, token_data['sub'])):
+            invoice.temporary_review_access = True
+            return invoice
     if not permitted:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

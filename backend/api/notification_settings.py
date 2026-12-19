@@ -1,4 +1,5 @@
 """Validated administrator policy and per-account notification preferences."""
+from core.board import board_name
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -38,7 +39,8 @@ class PersonalUpdate(Strict):
 
 def catalog(db):
     configured = policies(db)
-    return [{'kind': kind, 'label': spec.label, 'description': spec.description,
+    board = board_name(db)
+    return [{'kind': kind, 'label': spec.label, 'description': spec.description.format(board=board),
              'personal': spec.personal, 'important': spec.important, 'treasury_daily': kind in TREASURY_ONLY,
              'fixed_interval': kind in FIXED_INTERVALS, **configured[kind]}
             for kind, spec in KINDS.items()]

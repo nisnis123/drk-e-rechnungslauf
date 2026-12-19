@@ -13,9 +13,14 @@ def editor(request: Request, db: Session = Depends(get_db)):
 
 
 def thresholds_only(document, active):
-    return bool(active and active.document.get('policy_version') == 3
-                and {k: v for k, v in document.items() if k != 'thresholds'}
-                == {k: v for k, v in active.document.items() if k != 'thresholds'})
+    keys = {'thresholds'}
+    if active and active.document.get('outgoing_thresholds'):
+        if not document.get('outgoing_thresholds'):
+            return False
+        keys.add('outgoing_thresholds')
+    return bool(active and active.document.get('policy_version') in {3, 4}
+                and {k: v for k, v in document.items() if k not in keys}
+                == {k: v for k, v in active.document.items() if k not in keys})
 
 
 def require_edit_scope(db, claims, document):

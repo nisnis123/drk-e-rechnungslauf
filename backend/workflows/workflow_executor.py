@@ -79,7 +79,7 @@ class WorkflowExecutor:
         self.invoice.status = InvoiceStatus.CONFIRMED_BY_BUDGET_OWNER
         from processes.thresholds import invoice_amounts
         information_from, approval_above = invoice_amounts(self.db, self.invoice)
-        if self.invoice.treasury_review_required or (self.invoice.currency == 'EUR' and self.invoice.amount >= information_from):
+        if self.invoice.treasury_review_required or (self.invoice.currency == 'EUR' and (self.invoice.amount >= information_from or self.invoice.amount > approval_above)):
             from workflows.notifications import notify_leadership
             notify_leadership(self.db, self.invoice, approval=self.invoice.treasury_review_required or self.invoice.amount > approval_above,
                               actor_id=self.current_user_id)
@@ -220,7 +220,7 @@ class WorkflowExecutor:
         if not user:
             raise ValueError('Das Benutzerprofil für den Rechnungsversand fehlt.')
         from core.invoice_balance import REMINDERS, reminder_balance
-        amounts = reminder_balance(self.db, self.invoice) if self.workflow_step.step_id in REMINDERS else None
+        amounts = reminder_balance(self.db, self.invoice, check_date=False) if self.workflow_step.step_id in REMINDERS else None
         content = default_content(self.invoice, self.workflow_step.step_id, amounts=amounts)
         return self._send_invoice_email(executing_user=user, subject=content['subject'], mail_body=content['body'], purpose=purpose)
 
