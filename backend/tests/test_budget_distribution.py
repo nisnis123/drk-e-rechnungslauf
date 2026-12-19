@@ -130,9 +130,17 @@ class BudgetDistributionTests(unittest.TestCase):
             shares=[dict(budget_id=1, amount='600'), dict(budget_id=2, amount='600')])]
         id = self.make('1200', budget_distribution=distribution)
         with fixture.database.SessionLocal() as db:
-            self.assertEqual(db.get(Invoice, id).process_branch, 'INCOMING_HIGH')
+            invoice = db.get(Invoice, id)
+            self.assertEqual(invoice.process_branch, 'INCOMING_HIGH')
+            invoice.creator_id = 3
+            db.commit()
         self.assertEqual(self.execute(id).status_code, 200)
         self.assertEqual(self.execute(id, 'outsider').status_code, 200)
+        with fixture.database.SessionLocal() as db:
+            db.add(UserOrgUnit(user_id=1, org_unit_id=3, responsible=True))
+            db.commit()
+        # Even the first partial approver is excluded from all lead approvals.
+        self.assertEqual(self.execute(id).status_code, 403)
         response = self.execute(id, 'admin', [])
         self.assertEqual(response.status_code, 200, response.text)
         with fixture.database.SessionLocal() as db:

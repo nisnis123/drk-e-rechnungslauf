@@ -127,17 +127,26 @@ class TreasuryReviewTests(TestCase):
         self.assertEqual(self.execute(id, username='admin', roles=[]).status_code, 200)
         self.assertEqual(self.execute(id, username='treasurer').status_code, 200)
 
-    def test_creator_without_leadership_and_regular_high_process_stay_blocked(self):
+    def test_creator_without_leadership_stays_blocked(self):
         self.assertEqual(self.execute(username='treasurer').status_code, 200)
         self.assertFalse(self.actions(username='member')['action'])
         self.assertEqual(self.execute(username='member').status_code, 403)
+
+    def test_incoming_creator_can_lead_after_another_person_approved_the_budget(self):
         with database.SessionLocal() as db:
             db.add(UserOrgUnit(user_id=1, org_unit_id=3, responsible=True))
             db.commit()
         id = self.make_invoice('1200')
         with patch('workflows.treasury_review.treasury_members', return_value={('user',2),('user',4)}):
             self.assertEqual(self.execute(id, username='treasurer').status_code, 200)
-        self.assertEqual(self.execute(id, username='member').status_code, 403)
+        with database.SessionLocal() as db:
+            self.assertFalse(db.get(Invoice, id).treasury_review_required)
+        self.assertFalse(self.actions(id, username='treasurer')['action'])
+        self.assertEqual(self.execute(id, username='treasurer').status_code, 403)
+        self.assertTrue(self.actions(id, username='member')['action'])
+        self.assertEqual(self.execute(id, username='member').status_code, 200)
+        self.assertEqual(self.execute(id, username='treasurer').status_code, 403)
+        self.assertEqual(self.execute(id, username='outsider', roles=['treasurer']).status_code, 200)
 
     def test_treasury_lead_requires_prior_documented_budget_approval(self):
         from workflows.approval_policy import independent_review_permission

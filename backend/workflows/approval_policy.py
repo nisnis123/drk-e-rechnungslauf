@@ -50,13 +50,14 @@ def independent_review_permission(db, invoice, step, user_id, *, steps=None):
         return False, 'Vier-Augen-Prinzip: Eine andere Person aus der Kasse muss die Zahlung bestätigen.'
     if step.step_id == 'LEAD_APPROVAL':
         budget = evidence_step(db, invoice, 'BUDGET_APPROVAL', steps=steps)
-        # In the sole-treasurer overlay, independence is from the documented
-        # budget approver. Creating an incoming invoice is not an approval.
-        treasury_review = not invoice.is_outgoing and invoice.treasury_review_required
-        if treasury_review and (not budget or budget.step_position >= step.step_position):
+        # Recording an incoming invoice is not an approval. Its lead must be
+        # independent of the documented budget approver and all partial approvers.
+        if not invoice.is_outgoing and (not budget or budget.step_position >= step.step_position):
             return False, 'Die dokumentierte Budgetfreigabe vor der Leitungsfreigabe fehlt.'
-        if (budget and budget.completed_by == user_id) or (user_id == invoice.creator_id and not treasury_review):
-            return False, 'Die zusätzliche Leitungsfreigabe muss eine andere Person übernehmen.'
+        if budget and budget.completed_by == user_id:
+            return False, 'Die zusätzliche Leitungsfreigabe muss eine andere Person als die Budgetfreigabe übernehmen.'
+        if invoice.is_outgoing and user_id == invoice.creator_id:
+            return False, 'Wer die Ausgangsrechnung erstellt hat, darf die Leitungsfreigabe nicht selbst erteilen.'
     first_id = ('BUDGET_APPROVAL' if not invoice.is_outgoing and step.step_id in {'MARK_AS_PAID', 'PAID'}
                 else 'FOREIGN_REVIEW' if invoice.is_outgoing and invoice.currency != 'EUR' and step.step_id == 'SENT2CUSTOMER'
                 else None)

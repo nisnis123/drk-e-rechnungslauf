@@ -154,7 +154,21 @@ class WorkflowPolicyV2Tests(unittest.TestCase):
         self.assertEqual(lead.status_code,200,lead.text)
         self.assertEqual(self.execute(id,username='treasurer').status_code,200)
 
-    def test_leadership_cannot_approve_its_own_high_invoice(self):
+    def test_incoming_creator_needs_documented_budget_approval_before_leading(self):
+        invoice_id = self.make_invoice('1200')
+        with database.SessionLocal() as db:
+            db.get(Invoice, invoice_id).creator_id = 3
+            db.commit()
+        self.assertEqual(self.execute(invoice_id).status_code, 200)
+        self.assertTrue(self.actions(invoice_id, 'admin', [])['action'])
+        with database.SessionLocal() as db:
+            budget = db.query(Workflows).filter_by(invoice_id=invoice_id, step_id='BUDGET_APPROVAL').one()
+            budget.completed_by = None
+            db.commit()
+        self.assertFalse(self.actions(invoice_id, 'admin', [])['action'])
+        self.assertEqual(self.execute(invoice_id, 'admin', []).status_code, 403)
+
+    def test_leadership_cannot_approve_its_own_high_outgoing_invoice(self):
         id=self.make_invoice('1001',outgoing=True)
         with database.SessionLocal() as db:
             db.get(Invoice,id).creator_id=3

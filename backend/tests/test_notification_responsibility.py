@@ -193,6 +193,25 @@ class NotificationResponsibilityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return {row['id'] for row in response.json()['tasks']['items']}
 
+    def test_incoming_creator_in_elected_parent_gets_lead_task_after_independent_budget_approval(self):
+        with database.SessionLocal() as db:
+            db.get(OrganizationalUnit, 1).voted = True
+            db.add(UserOrgUnit(user_id=1, org_unit_id=3, responsible=True))
+            db.commit()
+        invoice_id = self.make_invoice('4141.20')
+        with database.SessionLocal() as db:
+            db.get(Invoice, invoice_id).creator_id = 3
+            db.commit()
+        self.assertEqual(self.execute(invoice_id).status_code, 200)
+        self.assertIn(invoice_id, self.task_ids('admin'))
+        self.assertNotIn(invoice_id, self.task_ids('member'))
+        self.run_at()
+        self.assertIn(f'id={invoice_id}', self.body(self.messages('task', 'admin@example.org')[0]))
+        self.assertEqual(self.execute(invoice_id).status_code, 403)
+        result = self.execute(invoice_id, username='admin', roles=[])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertNotIn(invoice_id, self.task_ids('admin'))
+
     def test_board_can_cover_incoming_lead_but_only_nearest_lead_gets_task(self):
         self.add_board()
         invoice_id = self.make_invoice('1001')
