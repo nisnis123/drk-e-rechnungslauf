@@ -606,6 +606,51 @@ class OutgoingDispatchTests(unittest.TestCase):
             self.assertEqual(invoice.document_data['kunde_email'], 'kunde@example.org')
             self.assertEqual(db.query(MailOutbox).filter_by(invoice_id=id).one().recipients, ['kunden@example.org'])
 
+    def test_resubmission_requeues_initial_unit_information_only_once(self):
+        from models.notifications import NotificationEvent
+        from test_process_editor import configure, plan
+
+        with fixture.database.SessionLocal() as db:
+            db.query(UserOrgUnit).filter_by(user_id=4).one().responsible = True
+            db.commit()
+        configure(plan('OUTGOING_DIRECT', relations=[], approvers=[2], inform=True))
+        payload = self.prepare_generated_invoice()
+        headers = self.headers()
+        path = '/api/v1/outgoing-e-invoices/invoice'
+        self.enterContext(patch('api.e_invoices_outgoing.generate_invoice_document', side_effect=mock_generated))
+        created = self.client.post(path, headers=headers, json=payload)
+        self.assertEqual(created.status_code, 201, created.text)
+        invoice_id = created.json()['id']
+
+        def check_pending(count):
+            with fixture.database.SessionLocal() as db:
+                events = db.query(NotificationEvent).filter_by(
+                    invoice_id=invoice_id, kind='process_info', processed_at=None).all()
+                self.assertEqual([e.recipient for e in events], ['outsider@example.org'] * count)
+
+        def save(version):
+            response = self.client.put(f'{path}/{invoice_id}',
+                headers=headers | {'If-Match': str(version)}, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()['version']
+
+        check_pending(1)
+        version = created.json()['version']
+        for field in ('betreff', 'kunde_email', 'menge'):
+            with self.subTest(field=field):
+                reset = self.client.post(f'/api/v1/workflows/invoice/{invoice_id}/return-to-draft',
+                    headers=headers, json={'expected_invoice_version': version, 'confirmed': True})
+                self.assertEqual(reset.status_code, 200, reset.text)
+                check_pending(0)
+                if field == 'menge':
+                    payload['document']['posten'][0]['menge'] = '3'
+                else:
+                    payload['document'][field] = 'Geänderter Betreff' if field == 'betreff' else 'neu@example.org'
+                version = save(reset.json()['version'])
+                check_pending(1)
+                version = save(version)
+                check_pending(1)
+
     def test_return_to_draft_restarts_all_approvals_even_for_a_text_change(self):
         from workflows.notification_dispatch import open_tasks
         id, payload = self.distributed_invoice()
