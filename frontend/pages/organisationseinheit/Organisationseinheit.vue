@@ -47,7 +47,7 @@
       <p v-if="membersLoading" role="status" class="loading-state">Zuständigkeiten werden geladen …</p>
       <ul v-else class="member-list" aria-label="Direkt zugewiesene Benutzer">
         <li v-for="member in members" :key="member.user_id">
-          <span>{{ member.first_name }} {{ member.last_name }}<small>{{ member.responsible ? 'Verantwortlich · Zugriff auf Untereinheiten' : 'Mitglied · Zugriff auf diese Einheit' }}</small></span>
+          <span>{{ member.first_name }} {{ member.last_name }}<small>{{ member.responsible ? 'Verantwortlich · Zugriff auf Untereinheiten' : 'Mitglied · Zugriff auf diese Einheit' }}</small><small v-if="member.valid_from">Vertretung vom {{ member.valid_from.split('-').reverse().join('.') }} bis {{ member.valid_until?.split('-').reverse().join('.') }}</small></span>
           <button v-if="can('organization.members.manage')" type="button" class="text-button" :disabled="saving" @click="removeMember(member.user_id)">Entfernen</button>
         </li>
         <li v-if="!members.length" class="subtle">Noch keine Benutzer zugeordnet.</li>
@@ -72,6 +72,11 @@
         <h3 class="section-title">Benutzer zuweisen</h3>
         <AutocompleteChoice v-model="newMemberId" label="Benutzer zuweisen" required endpoint="/api/v1/users/" kind="user" :query="{ limit: 25 }" placeholder="Name oder Benutzername eingeben …" />
         <label class="archive-filter"><input v-model="responsible" type="checkbox" > Verantwortlich für diese Einheit und Untereinheiten</label>
+        <label v-if="responsible" class="archive-filter"><input v-model="temporary" type="checkbox"> Befristete Vertretung</label>
+        <div v-if="responsible && temporary" class="term-dates">
+          <label>Von <input v-model="validFrom" required type="date"></label>
+          <label>Bis einschließlich <input v-model="validUntil" required type="date" :min="validFrom"></label>
+        </div>
         <p class="subtle">Die Zuordnung gewährt Zugriff auf Rechnungen und Budgets. Verantwortliche können außerdem die zugehörigen Freigabeschritte übernehmen.</p>
         <button class="primary-button" :disabled="saving || !newMemberId">{{ saving ? 'Wird gespeichert …' : 'Zuordnung speichern' }}</button>
       </form>
@@ -84,7 +89,7 @@ import OrgUnitTreeItem from '~/components/orgunit/OrgUnitTreeItem.vue';
 import { flattenOrgTree, visibleOrgTree } from '~/utils/organizationTree';
 import type { GroupMember } from '~/types/groupMember';
 definePageMeta({ middleware: ['auth'] });
-const { can } = useAccess();
+const { can, load: refreshAccess } = useAccess();
 const auth = useAuth();
 const service = useOrgUnitService();
 const tree = ref<OrgUnitTree[]>([]);
@@ -144,19 +149,20 @@ const save = async () => {
   try {
     if (editingId.value) await service.updateOrgUnit(editingId.value, form.value);
     else await service.createOrgUnit(form.value);
-    editor.value?.close(); notice.value = 'Die Organisationseinheit wurde gespeichert.'; await load();
+    editor.value?.close(); notice.value = 'Die Organisationseinheit wurde gespeichert.'; await load(); await refreshAccess();
   } catch (e) { formError.value = message(e); }
   finally { saving.value = false; }
 };
 const archive = async (unit: OrgUnit) => {
   saving.value = true; error.value = ''; notice.value = '';
-  try { await service.archiveOrgUnit(unit.id, !unit.is_archived); notice.value = unit.is_archived ? 'Einheit reaktiviert.' : 'Einheit archiviert.'; await load(); }
+  try { await service.archiveOrgUnit(unit.id, !unit.is_archived); notice.value = unit.is_archived ? 'Einheit reaktiviert.' : 'Einheit archiviert.'; await load(); await refreshAccess(); }
   catch (e) { error.value = message(e); }
   finally { saving.value = false; }
 };
 const members = ref<UserIdResponsible[]>([]), membersLoading = ref(false);
 interface GroupAssignment { group_id: string; name: string; responsible: boolean; active: boolean; member_count: number; members: GroupMember[] }
 const groups = ref<GroupAssignment[]>([]), newGroupId = ref<string | null>(null), groupResponsible = ref(true);
+const temporary=ref(false), validFrom=ref(''), validUntil=ref('');
 const newMemberId = ref<number | null>(null), responsible = ref(false);
 const loadMembers = async () => {
   if (!selectedUnit.value) return;
@@ -170,6 +176,7 @@ const loadMembers = async () => {
   finally { membersLoading.value = false; }
 };
 const showMembers = async (unit: OrgUnit) => {
+  temporary.value=false; validFrom.value=''; validUntil.value='';
   selectedUnit.value = unit; memberError.value = ''; newMemberId.value = null; responsible.value = false;
   members.value = []; groups.value = []; newGroupId.value = null; groupResponsible.value = true; membersDialog.value?.showModal();
   await loadMembers();
@@ -177,7 +184,8 @@ const showMembers = async (unit: OrgUnit) => {
 const addMember = async () => {
   if (!newMemberId.value || !selectedUnit.value) return;
   saving.value = true; memberError.value = '';
-  try { await service.addUsersToOrgUnit(selectedUnit.value.id, { assignments: [{ user_id: newMemberId.value, responsible: responsible.value }] }); await auth.initAuth(true); await loadMembers(); newMemberId.value = null; }
+  try { await service.addUsersToOrgUnit(selectedUnit.value.id, { assignments: [{ user_id: newMemberId.value, responsible: responsible.value,
+    ...(temporary.value && responsible.value ? {valid_from:validFrom.value,valid_until:validUntil.value} : {}) }] }); await auth.initAuth(true); await loadMembers(); newMemberId.value = null; }
   catch (e) { memberError.value = message(e); }
   finally { saving.value = false; }
 };
@@ -214,6 +222,9 @@ onMounted(load);
 onUnmounted(() => { loadSequence++; });
 </script>
 <style scoped>
+.term-dates {display:flex;flex-wrap:wrap;gap:12px}
+.term-dates label {display:grid;gap:6px}
+.term-dates input {padding:8px;color:var(--text);background:var(--surface);border:1px solid var(--field-border);border-radius:8px}
 .org-tree-panel{container:organization-tree / inline-size;min-width:0}
 .group-heading{margin-top:24px}.member-list>li>span,.group-summary{min-width:0;overflow-wrap:anywhere}.group-summary{flex:1}.group-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;max-width:160px}
 .org-tree{list-style:none;margin:0;padding:0 20px 20px}

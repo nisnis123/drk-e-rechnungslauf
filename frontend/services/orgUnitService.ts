@@ -45,6 +45,8 @@ export interface OrgUnitList {
 export interface UserOrgUnitAssignmentEntry {
   user_id: number;
   responsible: boolean;
+  valid_from?: string | null;
+  valid_until?: string | null;
 }
 
 export interface UserOrgUnitAssignmentRequest {
@@ -58,6 +60,8 @@ export interface UserOrgUnitRemoveRequest {
 export interface UserIdResponsible {
   user_id: number;
   responsible: boolean;
+  valid_from?: string | null;
+  valid_until?: string | null;
   first_name: string;
   last_name: string;
 }

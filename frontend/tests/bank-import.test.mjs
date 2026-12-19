@@ -167,7 +167,7 @@ function bankApp(file, props, overrides = {}) {
     onBeforeUnmount:vue.onBeforeUnmount, onMounted:vue.onServerPrefetch,
     setTimeout:()=>0,
     window:{addEventListener(){}}, document:{addEventListener(){}}, navigator:{onLine:false},
-    useAuth:()=>({user:vue.ref({id:'test'})}), useApi:()=>({get:async()=>undefined}),
+    useBoardName:()=>vue.ref('Ausschuss'), useAuth:()=>({user:vue.ref({id:'test'})}), useApi:()=>({get:async()=>undefined}),
     ...overrides,
   };
   const module = {};

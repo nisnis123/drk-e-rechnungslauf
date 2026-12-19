@@ -4,6 +4,7 @@ import { documentError } from '~/services/outgoingDocument';
 import { invoiceDate, invoiceMoney, invoiceTimestamp } from '~/utils/invoiceDisplay';
 import { canReverseJournalEntry, journalInvoiceLink, journalStatus, type BudgetJournal, type BudgetJournalItem } from '~/utils/budgetJournal';
 import type { BudgetDetailFigures } from '~/utils/budgetCharts';
+const boardName = useBoardName();
 
 type Kind = 'expense' | 'income';
 type Booking = BudgetJournalItem;
@@ -41,7 +42,7 @@ const selectionHint = computed(() => {
   const status = budget.value?.plan_status ?? budget.value?.monitoring?.state;
   if (status === 'provisional') return {
     icon: 'clock', title: 'Vorläufige Haushaltsführung',
-    text: 'Ausgangsrechnungen sind möglich. Der Vorstand muss jede Eingangsrechnung freigeben. Manuelle Buchungen sind erst nach der Budgetfreigabe durch die Kasse möglich.',
+    text: 'Ausgangsrechnungen sind möglich. ' + boardName.value + ' muss jede Eingangsrechnung freigeben. Manuelle Buchungen sind erst nach der Budgetfreigabe durch die Kasse möglich.',
   };
   if (status === 'carried') return {
     icon: 'clock', title: 'Aus dem Vorjahr übernommen',
@@ -239,7 +240,7 @@ onBeforeUnmount(() => { clearTimeout(timer); sequence++; });
           <label class="form-field wide">Beleg- oder Kontoauszugsreferenz *<input v-model="form.reference" required minlength="2" maxlength="200" placeholder="z. B. Kontoauszug 10/2026, Zeile 12"><small>Damit die Zahlung später eindeutig nachvollzogen werden kann.</small></label>
           <label v-if="form.kind === 'expense'" class="form-field wide">Bestehende Freigabe / Buchungsgrundlage *<textarea v-model="form.authorization_reference" required minlength="5" maxlength="1000" rows="2" placeholder="z. B. genehmigter Telefonvertrag vom …, Freigabe durch …" /><small>Neue Rechnungen mit noch ausstehender Genehmigung bitte über den Rechnungseingang erfassen.</small></label>
           <p v-if="exceedsBudget" role="status" class="notice wide">Diese Ausgabe überschreitet das verfügbare Budget. Die bereits erfolgte Zahlung wird trotzdem vollständig erfasst und die Überschreitung in der Budgetübersicht angezeigt.</p>
-          <p v-if="spendingLock && form.kind === 'expense'" class="notice wide" role="status">Budget gesperrt. Dokumentieren Sie die Vorstandfreigabe in der Buchungsgrundlage. Die Erfassung einer bereits erfolgten Zahlung erteilt keine neue Freigabe.</p>
+          <p v-if="spendingLock && form.kind === 'expense'" class="notice wide" role="status">Budget gesperrt. Dokumentieren Sie die Freigabe durch {{ boardName }} in der Buchungsgrundlage. Die Erfassung einer bereits erfolgten Zahlung erteilt keine neue Freigabe.</p>
           <label class="confirmation wide"><input v-model="form.confirmed" type="checkbox" required><span>Die Zahlung ist bereits erfolgt und noch nicht über eine Rechnung oder andere Buchung erfasst. <template v-if="form.kind === 'expense'">Die oben genannte Freigabe bzw. Buchungsgrundlage liegt vor.</template></span></label>
           <div class="booking-actions wide"><button class="primary-button" type="submit">{{ busy ? 'Wird gespeichert …' : 'Verbindlich buchen' }}</button><button type="button" class="secondary-button" @click="formOpen = false">Abbrechen</button></div>
         </fieldset>

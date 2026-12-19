@@ -6,6 +6,7 @@ import { invoiceDate } from '~/utils/invoiceDisplay';
 import { documentError } from '~/services/outgoingDocument';
 
 import { bankSessionKey, bankSessionLifetime, loadBankSession, storeBankSession } from '~/services/bankSession';
+const boardName = useBoardName();
 
 const endpoint = '/api/v1/bank-import';
 const api = useApi();
@@ -405,8 +406,8 @@ onMounted(async()=>{
                 <strong v-else-if="r.draft.parts.length>1">{{ r.draft.parts.length }} Rechnungen</strong>
                 <strong v-else-if="r.draft.parts[0]">{{ bills[r.draft.parts[0].id]?.number }}</strong>
                 <strong v-else>{{ r.suggested.length===1 ? bills[r.suggested[0]!]?.number : 'Zuordnung prüfen' }}</strong>
-                <small v-if="early(r)" class="early">{{ r.method==='direct_debit'?'Lastschrift · Sachprüfung offen':'Freigabe fehlt · Hinweis an Vorstand' }}</small>
-                <small v-else-if="late(r)" class="early">Erst nach Zahlung freigegeben<template v-if="r.method!=='direct_debit'"> · Vorstandshinweis</template></small>
+                <small v-if="early(r)" class="early">{{ r.method==='direct_debit'?'Lastschrift · Sachprüfung offen':'Freigabe fehlt · Hinweis an '+boardName }}</small>
+                <small v-else-if="late(r)" class="early">Erst nach Zahlung freigegeben<template v-if="r.method!=='direct_debit'"> · Hinweis an {{ boardName }}</template></small>
                 <small v-else-if="!r.blocked && !(r.possible && r.draft.distinct)">{{ r.draft.reviewed && r.draft.parts.length ? 'Manuell bestätigt' : r.reason }}</small>
               </button>
               <small v-if="r.possible && r.draft.distinct">Als separate Zahlung bestätigt</small>
@@ -427,7 +428,7 @@ onMounted(async()=>{
             <BankManualFields v-if="expanded===r.position" v-model="r.draft.manual" :expense="cents(r.amount)<0" />
             <label v-if="r.possible" class="tick"><input v-model="r.draft.distinct" type="checkbox">Gleichen Betrag am selben Tag geprüft. Dies ist eine separate Zahlung.</label>
             <p v-if="excess(r)" class="warning">Diese Auswahl überschreitet das verfügbare Budget. Bereits erfolgte Zahlungen können trotzdem erfasst werden.</p>
-            <p v-if="budgetFor(r)?.locked && cents(r.amount)<0" class="warning">Budget gesperrt. Bitte die vorhandene Vorstandfreigabe dokumentieren.</p>
+            <p v-if="budgetFor(r)?.locked && cents(r.amount)<0" class="warning">Budget gesperrt. Bitte die vorhandene Freigabe durch {{ boardName }} dokumentieren.</p>
             <p v-if="errors.get(r.position)" class="warning">{{ errors.get(r.position) }}</p>
           </div>
           <p v-else-if="errors.get(r.position)" class="warning">{{ errors.get(r.position) }}</p>
@@ -481,8 +482,8 @@ onMounted(async()=>{
             <small>{{ modes[mode(p,remaining(bills[p.id]!,rows,r))] }} · {{ euros(cents(p.amount)) }}{{ p.reduction?' · Ausgabenminderung':'' }}</small>
           </div>
           <small v-if="r.possible && r.draft.distinct">Als separate Zahlung bestätigt</small>
-          <small v-if="early(r)" class="early">{{ r.method==='direct_debit'?'Lastschrift · Sachprüfung bleibt offen':'Nachprüfung offen · Vorstandshinweis' }}</small>
-          <small v-else-if="late(r)" class="early">Nachträglich freigegeben<template v-if="r.method!=='direct_debit'"> · Vorstandshinweis</template></small>
+          <small v-if="early(r)" class="early">{{ r.method==='direct_debit'?'Lastschrift · Sachprüfung bleibt offen':'Nachprüfung offen · Hinweis an '+boardName }}</small>
+          <small v-else-if="late(r)" class="early">Nachträglich freigegeben<template v-if="r.method!=='direct_debit'"> · Hinweis an {{ boardName }}</template></small>
           <p v-if="r.result?.error" class="warning">{{ r.result.error }}</p>
           <strong v-if="r.result?.targets" class="plus">Gebucht</strong>
         </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BudgetNoticeItem } from '~/types/budgetMonitoring';
 import type { Budget } from './types';
+const boardName = useBoardName();
 const props = defineProps<{ items: BudgetNoticeItem[] }>();
 const budgets = computed<Budget[]>(() => props.items.map(item => ({
   id:item.id, budgetId:String(item.id), beschreibung:item.name, organisationseinheit:item.org_unit_name || '', archived:false,
@@ -11,7 +12,7 @@ const budgets = computed<Budget[]>(() => props.items.map(item => ({
 </script>
 <template>
   <section v-if="items.length" class="surface-card monitoring-notices" aria-label="Budgethinweise">
-    <div class="notice-heading"><AppIcon name="wallet" /><div><h2>Budgethinweise</h2><p>Warnungen und Sperren in Ihrem Zuständigkeitsbereich. Gesperrte Budgets benötigen eine zusätzliche Vorstandsfreigabe im Rechnungsprozess.</p></div></div>
+    <div class="notice-heading"><AppIcon name="wallet" /><div><h2>Budgethinweise</h2><p>Warnungen und Sperren in Ihrem Zuständigkeitsbereich. Gesperrte Budgets benötigen eine zusätzliche Freigabe durch {{ boardName }} im Rechnungsprozess.</p></div></div>
     <BudgetOverviewRows :budgets="budgets" expanded-status />
   </section>
 </template>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { budgetStatusText, budgetMeasure, type BudgetMonitoring } from '~/types/budgetMonitoring';
+const boardName = useBoardName();
 const props = defineProps<{ value: BudgetMonitoring }>();
 const id = useId(), trigger = ref<HTMLButtonElement | null>(null), content = ref<HTMLElement | null>(null);
 const open = ref(false), position = ref({ left: '0px', top: '0px' });
 const icon = computed(() => ({ provisional: 'clock', carried: 'lock', red: 'lock', orange: 'arrow', yellow: 'alert', green: 'check', purple: 'minus', exempt: 'minus', unplanned: 'minus', archived: 'minus', disabled: 'minus' }[props.value.state]));
 const description = computed(() => budgetStatusText(props.value) + ' · ' + budgetMeasure(props.value) +
-  (props.value.state === 'carried' ? '. Für neue Vorgänge ist die Budgetfreigabe der Kasse erforderlich.' : props.value.state === 'disabled' ? '. Keine Ampelwarnungen oder zusätzlichen Sperrfreigaben; die üblichen Freigaben gelten.' : props.value.locked ? '. Weitere Ausgaben benötigen eine Vorstandfreigabe.' : !props.value.enabled ? '. Von der Ampelüberwachung ausgenommen; die üblichen Freigaben gelten.' : ' Belastung.'));
+  (props.value.state === 'carried' ? '. Für neue Vorgänge ist die Budgetfreigabe der Kasse erforderlich.' : props.value.state === 'disabled' ? '. Keine Ampelwarnungen oder zusätzlichen Sperrfreigaben; die üblichen Freigaben gelten.' : props.value.locked ? '. Weitere Ausgaben benötigen die Freigabe durch ' + boardName.value + '.' : !props.value.enabled ? '. Von der Ampelüberwachung ausgenommen; die üblichen Freigaben gelten.' : ' Belastung.'));
 function close() { content.value?.hidePopover(); }
 function show() { content.value?.showPopover(); }
 async function sync(event: Event) {

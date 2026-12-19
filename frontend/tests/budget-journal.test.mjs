@@ -55,8 +55,8 @@ function pageHarness(query = { budget: '1' }, loadYears) {
     if (specifier.startsWith('~/utils/')) return require(`../utils/${specifier.slice('~/utils/'.length)}.ts`);
     return require(specifier);
   };
-  new Function('require', 'exports', 'ref', 'computed', 'watch', 'nextTick', 'useApi', 'useRoute', 'useRouter', 'onBeforeUnmount', compiled)(
-    resolve, exports, ref, computed, watch, nextTick, () => api, () => route, () => router, callback => cleanup.push(callback));
+  new Function('require', 'exports', 'ref', 'computed', 'watch', 'nextTick', 'useApi', 'useRoute', 'useRouter', 'onBeforeUnmount', 'useBoardName', compiled)(
+    resolve, exports, ref, computed, watch, nextTick, () => api, () => route, () => router, callback => cleanup.push(callback), () => ref('Ausschuss'));
   const scope = effectScope();
   const state = scope.run(() => exports.default.setup({}, { expose() {} }));
   return { route, calls, state, stop() { cleanup.forEach(callback => callback()); scope.stop(); } };
@@ -72,7 +72,7 @@ test('a provisional budget explains board approval without the spending lock or 
     state.budget.value.monitoring = { state: 'provisional', locked: true, used_amount: 0 };
     assert.equal(state.spendingLock.value, null);
     assert.equal(state.selectionHint.value.title, 'Vorläufige Haushaltsführung');
-    assert.match(state.selectionHint.value.text, /Vorstand muss jede Eingangsrechnung freigeben/);
+    assert.match(state.selectionHint.value.text, /Ausschuss muss jede Eingangsrechnung freigeben/);
     assert.match(state.selectionHint.value.text, /Manuelle Buchungen .* Budgetfreigabe/);
     state.budget.value.plan_status = 'carried';
     state.budget.value.monitoring = { state: 'carried', locked: false };
