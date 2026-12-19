@@ -13,8 +13,16 @@ def policy(db, invoice=None):
     if not version_id:
         raise HTTPException(409, 'Zuerst muss ein Admin den Rechnungsprozess einschließlich der Pflichtfelder signieren und aktivieren.')
     version = require_verified(db, db.get(ProcessVersion, version_id))
+    required = list(FIXED_FIELDS) + version.document.get('incoming_required_fields', [])
+    conditions = version.document.get('conditional_fields', [])
+    if invoice and conditions:
+        kind = 'self_billed' if invoice.is_self_billed else 'credit' if invoice.is_supplier_credit else 'invoice'
+        for rule in conditions:
+            if rule['kind'] in {'any', kind} and rule['payment_method'] in {'any', invoice.payment_method or 'transfer'}:
+                required.extend(f for f in rule['fields'] if f not in required)
     return {'version_id': version.id, 'version_number': version.number,
-        'required_fields': list(FIXED_FIELDS) + version.document.get('incoming_required_fields', []),
+        'required_fields': required,
+        **({'conditional_fields': conditions, 'base_fields': list(FIXED_FIELDS) + version.document.get('incoming_required_fields', [])} if conditions else {}),
         'labels': {**FIXED_FIELDS, **OPTIONAL_FIELDS}}
 
 

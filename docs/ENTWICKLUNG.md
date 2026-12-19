@@ -29,7 +29,7 @@ Bei bestehenden Testumgebungen mit aktualisiertem Keycloak genügt für den Roll
 
 ### Demobelege einrichten
 
-Melde dich als `admin` an und [aktiviere den unveränderten Standardprozess](PROZESSVERWALTUNG.md#standardprozess-aktivieren). Erst nach dieser Bestätigung kann die App Rechnungen anlegen. Führe anschließend beide Befehle aus.
+Melde dich als `admin` an und [aktiviere den unveränderten Standardprozess](PROZESSVERWALTUNG.md#ablauf-ansehen-und-ändern). Erst nach dieser Bestätigung kann die App Rechnungen anlegen. Führe anschließend beide Befehle aus.
 
 ```sh
 ./scripts/local.sh exec -T backend python -m app.seed_local

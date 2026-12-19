@@ -135,7 +135,9 @@ interface Preview {
   metadata?: Record<string, unknown>; suggested: Record<string, unknown>; pruefbericht: DocumentValidationReport;
   rule_budget_id?: number; rule_conflict?: boolean;
 }
-const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements();
+const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements(() => ({
+  kind: kind.value === 'credit' ? 'credit' : 'invoice', method: canUseDebit.value ? paymentMethod.value : 'transfer',
+}));
 const dragging = ref(false);
 const intakeHeader = ref<IntakeHeaderHandle>();
 const bankAlert = ref<HTMLElement>();

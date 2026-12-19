@@ -131,6 +131,7 @@ def return_to_draft(db, invoice, actor, treasurer, command):
                 for s in sorted(invoice.workflows, key=lambda step: step.step_position)]
     for step in invoice.workflows:
         step.completed, step.completed_by, step.completed_at = False, None, None
+        step.review_evidence = None
     for share in invoice.budget_allocations:
         share.approved_by = share.approved_at = None
         share.lead_approved_by = share.lead_approved_at = None
@@ -155,7 +156,8 @@ def prepare_context(db, request, invoice_id, command):
     require_open(invoice)
     require_delivery_settled(db, invoice)
     check_revision(invoice, str(command.expected_invoice_version))
-    step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
+    from processes.rules import current_step
+    step = current_step(db, invoice.id)
     if not step or step.step_id not in MAIL_STEPS or (step.step_id, step.step_position) != (command.expected_step_id, command.expected_step_position):
         raise HTTPException(409, 'Der Versandschritt wurde geändert. Bitte die Rechnung neu laden.')
     roles = roles_for(claims)

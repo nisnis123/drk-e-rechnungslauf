@@ -209,7 +209,9 @@ const { can } = useAccess(); const canManage = computed(() => can('inbox.manage'
 const menu = useNavigationUpdates();
 const route = useRoute();
 const documentId = computed(() => typeof route.query.document === 'string' ? route.query.document : undefined);
-const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements();
+const { requirements, fieldErrors, loadRequirements, required, validate, apiError, linkPayable } = useIncomingRequirements(() => ({
+  kind: kind.value === 'credit' ? 'credit' : 'invoice', method: canUseDebit.value ? paymentMethod.value : 'transfer',
+}));
 const originalUrl = ref('');
 const intakeHeader = ref<IntakeHeaderHandle>();
 const attachments = ref<HTMLDetailsElement>();

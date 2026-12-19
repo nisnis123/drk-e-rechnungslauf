@@ -59,6 +59,8 @@ def record_invoice_change(db, invoice, actor_id, action, *, increment=True, rout
     if workflow_step is not None:
         data['workflow_step'] = dict(id=workflow_step.step_id, position=workflow_step.step_position,
             completed_at=serializable(workflow_step.completed_at) if workflow_step.completed else None)
+        if getattr(workflow_step, 'review_evidence', None):
+            data['workflow_step']['review_evidence'] = workflow_step.review_evidence
     db.add(AuditEvent(actor_id=actor_id, entity_type="invoice",
                       entity_id=str(invoice.id), action=action, data=data))
     from workflows.notification_dispatch import queue_completion

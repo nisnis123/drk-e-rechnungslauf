@@ -1,3 +1,4 @@
+from core.board import board_name
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from typing import List
@@ -5,18 +6,19 @@ from datetime import datetime, timezone
 from sqlalchemy import func
 
 from core.invoice_ids import InvoiceId
+from processes.rules import current, current_step, record_evidence, question
 from database import get_db
 from models.workflows import Workflows as WorkflowModel #
 from models.invoice import Invoice as InvoiceModel, InvoiceStatus #
 from models.user import User as UserModel #
 from schema.workflows import Workflow as WorkflowSchema, AllowedActions, WorkflowOut, PaymentMethodChange
-from core.security import valid_access_token, get_accessible_invoice, has_role, require_permission
+from core.security import valid_access_token, get_accessible_invoice, get_reviewable_invoice, has_role, require_permission
 from core.operations import elapsed, emit, on_commit
 from time import monotonic
 from api.invoices import update_budget_remaining_amount, update_budget_outgoing_amount
 from core.invoice_integrity import require_open, check_revision
 from core.audit import record_invoice_change
-from schema.workflows import ExecuteStepRequest, ActionCommentRequest, PaymentRequest, ReturnToDraftRequest, RedeliveryRequest, DeliveryFailure
+from schema.workflows import ReviewMessage, ExecuteStepRequest, ActionCommentRequest, PaymentRequest, ReturnToDraftRequest, RedeliveryRequest, DeliveryFailure
 from core import failed_delivery
 from models.mail_outbox import MailOutbox
 from workflows.action_validaton_utils import ActionValidationUtils
@@ -76,8 +78,7 @@ def mail_draft(db: Session = Depends(get_db), token_data: dict = Depends(valid_a
     require_open(invoice)
     require_delivery_settled(db, invoice, allow_redelivery=True)
     issue = failed_delivery.pending(invoice)
-    step = failed_delivery.sending_step(db, invoice) if issue else db.query(WorkflowModel).filter_by(
-        invoice_id=invoice.id, completed=False).order_by(WorkflowModel.step_position).first()
+    step = failed_delivery.sending_step(db, invoice) if issue else current_step(db, invoice.id)
     if not step or step.step_id not in MAIL_STEPS:
         raise HTTPException(409, 'Aktuell steht kein Mailversand an.')
     actor = UserModel.get_internal_id_by_keycloak_id(db, token_data['sub'])
@@ -187,10 +188,7 @@ def check_action_required(
     )
 
     # 1. Prüfe ob es einen aktiven Workflow-Schritt gibt
-    next_step = db.query(WorkflowModel).filter_by(
-        invoice_id=invoice.id,
-        completed=False
-    ).order_by(WorkflowModel.step_position).first()
+    next_step = current_step(db, invoice.id)
 
     payable = None
     issue = failed_delivery.pending(invoice)
@@ -230,6 +228,15 @@ def check_action_required(
         # Prüfe ob der User die Aktion ausführen darf
         is_authorized, permission_message = validator.validate_step_permissions()
 
+        if ((next_step.auth_rules or {}).get('review') or {}).get('clarification'):
+            pending_question = question(next_step)
+            if pending_question:
+                if user_id == invoice.creator_id:
+                    allowed_actions.review_message = 'reply'
+                elif user_id == pending_question['actor']:
+                    allowed_actions.review_message = 'withdraw'
+            elif is_authorized and invoice.creator_id and user_id != invoice.creator_id:
+                allowed_actions.review_message = 'ask'
         allowed_actions.action = is_authorized
         allowed_actions.permission_reason = permission_message
 
@@ -238,7 +245,7 @@ def check_action_required(
         from core.budget_monitoring import board_task
         if board_task(db, invoice, next_step):
             allowed_actions.informational = False
-            allowed_actions.current_step_description = 'Budget gesperrt · zusätzliche Vorstandfreigabe erforderlich'
+            allowed_actions.current_step_description = f'Budget gesperrt · zusätzliche Freigabe durch {board_name(db, invoice.budget)} erforderlich'
         allowed_actions.decline = not collection_step(invoice, next_step) and validator.validate_step_permissions(approving=False)[0]
 
     # 2. Prüfe Treasurer-Berechtigung für "als bezahlt markieren"
@@ -266,10 +273,17 @@ def check_action_required(
         except HTTPException as exc:
             allowed_actions.action = False
             allowed_actions.permission_reason = exc.detail
-            if next_step.step_id == 'REMINDER_2_SENT':
+            if next_step.step_id in REMINDERS:
                 allowed_actions.reminder_wait = allowed_actions.reminder_wait or 'hold'
                 if not (invoice.return_review or {}).get('pending'):
+                    from core.invoice_balance import reminder_date
                     allowed_actions.reminder_available_from = reminder_pause_until(invoice)
+                    try:
+                        date = reminder_date(db, invoice)
+                        if date and (not allowed_actions.reminder_available_from or date > allowed_actions.reminder_available_from):
+                            allowed_actions.reminder_available_from = date
+                    except HTTPException:
+                        pass
 
     # 3. Zusätzliche Prüfungen für spezielle Fälle
     # Rechnung ist bereits bezahlt - keine weiteren Aktionen möglich
@@ -351,6 +365,9 @@ def change_payment_method(command: PaymentMethodChange, request: Request,
     if command.payment_method != actions.payment_method_target:
         raise HTTPException(409, 'Diese Zahlungsart ist für die Rechnung nicht verfügbar. Bitte den Vorgang neu laden.')
     invoice.payment_method = command.payment_method
+    if invoice.process_version and invoice.process_version.document.get('conditional_fields'):
+        from core.incoming_policy import validate_intake
+        validate_intake(db, invoice)
     comment = ('Von Lastschrift auf Überweisung geändert.' if command.payment_method == 'transfer'
                else 'Von Überweisung auf Lastschrift geändert.')
     record_invoice_change(db, invoice, actor, 'payment.method_changed', comment=comment)
@@ -380,16 +397,13 @@ def get_current_action(
         return failed_delivery.LABEL
     if block_pending(accessible_invoice_check):
         return 'Lastschrift blockieren'
-    result_row = db.query(WorkflowModel).filter_by( #
-        invoice_id=invoice_id,
-        completed=False
-    ).order_by(WorkflowModel.step_position).first()
+    result_row = current_step(db, invoice_id)
 
     current_action_text = None
     if result_row:
         from core.budget_monitoring import board_task
         if board_task(db, accessible_invoice_check, result_row):
-            return 'Budget gesperrt · Vorstandfreigabe erforderlich'
+            return f'Budget gesperrt · Freigabe durch {board_name(db, accessible_invoice_check.budget)} erforderlich'
         current_action_text = ('Automatischer Einzug – keine Überweisung tätigen' if collection_step(accessible_invoice_check, result_row)
                                else action_label(result_row, accessible_invoice_check))
 
@@ -409,7 +423,19 @@ def get_workflows_for_invoice(
     else:
         from core.workflow_comments import comments_for_steps
         comments = comments_for_steps(db, accessible_invoice_check, workflows)
-        for workflow in workflows:
+        active = current(workflows)
+        if active and active.step_id.startswith('REVIEW_'):
+            first = next(i for i, s in enumerate(workflows) if not s.completed)
+            workflows.remove(active)
+            workflows.insert(first, active)
+        for index, workflow in enumerate(workflows, 1):
+            workflow.execution_order = index
+            workflow.temporary_review_access = bool(getattr(accessible_invoice_check, 'temporary_review_access', False))
+            rules = (workflow.auth_rules or {}).get('review') or {}
+            workflow.review_checklist = rules.get('checklist', [])
+            workflow.review_comment_required = rules.get('comment_required', False)
+            workflow.review_clarification = rules.get('clarification', False)
+            workflow.review_exchange = (workflow.review_evidence or {}).get('exchange', [])
             workflow.completed_by_name = UserModel.get_user_pretty_format(db, workflow.completed_by) if workflow.completed_by else None
             if workflow.step_id == 'MARK_AS_PAID' and workflow.completed and workflow.completed_at:
                 from models.audit import AuditEvent
@@ -423,7 +449,41 @@ def get_workflows_for_invoice(
                     workflow.completed_by_name = 'System · Kontoauszug' + (f' (bestätigt von {person})' if person else '')
             workflow.comments = comments.get((workflow.step_id, workflow.step_position), [])
 
-    return workflows
+    from processes.store import responsible_label
+    result = []
+    for workflow in workflows:
+        row = WorkflowOut.model_validate(workflow)
+        if ((workflow.auth_rules or {}).get('review') or {}).get('assigned'):
+            row.responsible = responsible_label(db, workflow.auth_rules)
+        result.append(row)
+    return result
+
+
+@router.post('/invoice/{invoice_id}/review-message')
+def review_message(command: ReviewMessage, db: Session = Depends(get_db),
+                   token: dict = Depends(valid_access_token), invoice: InvoiceModel = Depends(get_reviewable_invoice)):
+    require_open(invoice)
+    require_delivery_settled(db, invoice)
+    check_revision(invoice, str(command.expected_invoice_version))
+    from processes.store import invoice_version
+    invoice_version(db, invoice)
+    step = current_step(db, invoice.id)
+    if not step or step.step_position != command.expected_step_position or step.step_id != command.expected_step_id:
+        raise HTTPException(409, 'Die aktuelle Prüfung hat sich geändert.')
+    if not command.comment:
+        raise HTTPException(422, 'Bitte die Rückfrage oder Antwort begründen.')
+    actor = UserModel.get_internal_id_by_keycloak_id(db, token['sub'])
+    actions = check_action_required(db, token, invoice, 'treasurer' in roles_for(token))
+    if invoice.status == InvoiceStatus.OUT_DRAFT_CREATED or actions.review_message != command.kind:
+        raise HTTPException(403, 'Diese Rückfrage ist für Sie nicht verfügbar.')
+    history = (step.review_evidence or {}).get('exchange', [])
+    if command.kind == 'ask' and len(history) >= 20:
+        raise HTTPException(409, 'Es wurden bereits zehn Rückfragen gestellt.')
+    entry = dict(kind=command.kind, actor=actor, text=command.comment, at=datetime.now(timezone.utc).isoformat())
+    step.review_evidence = {'exchange': [*history, entry]}
+    record_invoice_change(db, invoice, actor, 'review.' + command.kind, comment=command.comment, workflow_step=step)
+    db.commit()
+    return {'version': invoice.version}
 
 
 @router.post("/invoice/{invoice_id}/execute", response_model=WorkflowSchema)
@@ -431,7 +491,7 @@ def process_next_step(
     command: ExecuteStepRequest,
     db: Session = Depends(get_db),
     token_data: dict = Depends(valid_access_token),
-    invoice: InvoiceModel = Depends(get_accessible_invoice) ,
+    invoice: InvoiceModel = Depends(get_reviewable_invoice) ,
     is_treasurer: bool = Depends(has_role("treasurer"))
 ):
     require_open(invoice)
@@ -441,10 +501,7 @@ def process_next_step(
     lock_budgets(db, *distribution.amounts(invoice))
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
 
-    next_step = db.query(WorkflowModel).filter_by(
-        invoice_id=invoice.id,
-        completed=False
-    ).order_by(WorkflowModel.step_position).first()
+    next_step = current_step(db, invoice.id)
 
     if not next_step:
         raise HTTPException(
@@ -480,6 +537,7 @@ def process_next_step(
         )
         executor.validate_action()
         require_cleared(db, token_data, invoice)
+        record_evidence(next_step, command)
         if next_step.step_id in MAIL_STEPS and command.manual_delivery is None:
             # Recheck under the same lock as the outbox, even for default mail
             # content or an unchanged address from a previously opened dialog.
@@ -510,6 +568,8 @@ def process_next_step(
         if next_step.completed:
             next_step.completed_at, next_step.completed_by = now, user_id
             executor.execute_step_action()
+            from processes.units import notify_units
+            notify_units(db, invoice, next_step.step_id)
 
         record_invoice_change(db, invoice, user_id, "workflow." + next_step.step_id + ('.MANUAL' if command.manual_delivery else ''),
                               comment=command.comment, workflow_step=next_step, correction=executor.payment_discount)
@@ -625,7 +685,7 @@ def apply_payment(db, invoice, token_data, is_treasurer, command):
 @router.post("/invoice/{invoice_id}/decline", status_code=status.HTTP_200_OK)
 def decline_workflow(
     request: Request,
-    invoice: InvoiceModel = Depends(get_accessible_invoice),
+    invoice: InvoiceModel = Depends(get_reviewable_invoice),
     db: Session = Depends(get_db),
     token_data: dict = Depends(valid_access_token),
     is_treasurer: bool = Depends(has_role("treasurer")),
@@ -645,7 +705,7 @@ def decline_workflow(
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"]) #
     if invoice.is_archived or invoice.status in {InvoiceStatus.REJECTED, InvoiceStatus.PAID}:
         raise HTTPException(409, "Rechnung ist bereits abgeschlossen.")
-    step = db.query(WorkflowModel).filter_by(invoice_id=invoice.id, completed=False).order_by(WorkflowModel.step_position).first()
+    step = current_step(db, invoice.id)
     if not step:
         raise HTTPException(409, "Kein offener Workflow-Schritt.")
     allowed, reason = ActionValidationUtils(db=db, user_id=user_id, invoice=invoice,

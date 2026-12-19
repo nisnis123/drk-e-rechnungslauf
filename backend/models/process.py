@@ -70,4 +70,7 @@ def immutable_signed_version(mapper, connection, target):
 
 @event.listens_for(ProcessVersion, 'before_delete')
 def retain_version(mapper, connection, target):
-    raise ValueError('Prozessversionen dürfen nicht gelöscht werden.')
+    old = connection.execute(ProcessVersion.__table__.select().where(
+        ProcessVersion.id == target.id)).mappings().one()
+    if old['state'] != 'draft' or old['signature'] or old['attestation']:
+        raise ValueError('Signierte Prozessversionen dürfen nicht gelöscht werden.')

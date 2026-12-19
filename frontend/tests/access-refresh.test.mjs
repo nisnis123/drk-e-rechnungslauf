@@ -143,7 +143,7 @@ test('budget access does not imply access to bank statements', async () => {
   assert.equal(await guard(h, path), undefined);
 });
 
-test('a full menu keeps the invoice and master data links intact and groups 19 pages into six topics', async () => {
+test('a full menu keeps the invoice and master data links intact and groups 20 pages into six topics', async () => {
   const h = harness('microsoft');
   h.changeAccess({ ...admin, permissions: fullAccess });
   await h.auth.initAuth();
@@ -168,7 +168,7 @@ test('a full menu keeps the invoice and master data links intact and groups 19 p
       assert.equal(h.menu.sectionTopic.value.items.length, topic.items.length);
     }
   }
-  assert.equal(destinations.size, 19);
+  assert.equal(destinations.size, 20);
 });
 
 test('one visible page is linked directly and an empty topic disappears after a permission refresh', async () => {

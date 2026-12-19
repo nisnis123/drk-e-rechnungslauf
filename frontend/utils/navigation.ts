@@ -47,9 +47,11 @@ export const navigationTopics: NavigationTopic[] = [
     to: '/themen/prozesse-freigaben', group: 'Administration', label: 'Prozesse & Freigaben', icon: 'workflow',
     items: [
       { to: '/administration/prozesse', label: 'Rechnungsprozesse', icon: 'workflow', permission: 'process.thresholds.manage',
-        description: 'Prüfschritte, Freigaben und die vorläufige Haushaltsführung beim Jahreswechsel verwalten.' },
+        description: 'Prüfschritte und Wertgrenzen festlegen, Freigaben testen und signieren.' },
       { to: '/administration/budgetampel', label: 'Budgetampel', icon: 'signal', permission: 'budget.monitoring.manage',
-        description: 'Warnstufen und Vorstandsfreigaben bei Budgetüberschreitungen regeln.' },
+        description: 'Warnstufen und zusätzliche Freigaben bei Budgetüberschreitungen regeln.' },
+      { to: '/administration/rechnungseinstellungen', label: 'Weitere Rechnungseinstellungen', icon: 'settings', permission: 'process.thresholds.manage',
+        description: 'Jahreswechsel und Berechtigung für eigenständige Gutschriften verwalten.' },
     ],
   },
   {

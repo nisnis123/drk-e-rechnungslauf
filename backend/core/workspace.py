@@ -3,6 +3,7 @@
 Assignment is not permission to execute: detail views and commands still check
 originals, signatures, current roles and the invoice revision independently.
 """
+from core.board import board_name
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -124,8 +125,10 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
     else:
         invoices = invoices.outerjoin(paid_at, paid_at.c.invoice_id == Invoice.id).filter(
             or_(open_condition, recent_condition, block_condition, follow_up))
-    invoices = invoices.filter(
-        invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement)).options(
+    from processes.units import pending_ids, review_access
+    candidates = pending_ids(db, direct)
+    invoices = invoices.filter(or_(Invoice.id.in_(candidates),
+        invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement))).options(
         load_only(Invoice.id, Invoice.version, Invoice.return_review, Invoice.bank_review, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
                   Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date,
                   Invoice.status, Invoice.is_archived, Invoice.is_outgoing, Invoice.is_supplier_credit, Invoice.expense_reduction, Invoice.creator_id, Invoice.dispatch_data,
@@ -141,8 +144,13 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
     verified = {}
     tasks, information, portfolio, direct_debits = [], [], [], []
     for invoice, payment_time in invoices:
+        if invoice.id in candidates:
+            scope = {a.budget.org_unit_id for a in invoice.budget_allocations} or {invoice.budget.org_unit_id}
+            if not scope.intersection(finance_ids) and not review_access(db, invoice, user_id):
+                continue
         steps = sorted(invoice.workflows, key=lambda s: s.step_position)
-        step = next((s for s in steps if not s.completed), None)
+        from processes.rules import current as current_review_step
+        step = current_review_step(steps)
         issue = failed_delivery.pending(invoice)
         if issue:
             step = next((s for s in steps if s.step_id == 'SENT2CUSTOMER' and s.completed), None)
@@ -204,7 +212,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
         from core.budget_monitoring import board_task
         needs_board = board_task(db, invoice, step)
         if needs_board:
-            next_action = 'Budget gesperrt · Vorstandfreigabe erforderlich'
+            next_action = f'Budget gesperrt · Freigabe durch {board_name(db, invoice.budget)} erforderlich'
             category = 'approval'
             row.update(category=category, next_action=next_action, action_label='Ausgabe prüfen')
         if invoice.bank_review and not needs_board:
@@ -241,8 +249,13 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
         validator = ActionValidationUtils(db, user_id, invoice, step, 'treasurer' in roles, roles=roles)
         if needs_board:
             if board_task(db, invoice, step, user_id):
-                tasks.append({**row, 'category':'approval', 'next_action':'Budget gesperrt · Vorstandfreigabe erforderlich',
+                tasks.append({**row, 'category':'approval', 'next_action':f'Budget gesperrt · Freigabe durch {board_name(db, invoice.budget)} erforderlich',
                               'action_label':'Ausgabe prüfen'})
+            continue
+        from processes.rules import question
+        if question(step):
+            if user_id == invoice.creator_id:
+                tasks.append({**row, 'next_action': 'Rückfrage beantworten', 'action_label': 'Antworten'})
             continue
         if not validator.assignment_permission(direct_responsibility=True, role_ids=role_ids,
                                                direct_org_ids=direct, staffed=staffed)[0]:

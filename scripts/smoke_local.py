@@ -92,10 +92,13 @@ try:
     check('Admin user listing', request(API + '/api/v1/users/', token=tokens['admin']))
     # Other smoke tests deliberately retain archived evidence. Search for the
     # seeded fixtures instead of assuming they remain on the newest first page.
-    invoices = json.loads(check('Treasurer invoice list', request(API + '/api/v1/invoices/?search=DEMO-', token=tokens['treasurer'])))
-    samples = {x['invoice_number']: x for x in invoices['items']}
+    samples = {}
+    for number in ('DEMO-OTHER-001', 'DEMO-IN-001'):
+        invoices = json.loads(check('Treasurer invoice list ' + number,
+                                    request(API + '/api/v1/invoices/?search=' + number, token=tokens['treasurer'])))
+        samples.update({x['invoice_number']: x for x in invoices['items'] if not x.get('is_archived')})
     if not {'DEMO-OTHER-001', 'DEMO-IN-001'} <= samples.keys():
-        raise RuntimeError('Demobelege fehlen. Bitte den Standardprozess aktivieren und app.seed_local erneut ausführen.')
+        raise RuntimeError('Demobelege fehlen oder sind archiviert. Eine frische lokale Demo mit aktivem Standardprozess und app.seed_local verwenden.')
     outsider_invoice = samples['DEMO-OTHER-001']
     own_invoice = samples['DEMO-IN-001']
     check('Own invoice readable', request(API + f'/api/v1/invoices/{own_invoice["id"]}', token=tokens['member']))

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { budgetMeasure, type BudgetMonitoring } from '~/types/budgetMonitoring';
+const boardName = useBoardName();
 defineProps<{ name: string; value: BudgetMonitoring }>();
 </script>
 <template>
   <section class="budget-lock-notice" role="alert" aria-label="Budget gesperrt">
-    <AppIcon name="lock" /><div><h2>Budget gesperrt</h2><p><strong>{{ name }}</strong> · {{ budgetMeasure(value) }} Belastung</p><p>Die Sperrgrenze wurde erreicht. Weitere Ausgaben benötigen eine ausdrückliche Freigabe des Vorstands im Rechnungsprozess. Die Sperre bleibt bis zur Anpassung des Budgets oder der Budgetregeln bestehen.</p></div>
+    <AppIcon name="lock" /><div><h2>Budget gesperrt</h2><p><strong>{{ name }}</strong> · {{ budgetMeasure(value) }} Belastung</p><p>Die Sperrgrenze wurde erreicht. Weitere Ausgaben benötigen eine ausdrückliche Freigabe durch {{ boardName }} im Rechnungsprozess. Die Sperre bleibt bis zur Anpassung des Budgets oder der Budgetregeln bestehen.</p></div>
   </section>
 </template>
 <style scoped>

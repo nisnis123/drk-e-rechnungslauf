@@ -135,7 +135,11 @@ def main():
             revision, migrated = snapshot(success)
             assert revision == os.environ.get('DRK_TEST_SCHEMA', revision), revision
             assert 'waiver_request' in migrated and migrated['waiver_request'] is None
-            assert migrated == {**invoice, 'waiver_request': None}, 'Invoice changed during migration'
+            expected = {**invoice, 'waiver_request': None}
+            if revision == '0052_process_reviews' and 'process_context' not in invoice:
+                # Existing invoices must not acquire invented routing inputs.
+                expected['process_context'] = None
+            assert migrated == expected, 'Invoice changed during migration'
             print('Migrated schema and preserved invoice:', revision, flush=True)
 
         # Fail after the target migrations, before workers or public traffic may write.

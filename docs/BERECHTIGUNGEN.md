@@ -45,6 +45,8 @@ Unter **Aktuelle Zuständigkeit** zeigt die Rechnung an, wer den nächsten offen
 
 Für eine **Leitungsfreigabe in Ersatzvornahme** öffnest du die Rechnung direkt und wählst die Leitungsfreigabe. Dazu musst du in einem übergeordneten gewählten Gremium derselben Organisationslinie als verantwortlich hinterlegt sein. Das gilt bei Eingangs- und Ausgangsrechnungen. Im Verlauf steht die Person, die tatsächlich freigegeben hat. Das Vier-Augen-Prinzip gilt auch bei der Ersatzvornahme.
 
+Bei **Eingangsrechnungen** darfst du als zuständige Leitung auch dann freigeben, wenn du den Beleg selbst erfasst hast. Die Budgetfreigabe muss vorher vollständig dokumentiert sein. Hast du selbst das Budget oder auch nur einen Budgetanteil freigegeben, muss eine andere Person die Leitungsfreigabe übernehmen. Bei **Ausgangsrechnungen** darfst du die Leitungsfreigabe für eine selbst erstellte Rechnung nicht erteilen.
+
 Ist beispielsweise zwischen der Budget-OE und dem Vorstand ein weiteres gewähltes Gremium zuständig, erscheinen die Aufgabe und die Aufgabenmail nur bei diesem Gremium. Der Vorstand kann bei Bedarf eingreifen. Fehlen im zuständigen Gremium aktive Verantwortliche, erhält das nächste besetzte gewählte Gremium die Aufgabe.
 
 Die Rollen stammen je nach Anmeldedienst aus den Clientrollen in [Keycloak](KEYCLOAK.md) oder den Zuordnungen zu [SCIM-Gruppen](SCIM.md). Prüfe bei fehlenden Rechten sowohl die Rollen als auch die Mitgliedschaft in der zuständigen Organisationseinheit.

@@ -1,4 +1,5 @@
 export interface AccessSummary {
+  board_name?: string;
   roles: string[];
   permissions: string[];
   finance_org_ids: number[];

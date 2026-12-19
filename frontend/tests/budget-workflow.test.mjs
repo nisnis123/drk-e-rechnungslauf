@@ -8,9 +8,9 @@ const native = [
 ];
 const control = { rows:[{required:true}],history:[],rejection:null };
 test('the visible board step precedes payment and preserves signed command positions',()=>{
-  const result=projectBudgetWorkflow(native,control);
+  const result=projectBudgetWorkflow(native,control,'Ausschuss');
   assert.deepEqual(result.map(s=>s.step_id),['BUDGET_APPROVAL','BUDGET_LIMIT_APPROVAL','MARK_AS_PAID']);
-  assert.equal(result.find(s=>!s.completed).responsible,'Vorstand');
+  assert.equal(result.find(s=>!s.completed).responsible,'Ausschuss');
   assert.equal(result[2],native[1]);
   assert.equal(native[1].step_position,2);
   assert.equal(native.length,2);
@@ -26,4 +26,13 @@ test('the recorded board decision stays visible after payment and on rejection',
     {rows:[],history:[],rejection:evidence});
   assert.equal(rejected.filter(s=>s.rejected).length,1);
   assert.equal(rejected.some(s=>s.step_id==='DECLINED'),false);
+});
+
+test('historical reviews use the executable order and preserve their signed position',()=>{
+  const reminder={step_id:'REMINDER_1_SENT',step_position:2,execution_order:3,completed:false};
+  const review={step_id:'REVIEW_0123456789abcdef',step_position:3,execution_order:2,completed:false};
+  const projected=projectBudgetWorkflow([reminder,review]);
+  assert.equal(projected[0],review);
+  assert.equal(projected[0].step_position,3);
+  assert.equal(projected[1],reminder);
 });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { budgetEuro, type BudgetMonitoring } from '~/types/budgetMonitoring';
+const boardName = useBoardName();
 const props = defineProps<{ budgetId: number | null; amount: string | number; invoiceId?: string | null; currency?: string }>();
 const api = useApi(), value = ref<BudgetMonitoring | null>(null), error = ref('');
 let sequence = 0, timer: ReturnType<typeof setTimeout>;
@@ -18,7 +19,7 @@ onBeforeUnmount(() => { clearTimeout(timer); sequence++; });
 <template>
   <div v-if="value || error" class="impact-preview" :class="{ locked: value?.locked }" aria-live="polite">
     <p v-if="error">{{ error }}</p>
-    <template v-if="value"><BudgetMonitoringBadge :value="value" /><p>{{ budgetEuro(value.used_amount) }} Belastung nach Erfassung<template v-if="value.zero_plan"> · absolute Sperrgrenze {{ budgetEuro(value.limit_eur) }}</template>.</p><p v-if="value.locked"><strong>Vorstandfreigabe erforderlich.</strong> Die Rechnung kann erfasst werden. Bei Eintritt der Sperre werden Budgetverantwortung und Vorstand informiert.</p><p v-if="!value.enabled">Von der Ampelüberwachung ausgenommen. Die üblichen Freigaben gelten weiterhin.</p></template>
+    <template v-if="value"><BudgetMonitoringBadge :value="value" /><p>{{ budgetEuro(value.used_amount) }} Belastung nach Erfassung<template v-if="value.zero_plan"> · absolute Sperrgrenze {{ budgetEuro(value.limit_eur) }}</template>.</p><p v-if="value.locked"><strong>Freigabe durch {{ boardName }} erforderlich.</strong> Die Rechnung kann erfasst werden. Bei Eintritt der Sperre werden Budgetverantwortung und {{ boardName }} informiert.</p><p v-if="!value.enabled">Von der Ampelüberwachung ausgenommen. Die üblichen Freigaben gelten weiterhin.</p></template>
   </div>
 </template>
 <style scoped>

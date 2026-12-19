@@ -46,6 +46,13 @@ class ActionCommentRequest(BaseModel):
         return value.strip() or None
 
 
+class ReviewMessage(ActionCommentRequest):
+    kind: Literal['ask', 'reply', 'withdraw']
+    expected_invoice_version: int = Field(ge=1)
+    expected_step_position: int = Field(ge=1)
+    expected_step_id: str = Field(max_length=50)
+
+
 class PaymentRequest(ActionCommentRequest):
     payment_date: date | None = None
     discount_index: int | None = Field(None, strict=True, ge=0, lt=400)
@@ -58,6 +65,7 @@ class PaymentRequest(ActionCommentRequest):
 
 
 class ExecuteStepRequest(PaymentRequest):
+    review_items: list[str] = Field(default_factory=list, max_length=8)
     model_config = ConfigDict(extra='forbid')
     expected_invoice_version: int = Field(ge=1)
     expected_step_id: str = Field(min_length=1, max_length=50)
@@ -145,6 +153,12 @@ class WorkflowComment(BaseModel):
 
 
 class WorkflowOut(WorkflowBase):
+    temporary_review_access: bool = False
+    execution_order: int | None = None
+    review_checklist: list[str] = Field(default_factory=list)
+    review_comment_required: bool = False
+    review_clarification: bool = False
+    review_exchange: list[dict] = Field(default_factory=list)
     statement_closure: bool = False
     comments: list[WorkflowComment] = Field(default_factory=list)
     completed: bool = Field(..., description="Ob der Schritt abgeschlossen ist")
@@ -188,6 +202,7 @@ class PaymentMethodChange(BaseModel):
 
 
 class AllowedActions(BaseModel):
+    review_message: Literal['ask', 'reply', 'withdraw'] | None = None
     # A temporary hold differs from not being assigned the reminder step.
     reminder_wait: Literal['delivery', 'outbox', 'hold'] | None = None
     reminder_available_from: date | None = None

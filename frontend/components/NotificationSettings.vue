@@ -4,7 +4,7 @@
     <p v-if="admin">Legen Sie für jede interne Mail-Art das Intervall fest. Persönliche Abweichungen sind nur bei freigegebenen Informationen möglich. Wichtige Informationen können Nutzer zeitlich anpassen, aber nicht abschalten.</p>
     <p v-else>Für freigegebene Informationen können Sie das Intervall selbst wählen. Ohne eigene Auswahl gilt die Vorgabe der Administration. Wichtige Informationen können Sie nicht abschalten.</p>
     <p class="subtle">Die Kasse erhält offene Aufgaben, Erinnerungen, Versandinformationen und angekündigte Lastschriften gesammelt um 17:00 Uhr deutscher Zeit. Die Übersicht enthält direkte Links zu den Vorgängen. Rechnungen und Zahlungserinnerungen an Kunden werden weiterhin direkt versandt.</p>
-    <p class="subtle">Für die übrigen täglichen und wöchentlichen Mails gilt 16:00 Uhr Serverzeit. Wöchentliche Mails kommen samstags. Posteingangserinnerungen gehen bei diesen Intervallen um 10:00 Uhr an das Sekretariat und um 16:00 Uhr an den Vorstand. Wer beide Funktionen hat, erhält diese Übersicht einmal um 10:00 Uhr.</p>
+    <p class="subtle">Für die übrigen täglichen und wöchentlichen Mails gilt 16:00 Uhr Serverzeit. Wöchentliche Mails kommen samstags. Posteingangserinnerungen gehen bei diesen Intervallen um 10:00 Uhr an das Sekretariat und um 16:00 Uhr an {{ boardName }}. Wer beide Funktionen hat, erhält diese Übersicht einmal um 10:00 Uhr.</p>
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="!state && busy" role="status">Einstellungen werden geladen …</p>
@@ -33,6 +33,7 @@
   </section>
 </template>
 <script setup lang="ts">
+const boardName = useBoardName();
 const props = withDefaults(defineProps<{ admin?: boolean }>(), { admin: false });
 interface MailType { kind: string; label: string; description: string; personal: boolean; important: boolean; fixed_interval: boolean; treasury_daily?: boolean; interval: string; user_overridable: boolean; override: string | null }
 interface Settings { revision: number; policy_revision?: number; intervals: Record<string, string>; types: MailType[] }

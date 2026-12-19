@@ -3,7 +3,7 @@ export interface Choice<Id extends string | number = number> { id: Id; name: str
 const props = withDefaults(defineProps<{
   modelValue: Id | null; label: string; endpoint?: string; options?: Choice<Id>[];
   query?: Record<string, unknown>; resolveUrl?: string; required?: boolean; disabled?: boolean;
-  placeholder?: string; kind?: 'user' | 'budget';
+  firstOnEnter?: boolean; clearOnSelect?: boolean; placeholder?: string; kind?: 'user' | 'budget' | 'unit';
 }>(), { endpoint: undefined, options: undefined, query: undefined, resolveUrl: undefined, kind: undefined, required: false, placeholder: 'Tippen, um zu suchen …' });
 const emit = defineEmits<{ 'update:modelValue': [Id | null]; select: [Choice<Id>] }>();
 const id = useId(), input = ref<HTMLInputElement | null>(null), root = ref<HTMLElement | null>(null);
@@ -23,17 +23,27 @@ const items = computed(() => {
   if (!localItems.value) return remoteItems.value;
   if (props.modelValue != null || !text.value.trim()) return localItems.value;
   const words = text.value.trim().toLocaleLowerCase('de').split(/\s+/);
-  return localItems.value.filter(item => {
-    const description = [item.name, item.subtitle, item.organization].join(' ').toLocaleLowerCase('de');
+  const matches = localItems.value.filter(item => {
+    const description = [item.name, props.kind === 'unit' ? '' : item.subtitle, item.organization].join(' ').toLocaleLowerCase('de');
     return words.every(word => {
-      if (/^[b#]\d+$/.test(word)) return Number(word.slice(1)) === item.id;
+      if (/^#\d+$/.test(word) || (props.kind !== 'unit' && /^b\d+$/.test(word))) return Number(word.slice(1)) === item.id;
       return description.includes(word) || String(item.id) === word;
     });
   });
+  if (props.kind !== 'unit') return matches;
+  // A name match takes precedence over children that only match through their path.
+  const query = words.join(' ');
+  const rank = (item: Choice<Id>) => {
+    const name = item.name.toLocaleLowerCase('de');
+    return name === query ? 0 : name.startsWith(query) ? 1 : words.some(word => name.includes(word)) ? 2 : 3;
+  };
+  return matches.sort((a, b) => rank(a) - rank(b));
 });
 let sequence = 0, timer: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined;
 const chosen = shallowRef<Choice<Id> | null>(null);
-const budgetDetails = computed(() => props.kind === 'budget' ? chosen.value?.subtitle || '' : '');
+const choiceDetails = computed(() => props.kind === 'budget' || props.kind === 'unit' ? chosen.value?.subtitle || '' : '');
+const highlighted = computed(() => active.value < 0 && props.kind === 'unit' && props.firstOnEnter
+  && props.modelValue == null && items.value.length ? 0 : active.value);
 function cancel() { clearTimeout(timer); controller?.abort(); sequence++; }
 async function load() {
   if (props.options || !props.endpoint) return;
@@ -60,10 +70,11 @@ function choose(item: Choice<Id>) {
   if (props.disabled || input.value?.matches(':disabled')) return;
   cancel(); busy.value = false; chosen.value = item; text.value = labelFor(item);
   emit('update:modelValue', item.id); emit('select', item); open.value = false;
+  if (props.clearOnSelect) { text.value = ''; chosen.value = null; active.value = -1; }
 }
 function focus() {
   open.value = true; active.value = -1;
-  if (props.kind === 'budget' && props.modelValue != null) input.value?.select();
+  if ((props.kind === 'budget' || props.kind === 'unit') && props.modelValue != null) input.value?.select();
   if (!busy.value) void load();
 }
 function blur(event: FocusEvent) { if (!root.value?.contains(event.relatedTarget as Node)) open.value = false; }
@@ -72,12 +83,13 @@ function key(event: KeyboardEvent) {
   if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
     event.preventDefault(); if (!open.value) focus();
     if (!items.value.length || busy.value) return;
-    active.value = Math.max(0, Math.min(items.value.length - 1, active.value + (event.key === 'ArrowDown' ? 1 : -1)));
+    active.value = Math.max(0, Math.min(items.value.length - 1, highlighted.value + (event.key === 'ArrowDown' ? 1 : -1)));
     void nextTick(() => list.value?.children[active.value]?.scrollIntoView({ block: 'nearest' }));
   }
   if (event.key === 'Enter' && open.value) {
     event.preventDefault();
-    const item = items.value[active.value];
+    if (props.kind === 'unit' && props.modelValue != null && active.value < 0) { open.value = false; return; }
+    const item = items.value[props.firstOnEnter && active.value < 0 ? 0 : active.value];
     if (item && !busy.value) choose(item);
   }
 }
@@ -111,13 +123,13 @@ onBeforeUnmount(cancel);
         :id="id" ref="input" v-model="text" role="combobox" autocomplete="off" :placeholder="placeholder"
         maxlength="100" :disabled="disabled" :required="required" :aria-expanded="open" aria-autocomplete="list"
         :aria-controls="open ? id + '-list' : undefined"
-        :aria-activedescendant="open && active >= 0 ? id + '-option-' + active : undefined"
+        :aria-activedescendant="open && highlighted >= 0 ? id + '-option-' + highlighted : undefined"
         :aria-describedby="id + '-status'" @input="search" @focus="focus" @click="!open && focus()" @keydown="key">
       <button v-if="text" type="button" :disabled="disabled" :aria-label="label + ' leeren'" @click="clear">
         <AppIcon name="close" />
       </button>
       <ul v-if="open" :id="id + '-list'" ref="list" role="listbox" :aria-busy="busy" :aria-label="label" class="suggestions">
-        <li v-for="(item, index) in items" :id="id + '-option-' + index" :key="item.id" role="option" :aria-selected="index === active" @mousedown.prevent @click="choose(item)">
+        <li v-for="(item, index) in items" :id="id + '-option-' + index" :key="item.id" role="option" :aria-selected="index === highlighted" @mousedown.prevent @click="choose(item)">
           <slot name="option" :item="item"><span>{{ item.name }}</span></slot>
           <small v-if="item.subtitle">{{ item.subtitle }}</small>
           <small v-else-if="item.budget_id">Budget B{{ item.budget_id }}</small>
@@ -125,7 +137,7 @@ onBeforeUnmount(cancel);
         <li v-if="!items.length" role="presentation" class="empty">{{ busy ? 'Vorschläge werden geladen …' : error || 'Keine Treffer. Suchbegriff ändern.' }}</li>
       </ul>
     </div>
-    <small :id="id + '-status'" role="status" class="subtle">{{ error || (open ? 'Mit Pfeiltasten und Enter auswählen.' : budgetDetails) }}</small>
+    <small :id="id + '-status'" role="status" class="subtle">{{ error || (open ? 'Mit Pfeiltasten und Enter auswählen.' : choiceDetails) }}</small>
   </div>
 </template>
 <style scoped>

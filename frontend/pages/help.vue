@@ -19,6 +19,7 @@
   </div>
 </template>
 <script setup lang="ts">
+const boardName = useBoardName();
 definePageMeta({ middleware: ['auth'] });
 const { appVersion, appSourceUrl } = useRuntimeConfig().public;
 const sections = [
@@ -36,7 +37,7 @@ const sections = [
     { question: 'Wie planen wir den Haushalt gemeinsam?', answer: 'Wählen Sie in der Budgetverwaltung das Geschäftsjahr und öffnen Sie die Sammelbearbeitung. Übernehmen Sie die Vorjahreswerte oder legen Sie Budgets an. Mit Tab wechseln Sie das Feld. Mit den Pfeiltasten ↑ und ↓ bleiben Sie in derselben Spalte. In Eingabefeldern führt auch Enter zur nächsten Zeile. Die Summen oben berücksichtigen alle verbleibenden Budgets.' },
     { question: 'Wann wird die Planung wirksam?', answer: 'Änderungen bleiben zunächst in diesem Browser. „Zurücksetzen“ lädt den Serverstand. „Entwurf speichern“ sichert den gemeinsamen Entwurf für die Kasse. Erst „Speichern & freigeben“ setzt die Änderungen einschließlich Löschungen und Archivierungen um und benachrichtigt die Verantwortlichen für neue und geänderte Budgets.' },
     { question: 'Was passiert mit offenen Rechnungen am Jahreswechsel?', answer: 'Neue Rechnungen benötigen ein Budget des laufenden Jahres. Bei bereits laufenden Rechnungen darf die Kasse eine im Vorjahr erfolgte Zahlung mit ihrem tatsächlichen Datum bestätigen. Bei Zahlung im neuen Jahr erhält das entsprechende Budget die Belastung oder Einnahme. Fehlt es, wird es mit 0 € Planwert als „Aus Vorjahr“ angelegt. Bis zur Freigabe sind darauf keine neuen Vorgänge möglich.' },
-    { question: 'Wie funktioniert die vorläufige Haushaltsführung?', answer: 'Admin oder Kasse können die Automatik vor dem Jahreswechsel unter Administration → Prozesse & Freigaben → Rechnungsprozesse einschalten. Eine neue Signatur ist nicht erforderlich. Vorläufige Budgets erlauben bereits Ausgangs- und Eingangsrechnungen. Jede so erfasste Eingangsrechnung braucht eine zusätzliche Vorstandsfreigabe, auch wenn der Haushalt inzwischen freigegeben wurde.' },
+    { question: 'Wie funktioniert die vorläufige Haushaltsführung?', answer: 'Admin oder Kasse können die Automatik vor dem Jahreswechsel unter Administration → Prozesse & Freigaben → Weitere Rechnungseinstellungen einschalten. Eine neue Signatur ist nicht erforderlich. Vorläufige Budgets erlauben bereits Ausgangs- und Eingangsrechnungen. Jede so erfasste Eingangsrechnung braucht eine zusätzliche Freigabe durch ' + boardName.value + ', auch wenn der Haushalt inzwischen freigegeben wurde.' },
   ] },
   { title: 'Rechnungsprozesse und Signaturen', items: [
     { question: 'Wie ändere ich den Rechnungsprozess?', answer: 'Unter Administration → Prozesse & Freigaben → Rechnungsprozesse legen Admins einen Entwurf an. Die neun Rechnungsfälle zeigen ihre Prüfschritte als Ablauf. Beschreibungen und Rollen lassen sich bearbeiten, zusätzliche Prüfungen einfügen und verschieben. Verbindliche Freigaben, Versand und Zahlung bleiben geschützt.' },

@@ -223,7 +223,7 @@ def read_document(
 ):
     _, claims, actor = locked_financial_context(db, request, "invoice.write")
     invoice = validate_invoice_access(
-        db, invoice_id, actor, bool(roles_for(claims) & FINANCE_ROLES)
+        db, invoice_id, actor, bool(roles_for(claims) & FINANCE_ROLES), review_read=True
     )
     if not invoice.is_outgoing:
         raise HTTPException(422, "Dies ist keine Ausgangsrechnung.")
@@ -343,7 +343,8 @@ def persist_document(value, request, db, invoice_id, result, xml, pdf, report):
             for item in record.items:
                 db.add(InvoiceItem(invoice_id=invoice.id, **item.model_dump()))
             distribution.replace(db, invoice, record.budget_distribution, actor, global_finance, previous=old_totals)
-            if invoice.status == InvoiceStatus.OUT_DRAFT_CREATED:
+            resubmitting = invoice.status == InvoiceStatus.OUT_DRAFT_CREATED
+            if resubmitting:
                 invoice.status = InvoiceStatus.PENDING
             if old_budget != invoice.budget_id or old_amount != invoice.amount or old_currency != invoice.currency or old_distribution != invoice.budget_distribution:
                 db.query(Workflows).filter_by(invoice_id=invoice.id).delete(
@@ -353,7 +354,12 @@ def persist_document(value, request, db, invoice_id, result, xml, pdf, report):
                 # Editing someone else's invoice must not turn it into the
                 # treasurer's own, approval-exempt invoice.
                 Workflow(invoice, db).init(treasury_creator=invoice.creator_id == actor and "treasurer" in roles_for(claims))
-            if invoice.process_branch == "OUTGOING_HIGH":
+            elif resubmitting:
+                # Returning to draft discarded pending notices. Only a rebuilt
+                # workflow queues its initial information steps in init().
+                from processes.units import notify_units
+                notify_units(db, invoice)
+            if db.query(Workflows).filter_by(invoice_id=invoice.id, step_id='LEAD_APPROVAL', completed=False).first():
                 from workflows.notifications import notify_leadership
                 notify_leadership(db, invoice, approval=True, actor_id=actor)
             record_invoice_change(db, invoice, actor, "invoice.regenerated")

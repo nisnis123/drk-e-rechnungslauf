@@ -185,7 +185,7 @@ def persist_checked(value, request, db, data, filename, invoice_id, checked):
                 raise HTTPException(409, "Das Original wurde inzwischen geändert. Bitte neu laden.")
             if not can_access_budget(db, record.budget_id, actor, global_finance):
                 raise HTTPException(403, "Kein Zugriff auf das gewählte Budget.")
-            old_budget, old_amount = invoice.budget_id, invoice.amount
+            old_budget, old_amount, old_currency = invoice.budget_id, invoice.amount, invoice.currency
             old_totals, old_distribution = distribution.amounts(invoice), invoice.budget_distribution
             budgets = lock_budgets(db, old_budget, record.budget_id, *old_totals, *distribution.target_budget_ids(record.budget_distribution))
             target = next((b for b in budgets if b.id == record.budget_id), None)
@@ -206,7 +206,8 @@ def persist_checked(value, request, db, data, filename, invoice_id, checked):
             for item in record.items or []:
                 db.add(InvoiceItem(invoice_id=invoice.id, **item.model_dump()))
             distribution.replace(db, invoice, record.budget_distribution, actor, global_finance, previous=old_totals)
-            if old_budget != invoice.budget_id or old_amount != invoice.amount or old_distribution != invoice.budget_distribution:
+            if (old_budget != invoice.budget_id or old_amount != invoice.amount or old_currency != invoice.currency
+                    or old_distribution != invoice.budget_distribution):
                 db.query(Workflows).filter_by(invoice_id=invoice.id).delete(synchronize_session=False)
                 db.flush()
                 Workflow(invoice, db).init()

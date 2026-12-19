@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from smoke_outgoing import API, call, check_smoke_environment, invoice_data
+from smoke_outgoing import API, call, check_smoke_environment, demo_budget, invoice_data
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,7 +50,7 @@ def main():
                              headers={"Content-Type": "application/x-www-form-urlencoded"}), timeout=30) as response:
             tokens[user] = json.load(response)["access_token"]
     member, treasurer = tokens["member"], tokens["treasurer"]
-    budget = next(x for x in call("/budgets/", member)["items"] if x["name"] == "Testbudget Test-Bereitschaft 2026")
+    budget = demo_budget(member)
     before = Decimal(str(budget["remaining_amount"]))
     created_ids = []
     try:

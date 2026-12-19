@@ -7,12 +7,13 @@ from core.access import roles_for
 from core.browser_sessions import cookie_options, login_cookie_name
 from core.provisioning import security_event
 from core.self_billing import SelfBillingMode, mode as self_billing_mode
-from models.process import ProcessVersion
+from models.process import ProcessVersion, ProcessRoleBinding
 from models.user import User
 from processes import reauth, store
-from processes.contract import Document, POLICY, RELATIONS, Strict, document_policy
+from processes.contract import Document, FlexibleDocument, POLICY, RELATIONS, Strict, document_policy
 from processes.access import editor, require_edit_scope, thresholds_only
 from processes.fields import OPTIONAL_FIELDS, FIXED_FIELDS
+from processes.preview import Preview, simulate
 
 router = APIRouter(prefix='/admin/processes', tags=['Prozessverwaltung'])
 
@@ -23,6 +24,7 @@ class Revision(Strict):
 
 class NewDraft(Revision):
     fresh_standard: bool = False
+    source_version_id: str | None = None
 
 
 class SelfBillingSetting(Revision):
@@ -54,7 +56,7 @@ def update_self_billing(value: SelfBillingSetting, context=Depends(editor)):
 
 
 class Edit(Revision):
-    document: Document
+    document: FlexibleDocument | Document
 
 
 class Signature(Revision):
@@ -105,10 +107,24 @@ def read(request: Request, context=Depends(editor)):
                      'signed_at': v.attestation.get('signed_at') if v.attestation else None} for v in history],
         'roles': store.catalog(db), 'relations': RELATIONS, 'policy': document_policy(active.document) if active_valid else POLICY,
         'can_edit_process': 'admin' in roles_for(claims),
-        'can_edit_thresholds': bool(active_valid and active.document.get('policy_version') == 3
+        'can_edit_thresholds': bool(active_valid and active.document.get('policy_version') in {3, 4}
                                     and (not draft or thresholds_only(draft.document, active))),
         'incoming_fields': OPTIONAL_FIELDS, 'fixed_incoming_fields': FIXED_FIELDS,
         'current_user_id': claims['_user_id'], 'reauthenticated': ready}
+    from processes.preview import choices
+    result.update(choices(db))
+    from models.workflows import Workflows
+    from models.invoice import Invoice, InvoiceStatus
+    from sqlalchemy.orm import aliased
+    reminder = aliased(Workflows)
+    result['late_reviews'] = [r[0] for r in db.query(Invoice.id).join(Workflows, Workflows.invoice_id == Invoice.id)
+        .join(reminder, reminder.invoice_id == Invoice.id).filter(
+            Workflows.step_id.startswith('REVIEW_'), Workflows.completed.is_(False),
+            reminder.step_id == 'REMINDER_1_SENT', reminder.step_position < Workflows.step_position,
+            Invoice.is_archived.is_(False), Invoice.status.notin_([InvoiceStatus.PAID, InvoiceStatus.REJECTED,
+                InvoiceStatus.ARCHIVED, InvoiceStatus.OUT_PROCESS_CLOSED])).distinct().limit(100)]
+    result['can_delete_draft'] = bool(draft and (result['can_edit_process'] or (
+        result['can_edit_thresholds'] and draft.editor_id == claims['_user_id'])))
     from processes.legacy import summary
     result['legacy'] = summary(db, active.document if active_valid else None)
     db.commit()
@@ -134,7 +150,16 @@ def create(value: NewDraft, context=Depends(editor)):
         raise HTTPException(409, 'Die Prozessverwaltung wurde geändert. Bitte neu laden.')
     active = db.get(ProcessVersion, current.active_id) if current.active_id else None
     require_edit_scope(db, claims, {} if value.fresh_standard or not active else active.document)
+    source = None
+    if value.source_version_id is not None:
+        if value.fresh_standard or 'admin' not in roles_for(claims):
+            raise HTTPException(403, 'Nur die Administration kann eine signierte Vorlage wählen.')
+        source = store.require_verified(db, db.get(ProcessVersion, value.source_version_id))
+        if source.document.get('policy_version') not in {3, 4}:
+            raise HTTPException(422, 'Diese historische Fassung benötigt einen neuen Standard.')
     version = store.create_draft(db, claims['_user_id'], fresh_standard=value.fresh_standard)
+    if source:
+        store.save_draft(db, version, source.document, claims['_user_id'])
     if value.fresh_standard and current.active_id:
         active = db.get(ProcessVersion, current.active_id)
         document = {**version.document, 'incoming_required_fields':active.document.get('incoming_required_fields', [])}
@@ -145,6 +170,35 @@ def create(value: NewDraft, context=Depends(editor)):
                    details={'number': version.number})
     db.commit()
     return public(db, version)
+
+
+@router.delete('/draft/{version_id}')
+def discard(version_id: str, revision: int, confirm: bool, context=Depends(editor)):
+    db, _, claims = context
+    if not confirm:
+        raise HTTPException(422, 'Bitte das Löschen des gemeinsamen Entwurfs bestätigen.')
+    version = store.draft(db, version_id, revision)
+    require_edit_scope(db, claims, version.document)
+    if 'admin' not in roles_for(claims) and version.editor_id != claims['_user_id']:
+        raise HTTPException(403, 'Kassiere dürfen nur eigene Wertgrenzenentwürfe löschen.')
+    current = store.head(db)
+    if current.active_id == version.id or version.signature or version.attestation:
+        raise HTTPException(409, 'Signierte Fassungen bleiben erhalten.')
+    security_event(db, 'process.draft_deleted', actor_id=claims['_user_id'], target_id=version.id,
+                   details={'revision': revision, 'number': version.number, 'document_sha256': store.digest(version.document)})
+    current.draft_id = None
+    current.revision += 1
+    db.flush()
+    db.query(ProcessRoleBinding).filter_by(version_id=version.id).delete()
+    db.delete(version)
+    db.commit()
+    return {'deleted': True}
+
+
+@router.post('/preview')
+def preview(value: Preview, context=Depends(editor)):
+    db, _, claims = context
+    return simulate(db, value)
 
 
 @router.post('/draft/{version_id}/standard')
@@ -215,7 +269,7 @@ def sign(version_id: str, value: Signature, request: Request, response: Response
         raise HTTPException(422, 'Bitte die geprüfte Prozessversion ausdrücklich zur Verwendung freigeben.')
     version = store.draft(db, version_id, value.revision, actor_id=claims['_user_id'])
     require_edit_scope(db, claims, version.document)
-    if version.document.get('policy_version', 1) != POLICY['version']:
+    if version.document.get('policy_version', 1) not in {3, 4}:
         raise HTTPException(409, 'Bitte zuerst den neuen Standardprozess vorbereiten und zusätzliche Prüfungen übernehmen.')
     attempt, identity = reauth.verified_attempt(db, config, version, claims, request)
     store.activate(db, version, identity, attempt.proof['auth_time'])

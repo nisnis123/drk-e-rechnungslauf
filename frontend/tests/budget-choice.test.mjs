@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { computed, effectScope, reactive, ref, shallowRef, watch, watchEffect, nextTick } from 'vue';
+import { orgUnitChoices } from '../utils/organizationTree.ts';
 
 test('changing a budget refreshes its lock badge without a setup context and ignores stale responses', async () => {
   const { descriptor } = parse(readFileSync(new URL('../components/BudgetChoice.vue', import.meta.url), 'utf8'));
@@ -17,8 +18,8 @@ test('changing a budget refreshes its lock badge without a setup context and ign
     calls.push(path);
     return path.endsWith('/1') ? new Promise(resolve => { resolveFirst = resolve; }) : { monitoring: locked };
   } };
-  new Function('require', 'exports', 'ref', 'watch', 'useApi', compiled)(
-    require, module.exports, ref, watch, () => { assert.ok(setup, 'Nuxt context is only available during setup'); return api; });
+  new Function('require', 'exports', 'ref', 'watch', 'useBoardName', 'useApi', compiled)(
+    require, module.exports, ref, watch, () => ref('Ausschuss'), () => { assert.ok(setup, 'Nuxt context is only available during setup'); return api; });
   const scope = effectScope(), props = reactive({ modelValue: 1 });
   try {
     const component = scope.run(() => module.exports.default.setup(props, { expose() {}, emit() {} }));
@@ -68,13 +69,51 @@ test('retention keeps the year and journal status visible after choosing or reso
   });
   await nextTick();
   assert.equal(vm.text.value, 'Funk');
-  assert.equal(vm.budgetDetails.value, budget.subtitle);
+  assert.equal(vm.choiceDetails.value, budget.subtitle);
   vm.clear();
   await nextTick();
-  assert.equal(vm.budgetDetails.value, '');
+  assert.equal(vm.choiceDetails.value, '');
   vm.choose(budget);
   assert.equal(vm.text.value, 'Funk');
-  assert.equal(vm.budgetDetails.value, budget.subtitle);
+  assert.equal(vm.choiceDetails.value, budget.subtitle);
+});
+
+test('unit choices show the visible chain, distinguish namesakes and prefer a name over an ancestor on Enter', async t => {
+  const options = orgUnitChoices([{ id: 1, name: 'Ausschuss', children: [
+    { id: 2, name: 'Jugend', children: [{ id: 3, name: 'Ausbildung', children: [] }] },
+    { id: 4, name: 'Bereitschaft', children: [{ id: 5, name: 'Ausbildung', children: [] }] },
+  ] }]);
+  const props = reactive({ modelValue: 5, options, kind: 'unit', firstOnEnter: true });
+  const vm = await mount(t, 'AutocompleteChoice', props);
+  const key = value => vm.key({ key: value, preventDefault() {}, stopPropagation() {} });
+  async function type(value) { vm.text.value = value; vm.search(); await nextTick(); }
+  assert.equal(vm.text.value, 'Ausbildung');
+  assert.equal(vm.choiceDetails.value, 'Übergeordnet: Ausschuss › Bereitschaft');
+  vm.focus();
+  key('Enter');
+  assert.equal(props.modelValue, 5);
+  await type('jugend');
+  assert.equal(props.modelValue, null);
+  assert.deepEqual(vm.items.value.map(x => x.id), [2,3]);
+  key('Enter');
+  assert.equal(props.modelValue, 2);
+  await type('ausb jug');
+  assert.deepEqual(vm.items.value.map(x => x.id), [3]);
+  key('Enter');
+  assert.equal(props.modelValue, 3);
+  assert.equal(vm.choiceDetails.value, 'Übergeordnet: Ausschuss › Jugend');
+  await type('ausb');
+  key('ArrowDown');
+  key('Enter');
+  assert.equal(props.modelValue, 5);
+  await type('#1');
+  key('Enter');
+  assert.equal(vm.choiceDetails.value, 'Oberste sichtbare Ebene');
+  vm.clear();
+  assert.equal(vm.choiceDetails.value, '');
+  await type('Unbekannt');
+  key('Enter');
+  assert.equal(props.modelValue, null);
 });
 
 test('authorized targets are searchable by name, unit and exact budget number, including beyond 100', async t => {

@@ -11,6 +11,11 @@ export interface WorkflowComment {
 }
 
 export interface WorkflowStep {
+  execution_order?: number;
+  temporary_review_access?: boolean;
+  review_checklist?: string[];
+  review_comment_required?: boolean;
+  review_exchange?: { kind: 'ask'|'reply'|'withdraw'; text: string; actor: number; at: string }[];
   statement_closure?: boolean;
   comments?: WorkflowComment[];
   invoice_version: number;
@@ -52,6 +57,7 @@ export interface PaymentDiscount {
 }
 
 export interface ActionRequiredResponse {
+  review_message?: 'ask' | 'reply' | 'withdraw' | null;
   reminder_wait?: 'delivery' | 'outbox' | 'hold' | null;
   reminder_available_from?: string | null;
   payment_method_target?: 'transfer' | 'direct_debit' | null;
@@ -101,6 +107,7 @@ export function describeNextStep(workflows: WorkflowStep[], actionRequiredRespon
   }
 
   return {
+    reviewMessage: actionRequiredResponse.review_message,
     reminderWait: actionRequiredResponse.reminder_wait ?? null,
     reminderAvailableFrom: actionRequiredResponse.reminder_available_from ?? null,
     canExecute: actionRequiredResponse.action && !allCompleted, // Use API response
@@ -145,11 +152,12 @@ export const useWorkflowService = () => {
   };
 
   // Execute next step in workflow
-  const executeNextStep = async (invoiceId: string, step: WorkflowStep | undefined, comment = '', paymentDate?: string, discountIndex?: number): Promise<WorkflowStep> => {
+  const executeNextStep = async (invoiceId: string, step: WorkflowStep | undefined, comment = '', paymentDate?: string, discountIndex?: number, reviewItems?: string[]): Promise<WorkflowStep> => {
     if (!step) throw new Error('Bitte die Rechnung neu laden. Es ist kein offener Schritt bekannt.');
     return await api.post<WorkflowStep>(`/api/v1/workflows/invoice/${invoiceId}/execute`, {
       expected_invoice_version: step.invoice_version,
       expected_step_id: step.step_id,
+      ...(reviewItems?.length ? { review_items: reviewItems } : {}),
       expected_step_position: step.step_position,
       ...(paymentDate ? { payment_date: paymentDate } : {}),
       ...(discountIndex != null ? { discount_index: discountIndex } : {}),

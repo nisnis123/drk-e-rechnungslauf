@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flattenOrgTree, visibleOrgTree } from '../utils/organizationTree.ts';
+import { flattenOrgTree, orgUnitChoices, visibleOrgTree } from '../utils/organizationTree.ts';
 
 const unit = (id, name, children = [], extra = {}) => ({ id, name, children, parent_id: null,
   full_path: name, created_at: '', updated_at: '', ...extra });
@@ -52,4 +52,18 @@ test('search reaches descendants beyond a former 20-entry page boundary', () => 
   const large = [unit(100, 'Ortsverein', Array.from({ length: 35 }, (_, i) => unit(i + 1, `Gruppe ${i + 1}`)))];
   assert.equal(flattenOrgTree(visibleOrgTree(large)).length, 36);
   assert.deepEqual(ids(visibleOrgTree(large, 'Gruppe 35')), [100, 35]);
+});
+
+test('budget choices include active units beyond 100 and only use visible ancestors for context', () => {
+  const root = unit(1, 'Verband', [
+    ...Array.from({ length: 125 }, (_, i) => unit(i + 2, 'Gruppe ' + i)),
+    unit(201, 'Ehemaliger Bereich', [unit(202, 'Aktive Gruppe')], { is_archived: true }),
+  ], { full_path: 'Nicht sichtbar > Verband' });
+  const rows = orgUnitChoices([root]);
+  assert.equal(rows.length, 127);
+  assert.equal(rows[0].subtitle, 'Oberste sichtbare Ebene');
+  assert.equal(rows[125].subtitle, 'Übergeordnet: Verband');
+  assert.equal(rows.at(-1).subtitle, 'Übergeordnet: Verband › Ehemaliger Bereich (archiviert)');
+  assert.equal(rows.some(row => row.id === 201), false);
+  assert.doesNotMatch(JSON.stringify(rows), /Nicht sichtbar/);
 });

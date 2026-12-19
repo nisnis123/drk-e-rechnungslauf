@@ -3,6 +3,7 @@
 The singleton schedule row serializes workers. It never performs external mail
 delivery; the existing outbox handles confirmed and ambiguous delivery separately.
 """
+from core.board import board_name
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -48,7 +49,8 @@ def queue_completion(db, invoice, action, *, actor_id=None):
         from workflows.notification_events import discard_events
         discard_events(db, invoice, ['direct_debit_info'])
     elif action.startswith('workflow.') or action == 'payment.method_changed':
-        step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
+        from processes.rules import current_step
+        step = current_step(db, invoice.id)
         if collection_step(invoice, step) and not invoice.bank_review:
             from core.role_recipients import treasury_bcc
             change = 'Zahlungsart von Überweisung auf Lastschrift geändert. ' if action == 'payment.method_changed' else ''
@@ -109,9 +111,17 @@ class Task:
                 return None
             until = (self.invoice.return_review or {}).get('pause_until')
             return max(earliest, datetime.fromisoformat(until)) if until else earliest
-        return self.last_activity + timedelta(days=4)
+        days = ((getattr(self.step, 'auth_rules', None) or {}).get('review') or {}).get('reminder_days')
+        return workdays(self.last_activity, days) if days else self.last_activity + timedelta(days=4)
+
+    def escalation_at(self):
+        days = ((getattr(self.step, 'auth_rules', None) or {}).get('review') or {}).get('escalation_days')
+        return workdays(self.reminder_at(), days) if days else self.reminder_at() + timedelta(days=3)
 
     def detail(self, now):
+        from processes.rules import question
+        if question(self.step):
+            return 'Rückfrage zur Prüfung beantworten. Die Freigabe bleibt offen.'
         if self.invoice.bank_review:
             if self.step.step_id == 'MARK_AS_PAID':
                 return 'Kontoauszug bestätigen. Zahlung bereits erfolgt. Keine neue Zahlung veranlassen.'
@@ -148,6 +158,14 @@ class Task:
         return '\n'.join(lines)
 
 
+def workdays(start, days):
+    while days:
+        start += timedelta(days=1)
+        if start.weekday() < 5:
+            days -= 1
+    return start
+
+
 def open_tasks(db):
     pending_mail = {row[0] for row in db.query(MailOutbox.invoice_id).filter(
         MailOutbox.invoice_id.is_not(None), MailOutbox.state.notin_(['sent', 'cancelled']))}
@@ -161,14 +179,15 @@ def open_tasks(db):
         if invoice.is_outgoing and invoice.status == InvoiceStatus.OUT_DRAFT_CREATED:
             continue
         steps = db.query(Workflows).filter_by(invoice_id=invoice.id).order_by(Workflows.step_position).all()
-        step = next((s for s in steps if not s.completed), None)
+        from processes.rules import current as current_review_step
+        step = current_review_step(steps)
         issue = failed_delivery.pending(invoice)
         if issue:
             step = next((s for s in steps if s.step_id == 'SENT2CUSTOMER' and s.completed), None)
         from core.budget_monitoring import board_task
         if board_task(db, invoice, step):
             step = Workflows(step_id='BUDGET_LIMIT_APPROVAL', step_position=0,
-                             action='Ausgabe als Vorstand genehmigen', description='Budget gesperrt · Vorstandfreigabe')
+                             action='Einzelausgabe genehmigen', description=f'Budget gesperrt · Freigabe durch {board_name(db, invoice.budget)}')
         if block_pending(invoice):
             # An operational follow-up to rejection, outside the signed approval
             # process. This virtual task is never persisted as an approval step.
@@ -195,6 +214,9 @@ def open_tasks(db):
         if invoice.is_outgoing and step.step_id == 'REMINDER_1_SENT':
             # The treasury digest quotes this date, including when both dates are overdue.
             identity += (invoice.due_date.date() if invoice.due_date else None,)
+        exchange = (getattr(step, 'review_evidence', None) or {}).get('exchange')
+        if exchange:
+            identity += ('review', len(exchange), exchange[-1]['at'])
         if step.step_id == 'WAIVER_APPROVAL':
             identity += (invoice.version,)
             assigned_at = datetime.fromisoformat(invoice.waiver_request['requested_at'])
@@ -236,7 +258,13 @@ def task_recipients(db, task, people):
         return [person for person in people if person.user_id in allowed and person.can_read(task.invoice)]
     result = []
     for person in people:
-        if not person.can_read(task.invoice):
+        from processes.units import assigned
+        if not person.can_read(task.invoice) and not assigned(db, person.user_id, task.step):
+            continue
+        from processes.rules import question
+        if question(task.step):
+            if person.user_id and person.user_id == task.invoice.creator_id:
+                result.append(person)
             continue
         if task.step.step_id == 'BUDGET_LIMIT_APPROVAL':
             from core.budget_monitoring import requirements
@@ -446,7 +474,7 @@ def reminder_portfolios(db, tasks, assigned, people, now):
                 (not task.awaiting_payment or (task.reminder_at() is not None and cutoff >= task.reminder_at()))}
     supervisory = defaultdict(dict)
     for task in tasks:
-        if task.invoice.id not in eligible or cutoff < task.reminder_at() + timedelta(days=3):
+        if task.invoice.id not in eligible or cutoff < task.escalation_at():
             continue
         for person in supervisors(db, task, people):
             if task.invoice.id not in assigned.get(person.key, {}):
@@ -457,7 +485,7 @@ def reminder_portfolios(db, tasks, assigned, people, now):
         own = {id: t for id, t in assigned.get(email, {}).items() if id in eligible}
         escalation = supervisory[email]
         due = [task.reminder_at() for task in own.values() if cutoff >= task.reminder_at()]
-        due += [task.reminder_at() + timedelta(days=3) for task in escalation.values()]
+        due += [task.escalation_at() for task in escalation.values()]
         if not due:
             continue
         portfolio = {**escalation, **own}
@@ -492,7 +520,7 @@ def dispatch_reminders(db, tasks, assigned, people, now, *, batch=None):
         for task in entry['tasks'].values():
             if task.invoice.id in entry['escalation']:
                 responsibility = task.step.responsible or 'zuständige Bearbeitung'
-                status = ('Zahlungsfrist abgelaufen' if task.awaiting_payment else 'Seit mindestens 7 Tagen offen')
+                status = ('Zahlungsfrist abgelaufen' if task.awaiting_payment else 'Frist überschritten' if (task.step.auth_rules or {}).get('review') else 'Seit mindestens 7 Tagen offen')
                 detail = f'Eskalation zur Kenntnis · {status}. Zuständig: {responsibility}.'
             else:
                 detail = task.detail(now)
@@ -523,7 +551,8 @@ def current_invoice_event(db, event, invoice, assigned):
         case = db.query(IncomingCancellation).filter_by(original_invoice_id=invoice.id).first()
         return bool(case and (case.confirmed_at is None or case.confirmed_at <= event.created_at))
     if event.kind == 'direct_debit_info':
-        step = db.query(Workflows).filter_by(invoice_id=invoice.id, completed=False).order_by(Workflows.step_position).first()
+        from processes.rules import current_step
+        step = current_step(db, invoice.id)
         return not invoice.bank_review and collection_step(invoice, step)
     return True
 
@@ -531,6 +560,7 @@ def current_invoice_event(db, event, invoice, assigned):
 def dispatch_events(db, people, now, assigned, *, batch=None):
     by_email = {p.key: p for p in people}
     groups = defaultdict(list)
+    info_text = {}
 
     def skip(event, reason):
         event.processed_at = now
@@ -548,6 +578,10 @@ def dispatch_events(db, people, now, assigned, *, batch=None):
                 continue
         allowed = person and ((invoice and person.can_read(invoice)) or
             (budget and (person.roles & FINANCE_ROLES or budget.org_unit_id in person.org_ids)))
+        if event.kind == 'process_info':
+            from processes.units import information_text
+            info_text[event.id] = information_text(db, invoice, event, person)
+            allowed = bool(info_text[event.id])
         if not allowed or event.kind not in KINDS:
             skip(event, 'RECIPIENT_INELIGIBLE' if not allowed else 'UNKNOWN_KIND')
             continue
@@ -580,11 +614,17 @@ def dispatch_events(db, people, now, assigned, *, batch=None):
             key = (event.invoice_id, event.budget_id)
             if key not in rows:
                 rows[key] = (item, [])
-            if event.detail not in rows[key][1]:
-                rows[key][1].append(event.detail)
-        mail_id = send(db, email, kind, now, KINDS[kind].label,
-            '',
-            [(item, '\n\n'.join(details)) for item, details in rows.values()], batch=batch)
+            detail = info_text.get(event.id, event.detail)
+            if detail not in rows[key][1]:
+                rows[key][1].append(detail)
+        if kind == 'process_info':
+            # No document link or confidential memo for information-only recipients.
+            body = '\n\n'.join(f'Rechnung {item.invoice_number} · ' + '\n'.join(details)
+                               for item, details in rows.values())
+            mail_id = send(db, email, kind, now, KINDS[kind].label, body, [])
+        else:
+            mail_id = send(db, email, kind, now, KINDS[kind].label,
+                '', [(item, '\n\n'.join(details)) for item, details in rows.values()], batch=batch)
         for event, _, _ in entries:
             event.processed_at, event.mail_id = now, mail_id
         for origin_id in {event.request_id for event, _, _ in entries if event.request_id}:

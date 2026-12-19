@@ -111,7 +111,7 @@ async function renderProcess(actions, props = {}, steps = [step], corrections, {
     if (name.endsWith('WorkflowStepEvidence.vue')) return { __esModule:true, default:stepEvidence };
     if (name.endsWith('.vue')) return { __esModule:true, default:{ render:() => vue.h('div') } };
     return require(name);
-  }, { document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:(fn, delay) => {
+  }, { useBoardName:()=>vue.ref('Ausschuss'), document:{ addEventListener() {}, removeEventListener() {} }, setTimeout:(fn, delay) => {
     if (delay === 2500) scheduled.push(fn);
     return 0;
   }, $fetch:async () => corrections });

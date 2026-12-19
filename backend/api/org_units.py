@@ -361,16 +361,25 @@ def add_users_to_org_unit(
         ).first()
         
         if existing_assignment:
+            if bool(existing_assignment.valid_from) != bool(assignment_data.valid_from):
+                raise HTTPException(409, 'Bitte zuerst die bestehende Zuordnung prüfen und gegebenenfalls entfernen.')
+            existing_assignment.valid_from = assignment_data.valid_from
+            existing_assignment.valid_until = assignment_data.valid_until
             existing_assignment.responsible = assignment_data.responsible #
             results.append({"user_id": existing_assignment.user_id, "status": "updated", "responsible": existing_assignment.responsible})
         else:
             new_assignment = UserOrgUnitModel( #
                 user_id=assignment_data.user_id, 
                 org_unit_id=org_unit_id,
+                valid_from=assignment_data.valid_from, valid_until=assignment_data.valid_until,
                 responsible=assignment_data.responsible #
             )
             db.add(new_assignment)
             results.append({"user_id": new_assignment.user_id, "status": "added", "responsible": new_assignment.responsible})
+        if assignment_data.valid_from:
+            security_event(db, 'organization.temporary_responsibility', actor_id=token_data.get('_user_id'),
+                           target_id=org_unit_id, details={'user_id': assignment_data.user_id,
+                           'from': assignment_data.valid_from.isoformat(), 'until': assignment_data.valid_until.isoformat()})
     try:
         db.commit()
     except IntegrityError as e:
@@ -423,7 +432,7 @@ def get_user_assignments_in_org_unit(
 
     results = db.query(
         UserOrgUnitModel.user_id, #
-        UserOrgUnitModel.responsible, #
+        UserOrgUnitModel.responsible, UserOrgUnitModel.valid_from, UserOrgUnitModel.valid_until,
         UserModel.first_name, #
         UserModel.last_name #
     ).join(UserModel, UserModel.id == UserOrgUnitModel.user_id).filter( #
@@ -433,7 +442,7 @@ def get_user_assignments_in_org_unit(
     return [
         UserIdResponsible( #
             user_id=row.user_id,
-            responsible=row.responsible,
+            responsible=row.responsible, valid_from=row.valid_from, valid_until=row.valid_until,
             first_name=row.first_name,
             last_name=row.last_name
         )

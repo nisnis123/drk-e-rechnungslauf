@@ -12,6 +12,7 @@ class Workflows(Base):
     action = Column(String(50), nullable=False)
 
     auth_rules = Column(JSON, nullable=False, default=dict, server_default=text("('{}')"))
+    review_evidence = Column(JSON, nullable=True)
 
     @property
     def invoice_version(self):

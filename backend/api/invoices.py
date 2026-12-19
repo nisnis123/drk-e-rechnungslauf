@@ -109,7 +109,7 @@ def can_access_budget(db: Session, budget_id: int, user_id: int, is_treasurer: b
     return budget_id in accessible_budget_ids
 
 
-def validate_invoice_access(db: Session, invoice_id: InvoiceId, user_id: int, is_treasurer: bool = False, *, for_update: bool = False):
+def validate_invoice_access(db: Session, invoice_id: InvoiceId, user_id: int, is_treasurer: bool = False, *, for_update: bool = False, review_read: bool = False):
     """
     Überprüft, ob der Benutzer Zugriff auf die Rechnung hat.
     
@@ -125,7 +125,9 @@ def validate_invoice_access(db: Session, invoice_id: InvoiceId, user_id: int, is
         return invoice
     
     # Prüfe ob das Budget der Rechnung für den Benutzer zugänglich ist
-    if not any(can_access_budget(db, bid, user_id, is_treasurer) for bid in distribution.amounts(invoice)):
+    from processes.units import review_access
+    if not any(can_access_budget(db, bid, user_id, is_treasurer) for bid in distribution.amounts(invoice)) and not (
+            review_read and not for_update and review_access(db, invoice, user_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, 
             detail="Keine Berechtigung für diese Rechnung"
@@ -207,7 +209,7 @@ def create_invoice_record(db, invoice_data, user_id, global_finance=False, *, fi
     Workflow(invoice, db).init(treasury_creator=treasury_creator)
     from core.incoming_policy import validate_intake
     validate_intake(db, invoice)
-    if invoice.process_branch == 'OUTGOING_HIGH':
+    if invoice.is_outgoing and any(s.step_id == 'LEAD_APPROVAL' for s in db.query(WorkflowModel).filter_by(invoice_id=invoice.id)):
         from workflows.notifications import notify_leadership
         notify_leadership(db, invoice, approval=True, actor_id=user_id)
     notify_budget_overrun(db, invoice, user_id)
@@ -402,7 +404,7 @@ def get_invoice(
     if is_secretary:
         is_treasurer = True
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
-    invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer)
+    invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer, review_read=True)
     from core.invoice_responsibility import context, describe
     invoice.responsibility = describe(invoice, context(db, user_id))
     invoice.duplicate_check = duplicates.for_invoice(db, token_data, invoice)
@@ -437,7 +439,7 @@ def invoice_history(
     limit: int = Query(20, ge=1, le=100),
 ):
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
-    validate_invoice_access(db, invoice_id, user_id, is_treasurer or is_secretary)
+    validate_invoice_access(db, invoice_id, user_id, is_treasurer or is_secretary, review_read=True)
     query = db.query(AuditEvent).filter_by(entity_type="invoice", entity_id=str(invoice_id))
     if before is not None:
         query = query.filter(AuditEvent.id < before)
@@ -619,7 +621,7 @@ def get_invoice_file(
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
     if is_secretary:
         is_treasurer = True
-    invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer)
+    invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer, review_read=True)
     if expected_version is not None:
         check_revision(invoice, str(expected_version))
     if not invoice.file_blob:
@@ -664,7 +666,7 @@ def get_invoice_xml(
 ):
     """Gibt die zu einer Rechnung gespeicherte XML-Datei zurück."""
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
-    invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer)
+    invoice = validate_invoice_access(db, invoice_id, user_id, is_treasurer, review_read=True)
     if expected_version is not None:
         check_revision(invoice, str(expected_version))
     if not invoice.xml_blob:
@@ -729,7 +731,7 @@ def get_invoice_items(
 ):
     """Gibt alle Positionen einer Rechnung zurück."""
     user_id = UserModel.get_internal_id_by_keycloak_id(db, token_data["sub"])
-    validate_invoice_access(db, invoice_id, user_id, is_treasurer)
+    validate_invoice_access(db, invoice_id, user_id, is_treasurer, review_read=True)
     return db.query(InvoiceItemModel).filter_by(invoice_id=invoice_id).order_by(InvoiceItemModel.position).all()
 
 

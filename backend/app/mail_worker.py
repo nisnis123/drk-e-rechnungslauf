@@ -83,15 +83,16 @@ def deliver_one(deliver=None) -> bool:
         from models.user import User
         from sqlalchemy import func
         mail = None
-        validated_kinds = TREASURY_KINDS | {'digest', 'approval', 'task', 'inbox_reminder'}
+        validated_kinds = TREASURY_KINDS | {'digest', 'approval', 'task', 'inbox_reminder', 'process_info'}
         directory_unavailable = False
         digest_validator = None
         for candidate in (db.query(MailOutbox).options(defer(MailOutbox.message)).filter_by(state="queued")
                           .order_by(MailOutbox.created_at, MailOutbox.id)):
             kind = (candidate.purpose or '').removeprefix('notification.')
-            # Older single-kind outbox entries have no notification_kinds metadata.
-            # Apply the same role, timing and snapshot checks to them.
-            if candidate.notification_kinds or notification_kinds(candidate) & validated_kinds:
+            # Standalone process notices and older single-kind entries lack
+            # batch metadata. Their notification purpose still identifies them.
+            kinds = notification_kinds(candidate)
+            if candidate.notification_kinds or kinds & validated_kinds:
                 from core.notification_recipients import recipients as current_recipients
                 from workflows.notification_events import withdraw_snapshot
                 if directory_unavailable:
@@ -105,8 +106,14 @@ def deliver_one(deliver=None) -> bool:
                         directory_unavailable = True
                         continue
                     digest_validator = DigestValidator(db, people, utcnow())
-                if candidate.attempt_count == 0 and not digest_validator.current(candidate):
-                    withdraw_snapshot(db, candidate)
+                if (candidate.attempt_count == 0 or 'process_info' in kinds) and not digest_validator.current(candidate):
+                    if candidate.attempt_count:
+                        # A manual retry must still be authorized. Preserve the
+                        # first attempt and never replay its events automatically.
+                        candidate.state = 'cancelled'
+                        record(db, candidate, "snapshot")
+                    else:
+                        withdraw_snapshot(db, candidate)
                     db.commit()
                     return True
                 if not digest_validator.in_slot(candidate):

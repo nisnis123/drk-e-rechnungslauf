@@ -15,8 +15,8 @@ test('both invoice directions search bookable budgets while historical assignmen
   const { descriptor } = parse(source('../components/BudgetChoice.vue'));
   const script = compileScript(descriptor, { id: 'budget-choice', inlineTemplate: true }).content;
   const component = {};
-  new Function('require', 'exports', 'ref', 'watch', 'useApi', compile(script))(
-    require, component, ref, watch, () => ({ get: async () => ({ monitoring: null }) }));
+  new Function('require', 'exports', 'ref', 'watch', 'useBoardName', 'useApi', compile(script))(
+    require, component, ref, watch, () => ref('Ausschuss'), () => ({ get: async () => ({ monitoring: null }) }));
   for (const income of [false, true]) {
     const app = createSSRApp(component.default, { modelValue: 2026, income });
     app.component('AutocompleteChoice', {

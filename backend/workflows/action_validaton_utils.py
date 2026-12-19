@@ -2,6 +2,7 @@
 Utility-Funktionen zur Validierung von Benutzerberechtigungen für Workflow-Schritte.
 Prüft verschiedene Berechtigungsebenen für die Ausführung von Workflow-Aktionen.
 """
+from core.board import board_name
 from typing import Optional, List
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
@@ -221,7 +222,7 @@ class ActionValidationUtils:
             return allowed, reason
         from core.budget_monitoring import PAYMENT_STEPS, pending
         if self.workflow_step.step_id in PAYMENT_STEPS and pending(self.db, self.invoice):
-            return False, 'Budget gesperrt: Die zusätzliche Freigabe des Vorstands fehlt.'
+            return False, f'Budget gesperrt · Die zusätzliche Freigabe durch {board_name(self.db, self.invoice.budget)} fehlt.'
         if self.invoice.is_outgoing:
             from core.generated_invoices import require_validated_outgoing
             try:
@@ -265,6 +266,24 @@ class ActionValidationUtils:
         auth_rules = self.workflow_step.auth_rules if self.workflow_step else None
         if not auth_rules:
             return False, "Keine gültige Freigaberegel für diesen Schritt vorhanden."
+        if auth_rules.get('review'):
+            from processes.rules import question, exclusions
+            if question(self.workflow_step):
+                return False, 'Eine Rückfrage an die erstellende Person ist offen.'
+            if self.user_id in exclusions(self.invoice, self.workflow_step, self.invoice.workflows):
+                return False, 'Für diese Zusatzprüfung ist eine andere Person erforderlich.'
+        scoped_budget = (auth_rules.get('review') or {}).get('budget_id')
+        if scoped_budget is not None:
+            budget = self.db.get(BudgetModel, scoped_budget)
+            if budget is None:
+                return False, 'Das Budget für diese Prüfung fehlt.'
+            if direct_responsibility:
+                from core.org_memberships import responsibility_unit
+                unit = responsibility_unit(self.db, budget.org_unit, staffed=staffed)
+                units = [unit.id] if unit else []
+            else:
+                units = self._get_org_unit_hierarchy(budget.org_unit_id)
+            return responsible_in(self.db, self.user_id, units), 'Zuständigkeit für den gewählten Budgetanteil.'
         reason = 'Zuständigkeit gemäß signierter Prozessversion.'
         denied = 'Keine der verknüpften Rollen oder Zuständigkeiten ist erfüllt.'
         if self.invoice.treasury_review_required and self.workflow_step.step_id == 'LEAD_APPROVAL':
@@ -285,7 +304,8 @@ class ActionValidationUtils:
             relationships.update(
                 budget_owner=lambda: bool(owner and owner.id in direct_org_ids),
                 elected_owner=lambda: bool(unit and unit.id in direct_org_ids))
-        allowed = bool(allowed_ids & set(auth_rules.get('role_ids', []))) or any(
+        from processes.units import assigned
+        allowed = assigned(self.db, self.user_id, self.workflow_step) or bool(allowed_ids & set(auth_rules.get('role_ids', []))) or any(
             relationships[name]() for name in auth_rules.get('relations', []) if name in relationships)
         return allowed, reason if allowed else denied
     

@@ -21,9 +21,10 @@ class MailType:
 
 
 KINDS = {
-    'bank_warning': MailType('Zahlung ohne vollständige Freigabe', 'Vorstandshinweis in der nächsten Übersicht, spätestens zum täglichen Informationstermin.', 'daily', False, True, notify_actor=True),
-    'budget_locked': MailType('Gesperrte Budgets', 'Verpflichtende Sperrmeldung an Budgetverantwortung und Vorstand, auch bei eigener Aktion.', 'immediate', False, True, notify_actor=True),
-    'budget_warning': MailType('Budgetampel · Warnungen', 'Gelbe und orange Hinweise je Budget in der nächsten Vorstandsmail, ansonsten zum Informationstermin.', 'daily', False, True),
+    'process_info': MailType('Rechnungsinformation', 'Die im Prozess gewählten Einheiten werden per E-Mail informiert.', 'immediate', False, True, notify_actor=True),
+    'bank_warning': MailType('Zahlung ohne vollständige Freigabe', 'Hinweis an {board} in der nächsten Übersicht, spätestens zum täglichen Informationstermin.', 'daily', False, True, notify_actor=True),
+    'budget_locked': MailType('Gesperrte Budgets', 'Verpflichtende Sperrmeldung an Budgetverantwortung und {board}, auch bei eigener Aktion.', 'immediate', False, True, notify_actor=True),
+    'budget_warning': MailType('Budgetampel · Warnungen', 'Gelbe und orange Hinweise je Budget in der nächsten E-Mail an {board}, ansonsten zum Informationstermin.', 'daily', False, True),
     'direct_debit_info': MailType('Angekündigte Lastschriften', 'Automatische Einzüge erscheinen als Information in der Kassenübersicht um 17 Uhr.', 'daily', False, True, notify_actor=True),
     'incoming_cancellation': MailType('Lieferantenstornos und Rückzahlungen', 'Prozessabbruch, Rückzahlungsprüfung und Budgetgutschrift an Kasse und Budgetverantwortliche.', 'immediate', False, True, notify_actor=True),
     'task': MailType('Neue Aufgaben', 'Nächster zuständiger Bearbeiter; eigene Aktionen bleiben still.', 'immediate', False, True),
@@ -35,12 +36,12 @@ KINDS = {
     'status': MailType('Fortschritt eines Vorgangs', 'Änderungen an bisherige Bearbeiter; entfällt bei Abschluss.', 'daily'),
     'approval': MailType('Erforderliche Leitungsfreigaben', 'Freigabeaufforderungen an eine andere Person in der übergeordneten Leitung.', 'immediate', False, True),
     'leadership_info': MailType('Leitungsinformationen', 'Informationen an übergeordnete Leitungen ohne weitere Freigabe.', 'daily', True, True),
-    'budget_overrun': MailType('Budgetüberschreitungen', 'Informationen an den Vorstand bei überschrittenem Budget.', 'daily', True, True),
+    'budget_overrun': MailType('Budgetüberschreitungen', 'Informationen an {board} bei überschrittenem Budget.', 'daily', True, True),
     'budget_created': MailType('Neue Budgets', 'Informationen an die Budgetverantwortlichen.', 'daily'),
     'budget_updated': MailType('Geänderte Budgets', 'Informationen an die Budgetverantwortlichen.', 'daily'),
     'sent_copy': MailType('Interne Versandinformationen', 'Bestätigte Kundenversände erscheinen um 17 Uhr in der Kassenübersicht. Eigene Versände sind ausgenommen.', 'daily'),
     'reminder': MailType('Erinnerungen und Eskalationen', 'Erinnerungen ab vier Tagen. Übergeordnete Stellen erfahren ab sieben Tagen von überfälligen Vorgängen zur Kenntnis. Bei Ausgangsrechnungen gilt die Zahlungsfrist.', 'daily', False, True, notify_actor=True),
-    'inbox_reminder': MailType('Unbearbeiteter Posteingang', 'Ab vier Tagen an das Sekretariat; ab sieben Tagen zusätzlich an den Vorstand. Bei täglichem oder wöchentlichem Versand: Sekretariat um 10 Uhr, Vorstand um 16 Uhr Serverzeit.', 'daily', False, True, notify_actor=True),
+    'inbox_reminder': MailType('Unbearbeiteter Posteingang', 'Ab vier Tagen an das Sekretariat; ab sieben Tagen zusätzlich an {board}. Bei täglichem oder wöchentlichem Versand: Sekretariat um 10 Uhr, {board} um 16 Uhr Serverzeit.', 'daily', False, True, notify_actor=True),
 }
 
 
@@ -49,7 +50,7 @@ TREASURY_ONLY = {'tasks', 'direct_debit_info', 'sent_copy'}
 TREASURY_KINDS = TREASURY_ONLY | {'outgoing_send', 'reminder'}
 # Internal schedule only. The public interval catalog remains role-independent.
 TREASURY_DAILY = 'treasury_daily'
-FIXED_INTERVALS = {'bank_warning': 'daily', 'budget_locked': 'immediate', 'outgoing_send': '1h'}
+FIXED_INTERVALS = {'process_info': 'immediate', 'bank_warning': 'daily', 'budget_locked': 'immediate', 'outgoing_send': '1h'}
 
 
 def allowed_interval(kind, interval):
