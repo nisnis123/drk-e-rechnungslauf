@@ -1,4 +1,5 @@
 """Configuration, scoped status previews and explicit board approvals."""
+from core.board import board_name
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -20,7 +21,7 @@ from core.budget_distribution import amounts
 router = APIRouter(tags=['Budgetüberwachung'])
 
 
-class PolicyUpdate(BaseModel):
+class PolicyPreview(BaseModel):
     model_config = ConfigDict(extra='forbid')
     revision: int = Field(ge=1)
     enabled: bool = True
@@ -31,13 +32,19 @@ class PolicyUpdate(BaseModel):
     orange: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     red: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     zero_limit: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
-    reason: str = Field(min_length=3, max_length=1000)
+    # Older clients already send the reason with the read-only preview.
+    reason: str = Field(default='', max_length=1000)
 
     @model_validator(mode='after')
     def ordered(self):
-        if not self.yellow < self.orange < self.red or not self.reason.strip():
-            raise ValueError('Die Prozentgrenzen müssen positiv und aufsteigend sein. Eine Begründung ist erforderlich.')
+        if not self.yellow < self.orange < self.red:
+            raise ValueError('Die Prozentgrenzen müssen positiv und aufsteigend sein.')
         return self
+
+
+class PolicyUpdate(PolicyPreview):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    reason: str = Field(min_length=3, max_length=1000)
 
 
 def configuration(db, value):
@@ -54,7 +61,7 @@ def read_policy(db: Session = Depends(get_db)):
 
 
 @router.post('/admin/budget-monitoring/preview', dependencies=[Depends(require_permission('budget.monitoring.manage'))])
-def preview_policy(value: PolicyUpdate, db: Session = Depends(get_db)):
+def preview_policy(value: PolicyPreview, db: Session = Depends(get_db)):
     configuration(db, value)
     candidate = BudgetMonitoringPolicy(id=1, **value.model_dump(exclude={'reason'}))
     budgets = db.query(Budget).filter(Budget.is_archived.is_(False)).order_by(Budget.id).all()
@@ -183,7 +190,7 @@ def approve(value: ApprovalRequest, invoice: Invoice = Depends(get_accessible_in
     control.reconcile(db, amounts(invoice), actor_id=actor)
     if not control.board_task(db, invoice, next((s for s in sorted(invoice.workflows,
         key=lambda s:s.step_position) if not s.completed), None), actor):
-        raise HTTPException(403, 'Die Vorstandfreigabe ist noch nicht an der Reihe oder es fehlt die zuständige Vorstandsberechtigung.')
+        raise HTTPException(403, f'Die Freigabe durch {board_name(db, invoice.budget)} ist noch nicht an der Reihe oder Ihnen fehlt die Berechtigung.')
     rows = [r for r in control.requirements(db, invoice, actor) if r['required'] and r['can_approve']]
     from core.invoice_duplicates import require_cleared
     require_cleared(db, token, invoice)
@@ -225,13 +232,13 @@ def reject(value: ApprovalRequest, invoice: Invoice = Depends(get_accessible_inv
     lock_budgets(db, *amounts(invoice))
     step = next((s for s in sorted(invoice.workflows, key=lambda s:s.step_position) if not s.completed), None)
     if not control.board_task(db, invoice, step, actor):
-        raise HTTPException(403, 'Keine Zuständigkeit für diese Vorstandentscheidung.')
+        raise HTTPException(403, f'Keine Zuständigkeit für diese Entscheidung von {board_name(db, invoice.budget)}.')
     reason = value.reason.strip()
     if len(reason) < 3:
         raise HTTPException(422, 'Bitte die Ablehnung begründen.')
     db.add(Workflows(invoice_id=invoice.id, step_id='DECLINED',
         step_position=max(s.step_position for s in invoice.workflows)+1,
-        description='Ausgabe durch den Vorstand abgelehnt', responsible='Vorstand', action='',
+        description=f'Ausgabe durch {board_name(db, invoice.budget)} abgelehnt', responsible=board_name(db, invoice.budget)[:50], action='',
         completed=True, completed_by=actor, completed_at=utcnow()))
     invoice.status, invoice.is_archived = InvoiceStatus.REJECTED, True
     release(db, invoice)

@@ -56,7 +56,7 @@ class BudgetMonitoringTests(unittest.TestCase):
         self.assertEqual(self.execute().status_code, 200)
         denied = self.execute(username='treasurer')
         self.assertEqual(denied.status_code, 403, denied.text)
-        self.assertIn('Vorstand', denied.text)
+        self.assertIn('Freigabe durch Leitung', denied.text)
         self.assertEqual(self.grant('treasurer').status_code, 403)
         self.assertEqual(self.grant(version=1).status_code, 409)
         granted = self.grant()
@@ -144,6 +144,23 @@ class BudgetMonitoringTests(unittest.TestCase):
             rules.enabled = False
             self.assertEqual(control.status(budget, rules)['state'], 'disabled')
 
+    def test_preview_precedes_reason_and_does_not_change_active_policy(self):
+        path = '/api/v1/admin/budget-monitoring'
+        headers = self.headers('admin')
+        original = self.client.get(path, headers=headers).json()
+        proposed = original | {'yellow': '75.25'}
+        preview = self.client.post(path + '/preview', headers=headers, json=proposed)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(set(preview.json()), {'affected', 'locked_before', 'locked_after'})
+        for invalid in (proposed, proposed | {'reason': '  a  '}, proposed | {'reason': '   '}):
+            self.assertEqual(self.client.put(path, headers=headers, json=invalid).status_code, 422)
+        unordered = proposed | {'yellow': proposed['orange'], 'reason': 'Unzulässige Grenzen'}
+        self.assertEqual(self.client.post(path + '/preview', headers=headers, json=unordered).status_code, 422)
+        self.assertEqual(self.client.put(path, headers=headers, json=unordered).status_code, 422)
+        stale = proposed | {'revision': original['revision'] + 1}
+        self.assertEqual(self.client.post(path + '/preview', headers=headers, json=stale).status_code, 409)
+        self.assertEqual(self.client.get(path, headers=headers).json(), original)
+
     def test_switches_are_authorized_previewed_and_remove_the_extra_payment_gate(self):
         self.budget('100', '120'); self.execute()
         path = '/api/v1/admin/budget-monitoring'
@@ -195,7 +212,7 @@ class BudgetMonitoringTests(unittest.TestCase):
         board=self.client.get('/api/v1/workspace',headers=self.headers('admin')).json()
         tasks=[t for t in board['tasks']['items'] if t['id']==invoice_fixture_id(1)]
         self.assertEqual(len(tasks),1)
-        self.assertIn('Vorstandfreigabe',tasks[0]['next_action'])
+        self.assertIn('Freigabe durch Leitung',tasks[0]['next_action'])
         kasse=self.client.get('/api/v1/workspace',headers=self.headers('treasurer')).json()
         self.assertFalse(any(t['id']==invoice_fixture_id(1) for t in kasse['tasks']['items']))
 
