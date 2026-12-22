@@ -182,6 +182,7 @@ class BundleTests(TestCase):
         message = self.seed(extras=2)
         before = self.bundle()
         self.assertTrue(before['needs_review'])
+        self.assertEqual([item['suggested_target_id'] for item in before['pending']], [self.ids['invoice.pdf']] * 2)
         self.assertEqual(self.convert().status_code, 409)
         self.assertEqual(self.resolve({}).status_code, 422)
         decisions = {self.ids['extra0.pdf']: self.ids['invoice.pdf'], self.ids['extra1.pdf']: self.ids['extra1.pdf']}
@@ -197,6 +198,70 @@ class BundleTests(TestCase):
             self.assertEqual(db.get(InboxDocument, self.ids['extra1.pdf']).status, 'assigned')
             self.assertEqual(db.get(InboxMessage, message).status, 'review')
             self.assertEqual(db.query(InboxMailboxAction).count(), 0)
+
+    def test_pdf_can_attach_to_hybrid_needing_review_but_never_the_reverse(self):
+        self.seed(extras=1, legacy=True)
+        main, extra = self.ids['invoice.pdf'], self.ids['extra0.pdf']
+        with self.sessions() as db:
+            db.delete(db.get(InboxDocument, self.ids['invoice.xml']))
+            row = db.get(InboxDocument, main)
+            row.extracted = {**row.extracted, 'validation_report': {
+                **row.extracted['validation_report'], 'status': 'ungueltig', 'pdfa_valid': False, 'xml_valid': True}}
+            db.commit()
+        bundle = self.bundle('extra0.pdf')
+        self.assertEqual({item['id'] for item in bundle['targets']}, {main, extra})
+        self.assertTrue(all('suggested_target_id' not in item for item in bundle['pending']))
+        self.assertEqual(self.resolve({main: extra, extra: extra}).status_code, 422)
+        response = self.resolve({main: main, extra: main}, bundle)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['document']['id'], main)
+        self.assertEqual(response.json()['document']['source_kind'], 'uncertain')
+        self.assertFalse(response.json()['needs_review'])
+        self.assertEqual(self.convert('extra0.pdf').status_code, 409)
+        self.assertEqual(self.client.get(BASE + '/documents').json()['total'], 1)
+
+    def test_multiple_invoices_or_conflicting_pdf_do_not_suggest_a_target(self):
+        self.seed(extras=1, xml_changes={'rechnungsnummer': 'BUNDLE-2'})
+        extra = self.ids['extra0.pdf']
+        self.assertNotIn('suggested_target_id', self.bundle()['pending'][0])
+        with self.sessions() as db:
+            db.delete(db.get(InboxDocument, self.ids['invoice.xml']))
+            row = db.get(InboxDocument, extra)
+            row.extracted = {**row.extracted, 'pdf_hints': {'invoice_number': 'OTHER'}}
+            db.commit()
+        self.assertNotIn('suggested_target_id', self.bundle()['pending'][0])
+        self.assertEqual(self.resolve({extra: self.ids['invoice.pdf']}).status_code, 200)
+
+    def test_suggestion_does_not_override_another_budget_or_rule_conflict(self):
+        self.seed(extras=1)
+        with self.sessions() as db:
+            row = db.get(InboxDocument, self.ids['extra0.pdf'])
+            row.budget_id = 2
+            db.commit()
+            self.assertNotIn('suggested_target_id', self.bundle()['pending'][0])
+            row.budget_id = None
+            row.extracted = {**row.extracted, 'rule_conflict': True}
+            db.commit()
+        self.assertNotIn('suggested_target_id', self.bundle()['pending'][0])
+
+    def test_retry_technical_failure_rechecks_before_offering_plain_pdf(self):
+        self.seed(extras=1)
+        extra, main = self.ids['extra0.pdf'], self.ids['invoice.pdf']
+        with self.sessions() as db:
+            db.get(InboxDocument, extra).extracted = {'validation_error': 'DOCUMENT_CHECK_UNAVAILABLE'}
+            db.commit()
+        before = self.bundle()
+        self.assertTrue(before['pending'][0]['can_retry'])
+        self.assertEqual(self.resolve({extra: main}).status_code, 422)
+        url = BASE + f'/documents/{extra}/bundle/recheck'
+        version = {'version': before['versions'][extra]}
+        result = self.client.post(url, headers=self.origin, json=version)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['pending'][0]['suggested_target_id'], main)
+        self.assertFalse(result.json()['pending'][0]['can_retry'])
+        self.assertEqual(self.client.post(url, headers=self.origin, json=version).status_code, 409)
+        self.assertEqual(self.resolve({extra: main}, before).status_code, 409)
+        self.assertEqual(self.resolve({extra: main}).status_code, 200)
 
     def test_attachment_cycles_and_foreign_targets_rejected(self):
         self.seed(extras=2)
@@ -219,6 +284,8 @@ class BundleTests(TestCase):
         self.assertEqual(response['targets'], [])
         self.assertNotIn('extra0.pdf', str(response))
         self.assertEqual(self.resolve({}).status_code, 403)
+        url = BASE + f'/documents/{self.ids["extra0.pdf"]}/bundle/recheck'
+        self.assertEqual(self.client.post(url, headers=self.origin, json={'version': 1}).status_code, 403)
         self.assertEqual(self.convert().status_code, 409)
 
     def test_legacy_prepare_prefers_zugferd_and_reconciles_the_queue(self):

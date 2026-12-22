@@ -10,12 +10,16 @@ Die Oberfläche zeigt die gemeinsamen Rechnungsangaben und die Kriterien der Zuo
 
 ## Weitere PDFs einordnen
 
-Vor der Erfassung muss das Sekretariat jeden ungeklärten PDF-Anhang der Nachricht ansehen und ausdrücklich zuordnen:
+Bei offenen Entscheidungen klappt die Zuordnung beim Bearbeiten auf. Das Sekretariat prüft die Anhänge und bestätigt die Auswahl vor der Rechnungserfassung.
 
-- **Gleicher Vorgang:** Die Datei bleibt als Beilage beim gewählten Rechnungsoriginal erhalten und erzeugt keine weitere Rechnung.
-- **Eigener Vorgang:** Die Datei bleibt separat im Posteingang und wird eigenständig geprüft und erfasst.
+- Mit **Anlage zu …** bleibt die Datei beim gewählten Rechnungsoriginal erhalten und erzeugt keine weitere Rechnung.
+- Mit **Eigener Vorgang** bleibt die Datei separat im Posteingang und wird eigenständig geprüft und erfasst.
 
-Bei mehreren Rechnungen kann das Sekretariat den passenden Zielvorgang auswählen. Entscheidungen sind nicht vorausgefüllt. Solange eine Entscheidung fehlt, ist die finanzielle Erfassung serverseitig gesperrt – auch für Budgetverantwortliche. Fehlerhafte oder noch nicht zuverlässig geprüfte strukturierte Dokumente können nicht als einfache Beilage zusammengefasst werden. Eine manuell zugeordnete Beilage kann nicht als alternative Rechnungsquelle gewählt werden.
+Gibt es genau eine vollständig geprüfte E-Rechnung, ist sie als Ziel für weitere einfache PDFs vorausgewählt. Das gilt auch, wenn zum selben Vorgang ein nachweislich inhaltsgleiches XML gehört. Bei mehreren möglichen Rechnungen, widersprüchlichen Rechnungsnummern, abweichenden Budgetzuordnungen oder offenen Regelkonflikten wählst du das Ziel selbst. Prüfe insbesondere, ob ein weiteres PDF eine eigenständige Rechnung enthält.
+
+Auch eine E-Rechnung, deren formale Prüfung Beanstandungen ergab, kann als eigener Vorgang Anlagen erhalten. Ihre Rechnungsdaten musst du weiterhin prüfen. Strukturierte Rechnungen lassen sich nicht als einfache Anlagen ablegen. War der Prüfdienst beim Import nicht erreichbar, kannst du die betroffene Datei mit **Erneut prüfen** neu einlesen lassen.
+
+Erst **Zuordnung bestätigen** speichert die Entscheidung. Bis dahin bleibt die finanzielle Erfassung auch für Budgetverantwortliche gesperrt. Eine manuell zugeordnete Anlage kann nicht als alternative Rechnungsquelle gewählt werden.
 
 ## Rechnungsquelle wechseln
 

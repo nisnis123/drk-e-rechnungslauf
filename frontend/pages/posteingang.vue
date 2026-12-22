@@ -79,7 +79,7 @@
           <aside id="mail-original" class="mail-original surface-card card" tabindex="-1">
             <details
               v-if="attachmentBundle && (attachmentBundle.originals.length > 1 || attachmentBundle.needs_review)"
-              :key="selected.id" ref="attachments" class="mail-attachments">
+              :key="selected.id" ref="attachments" :open="attachmentBundle.needs_review" class="mail-attachments">
               <summary id="mail-attachments">
                 <h2 class="section-title">1. Belegoriginal</h2>
                 <span :class="{ pending: attachmentBundle.needs_review }">
@@ -89,7 +89,7 @@
               </summary>
               <InboxAttachmentBundle
                 :bundle="attachmentBundle" :selected-id="selected.id" :disabled="busy"
-                @select="selectSource" @resolve="resolveAttachments" />
+                @select="selectSource" @resolve="resolveAttachments" @retry="retryAttachment" />
             </details>
             <h2 v-else class="section-title">1. Belegoriginal</h2>
             <RechnungenOriginalPreview
@@ -439,6 +439,19 @@ async function selectSource(id: string) {
   let next: Document | undefined;
   await perform(async () => { next = (await $fetch<InboxBundle>(base + '/documents/' + id + '/bundle')).document; });
   if (next) await open(next, true);
+}
+async function retryAttachment(id: string, version: number) {
+  await perform(async () => {
+    const result = await $fetch<InboxBundle>(base + '/documents/' + id + '/bundle/recheck', {
+      method: 'POST', body: { version }, timeout: 130000, retry: 0 });
+    menu.refresh();
+    attachmentBundle.value = result.originals.some(item => item.id === selected.value!.id)
+      ? result : await $fetch<InboxBundle>(base + '/documents/' + selected.value!.id + '/bundle');
+  }, 'Anhang wird erneut geprüft …');
+  if (!error.value && attachmentBundle.value && selected.value &&
+      (attachmentBundle.value.document.id !== selected.value.id || attachmentBundle.value.document.version !== selected.value.version)) {
+    await open(attachmentBundle.value.document, true);
+  }
 }
 async function resolveAttachments(assignments: Record<string, string>) {
   let next: Document | undefined;

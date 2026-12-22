@@ -38,6 +38,35 @@ def summary(row):
             'metadata': (row.extracted or {}).get('metadata') or {}}
 
 
+def attachment_target(row):
+    # A failed conformance check prevents trusting the data, not keeping
+    # another PDF alongside the original for manual review.
+    data = row.extracted or {}
+    return (not row.related_to and row.status in OPEN and not row.error_code
+            and row.media_type in {'application/pdf', 'application/xml'}
+            and not data.get('validation_error'))
+
+
+def pending_files(rows, pending):
+    roots = [r for r in rows if not r.related_to and r.status in OPEN and not r.error_code]
+    candidates = [r for r in roots if kind(r) != 'pdf']
+    invoice = candidates[0] if len(candidates) == 1 and structured(candidates[0]) else None
+    result = []
+    for row in pending:
+        data = row.extracted or {}
+        item = summary(row)
+        item['can_retry'] = bool(data.get('validation_error'))
+        if invoice and item['kind'] == 'pdf':
+            number = (data.get('pdf_hints') or {}).get('invoice_number')
+            expected = invoice.extracted['metadata'].get('rechnungsnummer')
+            if (not (number and number != expected)
+                    and not (row.budget_id and invoice.budget_id and row.budget_id != invoice.budget_id)
+                    and not any(d.get('rule_conflict') or d.get('duplicate_request') for d in (data, invoice.extracted))):
+                item['suggested_target_id'] = invoice.id
+        result.append(item)
+    return result
+
+
 def bundle(db, token, row):
     rows = message_documents(db, row.message_id)
     visible_ids = {r.id for r in documents(db, token).with_entities(InboxDocument.id).filter(InboxDocument.message_id == row.message_id).all()}
@@ -47,9 +76,8 @@ def bundle(db, token, row):
             'can_choose': can_choose_source(db, token, row.budget_id),
             'needs_review': bool(pending), 'can_resolve': manager,
             'originals': [summary(r) for r in members(rows, row) if r.id in visible_ids],
-            'pending': [summary(r) for r in pending] if manager else [],
-            'targets': [summary(r) for r in rows if not r.related_to and not r.error_code
-                        and r.status in OPEN and kind(r) != 'uncertain'] if manager else [],
+            'pending': pending_files(rows, pending) if manager else [],
+            'targets': [summary(r) for r in rows if attachment_target(r)] if manager else [],
             'versions': {r.id: r.version for r in rows} if manager else {}}
 
 
@@ -76,6 +104,46 @@ class AttachmentPlan(BaseModel):
     assignments: dict[str, str] = Field(max_length=30)
 
 
+@router.post('/documents/{document_id}/bundle/recheck')
+async def recheck(document_id: str, value: Mutation, request: Request, db: Session = Depends(get_db)):
+    """Retry a technical import failure without treating an unchecked PDF as a supplement."""
+    def current():
+        _, token, actor = locked_financial_context(db, request, 'inbox.manage')
+        secretariat(token)
+        row = document(db, token, document_id, value.version)
+        rows = message_documents(db, row.message_id, locked=True)
+        if row not in unresolved(rows) or not (row.extracted or {}).get('validation_error'):
+            raise HTTPException(409, 'Die Datei ist nicht mehr zur erneuten Prüfung vorgemerkt. Bitte neu laden.')
+        return token, actor, row, rows
+
+    def read():
+        _, _, row, _ = current()
+        content, filename = row.content, row.filename
+        db.rollback()
+        return content, filename
+
+    content, filename = await run_in_threadpool(read)
+    checked = await check_incoming(content, filename)
+
+    def persist():
+        from core.incoming_check_cache import pack
+        token, actor, row, rows = current()
+        if row.content != content or row.filename != filename or checked.report['input_sha256'] != row.sha256:
+            raise HTTPException(409, 'Das Original wurde geändert. Bitte neu laden.')
+        row.extracted = {**row.extracted, 'validation_error': None, 'validation_report': checked.report,
+                         'metadata': checked.metadata, 'pdf_hints': checked.pdf_hints,
+                         'original_hashes': checked.preview()['original_hashes']}
+        row.check_cache = pack(checked)
+        row.version += 1
+        row.modified_at = utcnow()
+        auto_group(rows)
+        security_event(db, 'inbox.attachment_rechecked', actor_id=actor, target_id=row.id)
+        db.commit()
+        return bundle(db, token, next(r for r in rows if r.id == root_id(row)))
+
+    return await run_in_threadpool(persist)
+
+
 @router.put('/documents/{document_id}/bundle')
 def resolve(document_id: str, value: AttachmentPlan, request: Request, db: Session = Depends(get_db)):
     _, token, actor = locked_financial_context(db, request, 'inbox.manage')
@@ -93,7 +161,7 @@ def resolve(document_id: str, value: AttachmentPlan, request: Request, db: Sessi
         target = roots.get(target_id)
         if not target or value.assignments.get(target_id, target_id) != target_id:
             raise HTTPException(422, 'Bitte direkt einen eigenständigen Vorgang wählen; gegenseitige Zuordnungen sind nicht möglich.')
-        if target_id != item.id and (kind(item) != 'pdf' or kind(target) == 'uncertain'):
+        if target_id != item.id and (kind(item) != 'pdf' or not attachment_target(target)):
             raise HTTPException(422, 'Ungeprüfte strukturierte Daten dürfen nicht als Beilage zusammengefasst werden.')
     for item in pending:
         target = roots[value.assignments[item.id]]

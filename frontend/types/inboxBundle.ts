@@ -16,6 +16,8 @@ export interface BundleOriginal {
   id: string; version: number; filename: string; media_type: string; kind: string; related_to: string | null;
   invoice_id: string | null; role: string; evidence: string[]; metadata: Record<string, unknown>; selectable?: boolean;
   validation_report?: DocumentValidationReport;
+  suggested_target_id?: string;
+  can_retry?: boolean;
 }
 export interface InboxBundle {
   document: InboxDocument; primary_id: string; can_choose: boolean; needs_review: boolean; can_resolve: boolean;

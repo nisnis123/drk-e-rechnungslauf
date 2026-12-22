@@ -22,19 +22,25 @@
     <div v-if="supporting.length" class="supporting"><strong>Beilagen zum selben Vorgang</strong><a v-for="item in supporting" :key="item.id" :href="fileUrl(item.id)">{{ item.filename }} <span>Herunterladen ↗</span></a></div>
 
     <section v-if="bundle.needs_review" class="attachment-review" aria-labelledby="attachment-review-title">
-      <div class="review-heading"><span class="step-number" aria-hidden="true">!</span><div><h3 id="attachment-review-title">Weitere Anhänge: gleicher oder eigener Vorgang?</h3><p>{{ bundle.can_resolve ? 'Diese Anhänge lassen sich nicht sicher automatisch zuordnen. Bitte jede Datei ansehen und entscheiden, bevor eine Rechnung erfasst wird.' : 'Das Sekretariat klärt zuerst die weiteren Anhänge dieser Nachricht. Danach kann dieser Vorgang erfasst werden.' }}</p></div></div>
+      <div class="review-heading"><span class="step-number" aria-hidden="true">!</span><div><h3 id="attachment-review-title">Anhänge zuordnen</h3><p>{{ bundle.can_resolve ? 'Bitte die Dateien und die vorgeschlagene Zuordnung prüfen. Anlagen bleiben beim Original und erzeugen keine weitere Rechnung.' : 'Das Sekretariat klärt zuerst die weiteren Anhänge dieser Nachricht. Danach kann dieser Vorgang erfasst werden.' }}</p></div></div>
       <form v-if="bundle.can_resolve" @submit.prevent="submit">
         <article v-for="item in bundle.pending" :key="item.id" class="decision-row">
           <div class="decision-file"><span class="file-type">{{ originalLabel(item.kind) }}</span><strong>{{ item.filename }}</strong><a :href="fileUrl(item.id)">Original herunterladen ↗</a></div>
           <InboxDocumentPreview :document-id="item.id" :version="item.version" />
-          <label class="form-field">Zu welchem Vorgang gehört diese Datei?
-            <select v-model="assignments[item.id]" required :disabled="disabled">
-              <option disabled value="">Bitte bewusst auswählen …</option>
+          <template v-if="item.can_retry">
+            <p class="bundle-note">Die technische Prüfung ist fehlgeschlagen. Bitte erneut prüfen, bevor Sie die Datei zuordnen.</p>
+            <button type="button" class="secondary-button" :disabled="disabled" @click="emit('retry', item.id, item.version)">Erneut prüfen</button>
+            <label class="form-field"><input v-model="assignments[item.id]" type="checkbox" :true-value="item.id" false-value="" :disabled="disabled"> Trotzdem als eigenen Vorgang behalten</label>
+          </template>
+          <p v-else-if="item.kind !== 'pdf'" class="bundle-note">Eigener Vorgang · Die Rechnungsdaten müssen noch geprüft werden. Diese Datei kann selbst keine Anlage sein.</p>
+          <label v-else class="form-field">Zu welchem Vorgang gehört diese Datei?
+            <select v-model="assignments[item.id]" required :disabled="disabled" @change="clearDependents(item.id)">
+              <option disabled value="">Zuordnung auswählen …</option>
               <option :value="item.id">Eigener Vorgang · separat erfassen</option>
-              <template v-if="item.kind === 'pdf'"><option v-for="target in bundle.targets.filter(t => t.id !== item.id)" :key="target.id" :value="target.id">Gleicher Vorgang wie {{ target.filename }}</option></template>
+              <option v-for="target in targetsFor(item.id)" :key="target.id" :value="target.id">Anlage zu {{ target.filename }}{{ target.kind === 'uncertain' ? ' · Prüfung offen' : '' }}</option>
             </select>
           </label>
-          <p v-if="item.kind === 'uncertain'" class="bundle-note">Die strukturierten Daten sind noch nicht verlässlich geprüft. Die Datei bleibt zunächst ein eigener Vorgang.</p>
+          <p v-if="item.suggested_target_id && assignments[item.id] === item.suggested_target_id" class="bundle-note">Vorausgewählt, weil die E-Mail nur eine eindeutige E-Rechnung enthält.</p>
         </article>
         <div class="review-footer"><p>{{ remaining ? `${remaining} ${remaining === 1 ? 'Entscheidung fehlt' : 'Entscheidungen fehlen'}` : 'Alle Anhänge eingeordnet. Zuordnung jetzt bestätigen.' }}</p><button class="primary-button" :disabled="disabled || remaining > 0">Zuordnung bestätigen</button></div>
       </form>
@@ -45,16 +51,29 @@
 import { originalLabel, type InboxBundle } from '~/types/inboxBundle';
 import { invoiceMoney } from '~/utils/invoiceDisplay';
 const props = defineProps<{ bundle: InboxBundle; selectedId: string; disabled?: boolean }>();
-const emit = defineEmits<{ select: [id: string]; resolve: [assignments: Record<string, string>] }>();
+const emit = defineEmits<{ select: [id: string]; resolve: [assignments: Record<string, string>]; retry: [id: string, version: number] }>();
 const sources = computed(() => props.bundle.originals.filter(item => item.role !== 'supporting'));
 const supporting = computed(() => props.bundle.originals.filter(item => item.role === 'supporting'));
 const evidence = computed(() => [...new Set(sources.value.flatMap(item => item.evidence))]);
 const identity = computed(() => props.bundle.originals.find(item => item.id === props.selectedId)?.metadata || {});
 const assignments = ref<Record<string, string>>({});
-watch(() => props.bundle, value => { assignments.value = Object.fromEntries(value.pending.map(item => [item.id, ''])); }, { immediate: true });
+watch(() => props.bundle, value => {
+  assignments.value = Object.fromEntries(value.pending.map(item => [
+    item.id, item.can_retry ? '' : item.kind === 'pdf' ? item.suggested_target_id || '' : item.id,
+  ]));
+}, { immediate: true });
+function targetsFor(id: string) {
+  return props.bundle.targets.filter(t => t.id !== id && (!assignments.value[t.id] || assignments.value[t.id] === t.id));
+}
+function clearDependents(id: string) {
+  if (assignments.value[id] === id) return;
+  for (const [other, target] of Object.entries(assignments.value)) {
+    if (target === id) assignments.value[other] = '';
+  }
+}
 const remaining = computed(() => props.bundle.pending.filter(item => !assignments.value[item.id]).length);
 const fileUrl = (id: string) => '/api/v1/inbox/documents/' + id + '/file';
-function submit() { if (!remaining.value && !props.disabled) emit('resolve', { ...assignments.value }); }
+function submit() { if (props.bundle.can_resolve && !remaining.value && !props.disabled) emit('resolve', { ...assignments.value }); }
 </script>
 <style scoped>
 .attachment-bundle { padding:0 0 16px; margin:16px 0 20px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
