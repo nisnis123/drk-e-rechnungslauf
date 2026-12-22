@@ -6,6 +6,9 @@
 <script setup lang="ts">
 defineProps<{ name: string }>();
 const paths: Record<string, string[]> = {
+  folder: ['M2 7V5a1 1 0 0 1 1-1h6l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z', 'M2 10h20'],
+  eye: ['M2 12Q12 -3 22 12Q12 27 2 12Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],
+  grip: ['M9 5h.2M15 5h.2M9 12h.2M15 12h.2M9 19h.2M15 19h.2'],
   journal: ['M5 3h15v18H5zM9 3v18M13 8h4M13 12h4'],
   percent: ['M5 19 19 5', 'M9 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0'],
   letterhead: ['M5 3h14v18H5zM5 9h14M8 13h8M8 16h4'],

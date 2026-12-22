@@ -94,6 +94,20 @@ def matching_rules(db, sender=None, buyer_reference=None, order_reference=None, 
     return [row for row in rows if matches(rule_values(row), values)]
 
 
+def apply_document_rules(db, document, values):
+    """Apply the same verified references at import and after a technical retry."""
+    rules = matching_rules(db, **values)
+    budgets = {rule.budget_id for rule in rules}
+    data = document.extracted or {}
+    conflict = len(budgets) > 1 or bool(budgets and document.budget_id and document.budget_id not in budgets)
+    document.extracted = {**data, 'buyer_reference': values.get('buyer_reference'),
+                          'rule_conflict': conflict}
+    # A person may already have routed (or explicitly unassigned) this document.
+    if rules and not conflict and not document.budget_id and not data.get('last_assignment'):
+        document.budget_id, document.assignment_rule_id, document.status = rules[0].budget_id, rules[0].id, 'assigned'
+    return bool(rules)
+
+
 def reserve_reference(db, request):
     """Caller holds the configuration lock shared with rule saves, also on retries."""
     key = str(request.request_id)

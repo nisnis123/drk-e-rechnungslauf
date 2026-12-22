@@ -15,12 +15,12 @@
         <div class="search"><label class="form-field">Rechnungsnummer oder Lieferant<input v-model="search" maxlength="100"></label><button class="secondary-button" type="button" :disabled="busy" @click="findCandidates">Suchen</button></div>
         <label class="form-field">Originalrechnung<select v-model="selectedId" required><option :value="null">Bitte wählen</option><option v-for="item in candidates" :key="item.id" :value="item.id">{{ item.invoice_number }} · {{ item.supplier_name }} · {{ invoiceMoney(item.amount, item.currency) }}</option></select></label>
         <label class="form-field">Art der Korrektur<select v-model="kind"><option value="partial">Teilgutschrift</option><option value="storno">Stornorechnung (vollständig)</option></select></label>
-        <template v-if="!structured"><label class="form-field">Korrekturbetrag laut Original<input v-model="manualAmount" inputmode="decimal" required pattern="[0-9]+([,.][0-9]{1,2})?"></label><label class="form-field">Währung<input v-model="manualCurrency" required maxlength="3" pattern="[A-Z]{3}"></label></template>
+        <template v-if="!structured"><label class="form-field">Korrekturbetrag laut Original<input v-model="manualAmount" inputmode="decimal" required pattern="[0-9]+([,.][0-9]{1,2}0*)?"></label><label class="form-field">Währung<input v-model="manualCurrency" required maxlength="3" pattern="[A-Z]{3}"></label></template>
         <label v-if="!structured && kind === 'partial'" class="form-field">Belegnummer der Teilgutschrift<input v-model.trim="manualNumber" required maxlength="100"></label>
         <fieldset v-if="kind === 'partial' && candidate && candidate.allocations.length > 1">
           <legend>Korrekturbetrag nach betroffenen Budgets</legend>
           <label v-for="allocation in candidate.allocations" :key="allocation.id" class="form-field">{{ allocation.name }} · {{ invoiceMoney(allocation.amount, candidate.currency) }} im Original
-            <input v-model="allocations[allocation.id]" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,2})?">
+            <input v-model="allocations[allocation.id]" inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,2}0*)?">
           </label>
         </fieldset>
         <p v-if="projected !== null && candidate" class="notice">{{ projected < 0 ? 'Ausgleich durch die Kasse' : 'Verbleibender Zahlbetrag' }} <strong>{{ invoiceMoney(Math.abs(projected), candidate.currency) }}</strong></p>

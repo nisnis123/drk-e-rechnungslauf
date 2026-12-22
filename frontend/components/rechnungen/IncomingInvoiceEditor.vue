@@ -390,7 +390,7 @@ async function save() {
   }
   if (supplierCredit.value && !form.supplier_name.trim()) { fieldErrors.value = { supplier_name: 'Bitte den Aussteller angeben.' }; await showErrors(); return; }
   if (multipleBudgets.value) {
-    const issue = distributionError(budgetDistribution.value, form.amount);
+    const issue = distributionError(budgetDistribution.value, form.amount, budgetId.value);
     if (issue) { fieldErrors.value = { budget_distribution: issue }; await showErrors(); return; }
   }
   const terms = canEnterDiscount.value ? discountSchedule(discount.value, form) : null;

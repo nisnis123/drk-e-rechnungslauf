@@ -29,7 +29,7 @@
       </div>
       <p v-if="waiverPending" class="notice">Eine weitere Zahlung hebt den offenen Verzichtsantrag auf. Die Kasse kann den neuen Rest anschließend prüfen.</p>
       <div v-if="!remainderOnly" class="fields">
-        <label class="form-field">{{ outgoing ? 'Eingegangen' : 'Betrag' }} ({{ currency }})<input v-model="amount" required inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,2})?" @input="resetSelection"></label>
+        <label class="form-field">{{ outgoing ? 'Eingegangen' : 'Betrag' }} ({{ currency }})<input v-model="amount" required inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,2}0*)?" @input="resetSelection"></label>
         <label class="form-field">{{ method === 'offset' ? 'Datum der Verrechnung' : 'Buchungsdatum' }}
           <input
             v-model="date" type="date" required :max="todayBerlin" :min="(Number(todayBerlin.slice(0,4)) - (closingPayment || receiptDiscount || receiptWaiver ? 1 : 0)) + '-01-01'"
@@ -129,6 +129,7 @@
 <script setup lang="ts">
 import { invoiceDate, invoiceMoney, invoiceQuantity } from '~/utils/invoiceDisplay';
 import type { ReceiptDiscount, ReceiptWaiver } from '~/types/invoiceCorrection';
+import { moneyCents as cents } from '~/utils/decimalInput';
 import { berlinDay, paymentDateError } from '~/utils/paymentDates';
 const props = defineProps<{ invoiceId: string; version: number; maximum: string; currency: string; payment?: boolean; closable?: boolean; reviewPayment?: boolean; supplierCredit?: boolean; expenseReduction?: boolean; bookingLocked?: boolean; budgetLabel?: string; documentDate?: string; budgetStartDate?: string; receiptDiscount?: ReceiptDiscount | null; receiptWaiver?: ReceiptWaiver | null; waiverPending?: boolean;
   remainderOnly?: boolean; remainderLabel?: string; alreadyPaid?: string;
@@ -154,11 +155,6 @@ const priorDiscount = computed(() => !!props.receiptDiscount && cents(props.rece
 const bookingDay = computed(() => props.remainderOnly ? lastPayment.value : date.value);
 const late = computed(() => !!props.receiptDiscount && bookingDay.value > props.receiptDiscount.deadline);
 
-// API money has at most 14 digits. Compare integer cents at the exact approval boundary.
-function cents(value: string) {
-  const match = /^(\d{1,12})(?:[,.](\d{1,2}))?$/.exec(value);
-  return match ? Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0')) : NaN;
-}
 const difference = computed(() => cents(props.maximum) - (props.remainderOnly ? 0 : cents(amount.value)));
 const matchesDiscount = computed(() => !!props.receiptDiscount && difference.value === cents(props.receiptDiscount.deduction));
 const timely = computed(() => matchesDiscount.value && !late.value);

@@ -92,8 +92,9 @@ RUN timeout 10 tesseract --version && timeout 10 tesseract --list-langs && \
 
 WORKDIR /app
 
-COPY ocr-service/ocrmypdf/requirements.txt ocr-service/ocrmypdf/requirements.lock.txt ./
+COPY ocr-service/ocrmypdf/requirements.txt ocr-service/ocrmypdf/requirements.lock.txt backend/omit_imagemath.py ./
 RUN pip install --no-cache-dir -r requirements.lock.txt && pip check && \
+    python -I omit_imagemath.py && \
     pip uninstall -y setuptools wheel pip
 COPY ocr-service/validation/install.py ocr-service/validation/patch_dependencies.py ocr-service/validation/manifest.json /tmp/validation-build/
 RUN python /tmp/validation-build/install.py /opt/validation && rm -rf /tmp/validation-build

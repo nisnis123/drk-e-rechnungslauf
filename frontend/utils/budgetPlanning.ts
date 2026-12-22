@@ -39,8 +39,8 @@ export function format(value: number) {
 export function planCents(value: string) {
   const clean = value.trim().replace(/\s*€$/, '');
   // A dot with three trailing digits is a German thousands separator.
-  const german = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(clean);
-  if (!german && !/^\d+\.\d{1,2}$/.test(clean)) return null;
+  const german = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2}0*)?$/.test(clean);
+  if (!german && !/^\d+\.\d{1,2}0*$/.test(clean)) return null;
   const amount = Number(german ? clean.replaceAll('.', '').replace(',', '.') : clean);
   return amount < 1e12 ? Math.round(amount * 100) : null;
 }

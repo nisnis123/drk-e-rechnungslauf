@@ -35,9 +35,11 @@ def labeled_fields(text):
                 except ValueError:
                     continue
             if key == 'amount':
-                amount = re.fullmatch(r'(?:(?:EUR|€)\s*)?(\d{1,16}|\d{1,3}(?:\.\d{3}){1,5}),(\d\d)(?:\s*(?:EUR|€))?', value)
+                amount = re.fullmatch(r'(?:(?:EUR|€)\s*)?(\d{1,16}|\d{1,3}(?:\.\d{3}){1,5}),(\d\d)0*(?:\s*(?:EUR|€))?', value)
                 if not amount:
                     continue
+                if len(amount[1]) <= 3 and re.search(r',\d{3}(?!\d)', value):
+                    continue  # A single separator followed by three digits can indicate thousands.
                 if 'EUR' in value or '€' in value:
                     found['currency'].add('EUR')
                 value = amount[1].replace('.', '') + '.' + amount[2]

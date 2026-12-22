@@ -10,12 +10,23 @@ Die Oberfläche zeigt die gemeinsamen Rechnungsangaben und die Kriterien der Zuo
 
 ## Weitere PDFs einordnen
 
-Vor der Erfassung muss das Sekretariat jeden ungeklärten PDF-Anhang der Nachricht ansehen und ausdrücklich zuordnen:
+Sind noch Anhänge einzuordnen, öffnet sich beim Bearbeiten im Sekretariat zuerst **Vorgänge zusammenstellen**. Jede Mappe steht für einen Vorgang. Oben unter **Noch offen** stehen die Dateien ohne Zuordnung. Über das Auge kannst du die Datei prüfen.
 
-- **Gleicher Vorgang:** Die Datei bleibt als Beilage beim gewählten Rechnungsoriginal erhalten und erzeugt keine weitere Rechnung.
-- **Eigener Vorgang:** Die Datei bleibt separat im Posteingang und wird eigenständig geprüft und erfasst.
+- Ziehe ein einfaches PDF am Dateinamen oder am Griff in die gewünschte Mappe. Bei langen Listen scrollt die Ansicht am oberen und unteren Rand mit. Auf dem Touchscreen verwendest du den Griff.
+- Alternativ öffnest du **Zuordnen** oder **Verschieben** und wählst unter dem Dateinamen **Anlage zu …**. Das PDF bleibt beim gewählten Rechnungsoriginal und erzeugt keine weitere Rechnung.
+- Für einen **eigenen Vorgang** ziehst du das PDF auf das Feld unter den Mappen oder wählst die gleichnamige Schaltfläche. Die Datei bleibt separat im Posteingang. Verschiebst du später ihr Hauptdokument als Anlage in eine andere Mappe, folgen ihm seine Anlagen.
 
-Bei mehreren Rechnungen kann das Sekretariat den passenden Zielvorgang auswählen. Entscheidungen sind nicht vorausgefüllt. Solange eine Entscheidung fehlt, ist die finanzielle Erfassung serverseitig gesperrt – auch für Budgetverantwortliche. Fehlerhafte oder noch nicht zuverlässig geprüfte strukturierte Dokumente können nicht als einfache Beilage zusammengefasst werden. Eine manuell zugeordnete Beilage kann nicht als alternative Rechnungsquelle gewählt werden.
+Gibt es genau eine vollständig geprüfte E-Rechnung, ist sie als Ziel für weitere einfache PDFs vorausgewählt. Das gilt auch, wenn zum selben Vorgang ein nachweislich inhaltsgleiches XML gehört. Bei mehreren möglichen Rechnungen oder offenen Regelkonflikten wählst du das Ziel selbst. Auch wenn im PDF erkannte Angaben zu Rechnungsnummer, Lieferant, USt-IdNr., Bruttobetrag, Währung oder Rechnungsdatum von der E-Rechnung abweichen, bleibt die Zuordnung offen. Prüfe insbesondere, ob ein weiteres PDF eine eigenständige Rechnung enthält.
+
+Hat das PDF bereits ein Budget, bleibt die Zuordnung bei einem anderen oder fehlenden Zielbudget offen. Beim Verschieben zeigt die Mappe, welches Budget wechselt oder entfällt. Bestätige die Änderung direkt unter der Datei. Wenn du das Ziel wechselst oder die Dateien erneut prüfen lässt, musst du die Änderung erneut bestätigen.
+
+Auch eine E-Rechnung mit formalen Mängeln kann als eigener Vorgang Anlagen erhalten. Ist die eingebettete Rechnungs-XML vollständig und gültig und meldet die Prüfung ausschließlich nachgewiesene PDF/A-Formatfehler, wird die Rechnung ebenfalls als Ziel vorgeschlagen. So kann etwa eine Zahlungserinnerung bei der Rechnung bleiben. Die Rechnung musst du weiterhin prüfen. Strukturierte Rechnungen lassen sich nicht als einfache Anlagen ablegen. War der Prüfdienst beim Import nicht erreichbar, kannst du die betroffene Datei mit **Erneut prüfen** neu einlesen lassen.
+
+Erst **Übernehmen** speichert die Entscheidung und öffnet die Rechnungserfassung. **Später** verwirft die Auswahl. Bis zur Zuordnung bleibt die finanzielle Erfassung auch für Budgetverantwortliche gesperrt. Eine manuell zugeordnete Anlage kann nicht als alternative Rechnungsquelle gewählt werden.
+
+Nach einer erfolgreichen erneuten Prüfung einer E-Rechnung greifen dieselben Zuordnungsregeln wie beim Import. Manuelle Budgetentscheidungen bleiben erhalten.
+
+Hast du eine Anlage versehentlich bestätigt, öffne unter **Belegoriginal** die Anhänge. Das Sekretariat kann mit **Anlage lösen** die Datei samt identischen Kopien als eigenen Vorgang zurücklegen. Falls das frühere Budget gespeichert und noch verfügbar ist, wird es wieder zugeordnet. Andernfalls bleibt die Budgetauswahl offen. Das ist nur bei offenen Vorgängen vor der Rechnungserfassung möglich. Während einer Dublettenklärung bleiben die Dateien zusammen.
 
 ## Rechnungsquelle wechseln
 

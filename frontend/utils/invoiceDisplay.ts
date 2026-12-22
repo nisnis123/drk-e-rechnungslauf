@@ -1,3 +1,5 @@
+import { decimalText } from './decimalInput.ts';
+
 import type { IssuedCredit } from '~/types/invoiceCorrection';
 
 type QuantitySource = string | number | null | undefined;
@@ -71,7 +73,7 @@ export function invoiceClosed(invoice: { is_archived: boolean; status: string; i
 export function invoiceTotals(items: Array<{ amount: string | number; currency?: string }>): string {
   const totals = new Map<string, bigint>();
   for (const item of items) {
-    const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(String(item.amount));
+    const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(decimalText(item.amount));
     if (!match) return 'Summe nicht verfügbar';
     const cents = (BigInt(match[2]!) * 100n + BigInt((match[3] || '').padEnd(2, '0'))) * (match[1] ? -1n : 1n);
     const currency = item.currency || 'EUR';

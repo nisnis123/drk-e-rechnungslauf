@@ -15,6 +15,7 @@
 !ocr-service/validation/rebase_tesseract_patch.py
 !ocr-service/validation/manifest.json
 !backend
+!backend/omit_imagemath.py
 !backend/core
 !backend/core/document_jobs.py
 !backend/core/invoice_ids.py

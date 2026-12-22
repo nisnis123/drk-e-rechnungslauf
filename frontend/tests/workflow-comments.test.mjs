@@ -12,6 +12,7 @@ import * as dispatch from '../utils/invoiceDispatch.ts';
 import * as bankImport from '../services/bankImport.ts';
 import * as outgoingDocument from '../services/outgoingDocument.ts';
 import * as invoiceDisplay from '../utils/invoiceDisplay.ts';
+import * as decimalInput from '../utils/decimalInput.ts';
 import * as paymentDates from '../utils/paymentDates.ts';
 import * as support from '../utils/supportReference.ts';
 
@@ -309,6 +310,7 @@ test('treasury explicitly chooses a valid discount and sends only the selected i
 test('the payment form also defaults to today for direct recording, outgoing invoices and credits', async () => {
   const view = component('../components/rechnungen/InvoiceSettlementForm.vue', name => {
     if (name === '~/utils/invoiceDisplay') return invoiceDisplay;
+    if (name === '~/utils/decimalInput') return decimalInput;
     if (name === '~/utils/paymentDates') return paymentDates;
     return require(name);
   }, { ref:vue.ref, computed:vue.computed, watch:vue.watch, useId:vue.useId });
@@ -325,7 +327,7 @@ function settlementHarness() {
   const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
   const module = {}, requests = [];
   const resolve = name => name.endsWith('paymentDates') ? { ...paymentDates, berlinDay:() => '2026-12-31' }
-    : name.endsWith('invoiceDisplay') ? invoiceDisplay : require(name);
+    : name.endsWith('decimalInput') ? decimalInput : name.endsWith('invoiceDisplay') ? invoiceDisplay : require(name);
   new Function('require', 'exports', 'ref', 'computed', 'watch', 'useId', '$fetch',
     transpile(compileScript(descriptor, { id:file }).content))(resolve, module, vue.ref, vue.computed, vue.watch,
     () => 'date', async (_, request) => requests.push(request.body));
@@ -353,6 +355,10 @@ test('the discount shortcut respects booking dates, explicit choices and the ful
     example.fillAmount('1209.32');
     assert.equal(example.amount.value, '1209,32');
     assert.equal(example.useReduction.value, true);
+    example.fillAmount('1209.3200');
+    assert.equal(example.useReduction.value, true);
+    example.fillAmount('1209.3201');
+    assert.equal(example.validAmount.value, false);
     example.fillAmount('1234.00');
     assert.equal(example.useReduction.value, false);
     example.fillAmount('1209.32');

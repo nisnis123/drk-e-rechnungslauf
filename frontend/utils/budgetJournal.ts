@@ -11,6 +11,7 @@ export interface BudgetJournalItem {
   income_outstanding?: number | null;
   currency: string;
   booking_date: string | null;
+  invoice_date: string | null;
   created_at: string;
   description: string;
   counterparty: string;
@@ -39,6 +40,17 @@ export interface BudgetJournal {
   open_expense_total: number;
   open_income_total: number;
   unconverted_invoice_count: number;
+}
+
+export function journalDates(entry: BudgetJournalItem) {
+  if (entry.source !== 'invoice') return [{ label: 'Zahlungsdatum', date: entry.booking_date }];
+  if (entry.is_supplier_credit) return [{ label: 'Buchung / Beleg', date: entry.booking_date }];
+
+  const dates = [{ label: 'Rechnungsdatum', date: entry.invoice_date }];
+  if (entry.booking_date && entry.booking_date !== entry.invoice_date) {
+    dates.push({ label: 'Buchungsdatum', date: entry.booking_date });
+  }
+  return dates;
 }
 
 export function journalInvoiceLink(entry: BudgetJournalItem): string | null {

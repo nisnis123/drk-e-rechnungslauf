@@ -54,7 +54,7 @@ def discount_amount(basis, percent):
 
 _DISCOUNT = re.compile(
     r"#SKONTO#TAGE=([0-9]{1,4})#PROZENT=([0-9]{1,3}\.[0-9]{2})#"
-    r"(?:BASISBETRAG=([0-9]{1,16}(?:\.[0-9]{1,2})?)#)?"
+    r"(?:BASISBETRAG=([0-9]{1,16}(?:\.[0-9]{1,2}0*)?)#)?"
 )
 
 
@@ -70,7 +70,7 @@ def with_discounts(metadata):
     except (TypeError, ValueError):
         issued = None
     amount = str(metadata.get("zahlbetrag"))
-    payable = Decimal(amount) if re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,2})?", amount) else None
+    payable = Decimal(amount).quantize(Decimal('0.01')) if re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,2}0*)?", amount) else None
     tiers = []
     for line in terms.split("\n"):
         match = _DISCOUNT.fullmatch(line.strip())

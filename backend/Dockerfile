@@ -4,9 +4,10 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/
 
 WORKDIR /app
 
-COPY requirements.txt requirements.lock.txt ./
+COPY requirements.txt requirements.lock.txt omit_imagemath.py ./
 
 RUN pip install --no-cache-dir -r requirements.lock.txt && pip check && \
+    python -I omit_imagemath.py && \
     pip uninstall -y setuptools wheel pip
 
 COPY . .

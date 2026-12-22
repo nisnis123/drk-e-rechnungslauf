@@ -10,7 +10,7 @@ import test_payment_discount
 from api.bank_import import Profile
 from app.bank_examples import sample_csv, sample_xml, ACCOUNT, OTHER
 from core.bank_match import near
-from core.bank_statement import parse_statement
+from core.bank_statement import money, parse_statement
 from core.invoice_balance import balance
 from models.bank_import import ImportedMovement
 from models.budget_booking import BudgetBooking
@@ -30,6 +30,16 @@ def statement(*rows):
 
 
 class StatementTests(unittest.TestCase):
+    def test_padding_is_exact_but_unmarked_grouping_in_csv_remains_ambiguous(self):
+        for raw in ('1020.3000', '1.020,3000', '1020,30'):
+            self.assertEqual(money(raw), Decimal('1020.30'))
+        self.assertEqual(money('1.000', xml=True), Decimal('1.00'))
+        for raw in ('1,000', '-1.000', '0.001', '1020,3001', '1.020,3001'):
+            with self.assertRaises(ValueError):
+                money(raw)
+        with self.assertRaises(ValueError):
+            money('1020.3001', xml=True)
+
     def test_cp1252_diacritics_signs_pending_and_reversal(self):
         rows, meta = parse_statement(sample_csv(DAY).encode('cp1252'), Profile())
         self.assertEqual(len(meta['headers']), 17)

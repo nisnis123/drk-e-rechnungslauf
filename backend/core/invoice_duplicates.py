@@ -66,7 +66,12 @@ class Decision(BaseModel):
 def money(raw):
     try:
         value = Decimal(str(raw).replace(',', '.'))
-        return format(value, '.2f') if value.is_finite() and abs(value) < Decimal('1e18') else None
+        if not value.is_finite() or value.copy_abs() >= Decimal('1e18'):
+            return None
+        cents = value.quantize(Decimal('0.01'))
+        if cents != value:
+            return None  # Rounding must not create evidence that amounts match.
+        return format(cents, '.2f') if cents else '0.00'
     except (InvalidOperation, ValueError):
         return None
 

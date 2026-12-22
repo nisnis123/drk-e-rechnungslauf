@@ -274,9 +274,13 @@ def normalize_number(value, *, currency):
     if currency:
         value = re.sub(r"\s*(?:EUR|€)$", "", value, flags=re.I).strip()
     # Explicit German decimal-comma notation, optional grouped thousands.
-    if re.fullmatch(r"-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,4}", value):
+    if currency and re.fullmatch(r"-?\d{1,3}[.,]\d{3}", value):
+        raise ValueError('Ambiguous numeric notation')
+    if re.fullmatch(r"-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,4}0*", value):
         value = value.replace('.', '').replace(',', '.')
     places = 2 if currency else 4
-    if not re.fullmatch(r"-?\d{1,14}(?:\.\d{1," + str(places) + r"})?", value):
+    # Trim padding only after the decimal separator. Never trim whole euros.
+    match = re.fullmatch(r"-?\d{1,14}(?:\.(\d{1," + str(places) + r"})0*)?", value)
+    if not match:
         raise ValueError('Ambiguous numeric notation')
-    return value
+    return value[:match.end(1)] if match[1] else value

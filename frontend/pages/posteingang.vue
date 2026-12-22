@@ -6,7 +6,11 @@
       <template #description><p class="page-description">{{ canManage ? 'Eine E-Mail, ein Arbeitsvorgang: Original prüfen, Budget wählen und Rechnung weitergeben.' : 'Rechnungsanhänge aus den Ihnen zugeordneten Budgets prüfen und erfassen.' }}</p></template>
       <template #actions><button class="secondary-button" :disabled="busy" @click="selected = null; perform(load)">Neu laden</button></template>
     </WorkspacePageHeader>
-    <p v-if="error && !selected" class="error-box" role="alert">{{ error }}</p><p v-if="notice && !selected" class="notice" role="status">{{ notice }}</p>
+    <InboxAttachmentDialog
+      v-if="reviewBundle" :files="reviewBundle" :busy="busy" :progress="progress" :error="error"
+      :sender="mailGroups.find(group => group.id === reviewBundle?.document.message_id)?.sender"
+      @resolve="resolveAttachments" @retry="retryAttachment" @close="closeFolders" />
+    <p v-if="error && !selected && !reviewBundle" class="error-box" role="alert">{{ error }}</p><p v-if="notice && !selected" class="notice" role="status">{{ notice }}</p>
     <div v-if="!selected" class="inbox-bar">
       <div class="inbox-views">
         <nav v-if="canManage" class="inbox-tabs" aria-label="Posteingangsbereiche">
@@ -48,7 +52,7 @@
       <div v-if="!selected" class="mail-list">
         <section v-for="group in mailGroups" :key="group.id" class="surface-card mail-case">
           <header class="mail-case-heading"><span class="mail-icon"><AppIcon name="inbox" /></span><div><p class="page-eyebrow">E-Mail · {{ date(group.imported_at) }}</p><h2>{{ group.subject || 'Rechnungseingang' }}</h2><p class="subtle">{{ group.sender || 'Nachricht aus Ihrem Zugriffsbereich' }}</p></div><span v-if="group.items.length > 1" class="badge">{{ group.items.length }} Anhänge / Vorgänge</span></header>
-          <p v-if="group.items.length > 1" class="mail-hint">Mehrere Anhänge in einer E-Mail: Beim Bearbeiten wählen Sie das Rechnungsoriginal. Nur tatsächlich getrennte Rechnungen werden als eigene Vorgänge erfasst.</p>
+          <p v-if="canManage && group.items.some(item => item.needs_attachment_review)" class="mail-hint">Beim Bearbeiten ordnen Sie zuerst die Anhänge dieser E-Mail den Vorgängen zu.</p>
           <article v-for="doc in group.items" :key="doc.id" class="mail-entry">
             <RechnungenDuplicateNotice compact :report="doc.duplicate_check" :documents="doc.duplicate_documents" :current="doc.comparison" />
             <p v-if="doc.duplicate_request" class="mail-hint">Klärung angefordert von {{ doc.duplicate_request.actor }}<template v-if="doc.duplicate_request.reason"> · {{ doc.duplicate_request.reason }}</template></p>
@@ -79,7 +83,7 @@
           <aside id="mail-original" class="mail-original surface-card card" tabindex="-1">
             <details
               v-if="attachmentBundle && (attachmentBundle.originals.length > 1 || attachmentBundle.needs_review)"
-              :key="selected.id" ref="attachments" class="mail-attachments">
+              :key="selected.id" ref="attachments" :open="attachmentBundle.needs_review" class="mail-attachments">
               <summary id="mail-attachments">
                 <h2 class="section-title">1. Belegoriginal</h2>
                 <span :class="{ pending: attachmentBundle.needs_review }">
@@ -89,7 +93,7 @@
               </summary>
               <InboxAttachmentBundle
                 :bundle="attachmentBundle" :selected-id="selected.id" :disabled="busy"
-                @select="selectSource" @resolve="resolveAttachments" />
+                @select="selectSource" @detach="detachAttachment" />
             </details>
             <h2 v-else class="section-title">1. Belegoriginal</h2>
             <RechnungenOriginalPreview
@@ -247,6 +251,7 @@ interface MailGroup { id: string; subject: string | null; sender: string | null;
 const mailGroups = ref<MailGroup[]>([]);
 const docs = ref<Document[]>([]); const messages = ref<Message[]>([]);
 const attachmentBundle = ref<InboxBundle | null>(null);
+const reviewBundle = ref<InboxBundle | null>(null);
 const selected = ref<Document | null>(null); const budgetId = ref<number | null>(null); const editor = ref<HTMLElement>();
 const multipleBudgets = ref(false);
 const budgetDistribution = ref<DistributionDraft[]>([]);
@@ -397,18 +402,23 @@ async function load() {
 async function open(doc: Document, keepSource = false) {
   if (busy.value) return;
   clearOriginal(); fieldErrors.value = {}; requirements.value = null; attachmentBundle.value = null; mailSender.value = null;
-  selected.value = doc; budgetId.value = doc.budget_id; reviewed.value = false; customReason.value = null; reviewReason.value = ''; preview.value = null; kind.value = 'invoice';
+  reviewed.value = false; customReason.value = null; reviewReason.value = ''; preview.value = null; kind.value = 'invoice';
   multipleBudgets.value = false;
   budgetDistribution.value = [];
   Object.assign(invoice, emptyInvoice());
   discount.value = discountDrafts();
   await perform(async () => {
-    await nextTick(); editor.value?.focus({ preventScroll: true }); editor.value?.scrollIntoView({ block: 'start' });
-    if (doc.error_code) return;
+    if (doc.error_code) { selected.value = doc; return; }
     const bundle = keepSource
       ? await $fetch<InboxBundle>(base + '/documents/' + doc.id + '/bundle')
       : await $fetch<InboxBundle>(base + '/documents/' + doc.id + '/bundle/prepare', { method: 'POST', body: { version: doc.version } });
+    if (bundle.can_resolve && bundle.needs_review) {
+      selected.value = null;
+      reviewBundle.value = bundle;
+      return;
+    }
     attachmentBundle.value = bundle; doc = bundle.document; selected.value = doc; budgetId.value = doc.budget_id;
+    await nextTick(); editor.value?.focus({ preventScroll: true }); editor.value?.scrollIntoView({ block: 'start' });
     previewRequest = new AbortController();
     const signal = previewRequest.signal;
     const results = await Promise.allSettled([
@@ -434,18 +444,57 @@ async function open(doc: Document, keepSource = false) {
     if (results[0]?.status === 'rejected') throw results[0].reason;
   }, 'Rechnungsdaten und Original werden geladen …');
 }
+async function detachAttachment(id: string) {
+  const bundle = attachmentBundle.value;
+  if (!bundle || busy.value) return;
+  await perform(async () => {
+    const updated = await $fetch<InboxBundle>(base + '/documents/' + bundle.document.id + '/bundle/detach', {
+      method: 'POST', body: { versions: bundle.versions, attachment_id: id }, retry: 0 });
+    menu.refresh();
+    if (attachmentBundle.value !== bundle) return;
+    attachmentBundle.value = updated;
+    selected.value = updated.document;
+    reviewed.value = false;
+    notice.value = 'Die Anlage liegt als eigener Vorgang im Posteingang.';
+  }, 'Anlage wird gelöst …');
+}
 async function selectSource(id: string) {
   if (busy.value) return;
   let next: Document | undefined;
   await perform(async () => { next = (await $fetch<InboxBundle>(base + '/documents/' + id + '/bundle')).document; });
   if (next) await open(next, true);
 }
-async function resolveAttachments(assignments: Record<string, string>) {
+function closeFolders() {
+  if (busy.value) return;
+  reviewBundle.value = null;
+  void perform(load);
+}
+async function retryAttachment(id: string, version: number) {
+  const review = reviewBundle.value;
+  if (!review || busy.value) return;
   let next: Document | undefined;
   await perform(async () => {
-    const result = await $fetch<InboxBundle>(base + '/documents/' + selected.value!.id + '/bundle', {
-      method: 'PUT', body: { versions: attachmentBundle.value!.versions, assignments }, retry: 0 });
+    const result = await $fetch<InboxBundle>(base + '/documents/' + id + '/bundle/recheck', {
+      method: 'POST', body: { version }, timeout: 130000, retry: 0 });
     menu.refresh();
+    const updated = result.originals.some(item => item.id === review.document.id)
+      ? result : await $fetch<InboxBundle>(base + '/documents/' + review.document.id + '/bundle');
+    if (reviewBundle.value !== review) return;
+    if (updated.can_resolve && updated.needs_review) reviewBundle.value = updated;
+    else { reviewBundle.value = null; next = updated.document; }
+  }, 'Anhang wird erneut geprüft …');
+  if (next) await open(next, true);
+}
+async function resolveAttachments(assignments: Record<string, string>, confirmedBudgetChanges?: Record<string, string>) {
+  const review = reviewBundle.value;
+  if (!review || busy.value) return;
+  let next: Document | undefined;
+  await perform(async () => {
+    const result = await $fetch<InboxBundle>(base + '/documents/' + review.document.id + '/bundle', {
+      method: 'PUT', body: { versions: review.versions, assignments, confirmed_budget_changes: confirmedBudgetChanges }, retry: 0 });
+    menu.refresh();
+    if (reviewBundle.value !== review) return;
+    reviewBundle.value = null;
     next = result.document;
   }, 'Anhänge werden zugeordnet …');
   if (next) { await open(next, true); notice.value = 'Anhänge zugeordnet. Bitte die Rechnungsdaten prüfen und den Vorgang erfassen.'; }
@@ -484,7 +533,7 @@ async function convert() {
   if (terms?.error) fieldErrors.value.manual_discount = terms.error;
   if (!valid || terms?.error) { await showErrors(); return; }
   if (multipleBudgets.value) {
-    const issue = distributionError(budgetDistribution.value, invoice.amount);
+    const issue = distributionError(budgetDistribution.value, invoice.amount, budgetId.value);
     if (issue) {
       fieldErrors.value.budget_distribution = issue;
       await showErrors();
@@ -516,7 +565,7 @@ function retryMove() { return perform(async () => {
   currentMessage.value = await $fetch<Message>(base + '/messages/' + message.id); await load();
 }); }
 watch(selected, value => { if (!value) clearOriginal(); });
-watch(documentId, () => { section.value = 'documents'; skip.value = 0; selected.value = null; perform(load); });
+watch(documentId, () => { section.value = 'documents'; skip.value = 0; selected.value = null; reviewBundle.value = null; perform(load); });
 onBeforeUnmount(() => { previewRequest?.abort(); clearOriginal(); });
 onMounted(() => perform(load));
 </script>

@@ -1,11 +1,12 @@
+import { comparableDecimal } from './decimalInput.ts';
+
 export interface SourceCorrection { original: unknown; value: unknown }
 export type SourceCorrections = Record<string, SourceCorrection>;
 
 function normalized(key: string, value: unknown): string {
   if (value == null || value === '') return '';
   if (['amount', 'payment_amount', 'total_net_amount', 'total_tax_amount', 'discount_percentage'].includes(key)) {
-    const amount = Number(String(value).replace(',', '.'));
-    return Number.isFinite(amount) ? String(amount) : String(value);
+    return comparableDecimal(String(value));
   }
   if (key.endsWith('_date') || key.startsWith('service_period_')) return String(value).slice(0, 10);
   if (key === 'iban') return String(value).replace(/\s/g, '').toUpperCase();

@@ -156,6 +156,51 @@ class BudgetDistributionTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.make('50')
 
+    def test_signed_shares_cannot_reverse_a_line_or_invent_a_return(self):
+        from fastapi import HTTPException
+        from schema.budget_distribution import DistributionLine
+        for amount, quantity, amounts, quantities in [
+                ('10', '2', ('12', '-2'), ('1', '1')),
+                ('-10', '-2', ('-12', '2'), ('-1', '-1')),
+                ('-10', '-2', ('-15', '5'), ('-3', '1')),
+                ('0', '2', ('0', '0'), ('1', '1')),
+                ('10', '0', ('5', '5'), ('0', '0'))]:
+            with self.subTest(amounts=amounts, quantities=quantities), self.assertRaises(ValidationError):
+                DistributionLine(position='1', description='Ware', amount=amount, quantity=quantity,
+                    shares=[dict(budget_id=i, amount=a, quantity=q) for i, (a, q) in enumerate(zip(amounts, quantities), 1)])
+        with self.assertRaises(HTTPException) as error:
+            self.make(budget_distribution=[dict(position='manual:1', description='Abzug', amount='-5',
+                shares=[dict(budget_id=1, amount='-5')])])
+        self.assertEqual(error.exception.status_code, 422)
+
+    def test_padded_decimal_values_preserve_return_and_tax_group(self):
+        from core.budget_distribution import source_lines
+        rows = source_lines(dict(gesamtbetrag_brutto='101.3300', posten=[
+            dict(positions_gesamtpreis_netto=net, umsatzsteuersatz=rate) for net, rate in
+            [('100.00', '19'), ('57.98', '19.0'), ('-72.8300', '19.0000')]]))
+        self.assertEqual([row['amount'] for row in rows.values()],
+                         [Decimal('119'), Decimal('69'), Decimal('-86.67')])
+
+    def test_quantity_rounding_never_creates_an_opposite_sign_final_share(self):
+        from schema.budget_distribution import DistributionLine
+        for sign in ('', '-'):
+            def validate(parts):
+                return DistributionLine(position='3', description='Pfand', amount=sign + '0.0200',
+                    quantity=sign + '4.0000000', shares=[dict(budget_id=i, quantity=sign + '1.0000000',
+                    amount=sign + value) for i, value in enumerate(parts, 1)])
+            validate(['0.01', '0.01', '0', '0'])
+            with self.assertRaises(ValidationError):
+                validate(['0.01', '0.01', '0.01', '0'])
+            with self.assertRaises(ValidationError):
+                validate(['0.01', '0', '0.01', '0'])
+
+    def test_negative_tax_base_and_last_return_use_symmetric_rounding(self):
+        from core.budget_distribution import source_lines
+        rows = source_lines(dict(gesamtbetrag_brutto='1.78', posten=[
+            dict(positions_gesamtpreis_netto=net, umsatzsteuersatz='19') for net in ('-0.50', '3', '-1')]))
+        self.assertEqual([row['amount'] for row in rows.values()],
+                         [Decimal('-0.60'), Decimal('3.58'), Decimal('-1.20')])
+
     def test_replacing_and_releasing_allocations_preserves_each_budget_balance(self):
         id = self.make()
         lines = [dict(position='manual:all', description='Bestellung', amount='100', shares=[dict(budget_id=1, amount='35'), dict(budget_id=2, amount='65')])]

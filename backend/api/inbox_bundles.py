@@ -17,12 +17,14 @@ from core.incoming_documents import check_incoming, FIELD_MAP, require_intact_in
 from core.incoming_policy import validate_intake
 from core.invoice_integrity import check_revision, require_open
 from core.mailbox_cases import (OPEN, auto_group, can_choose_source, kind, match, members,
-                                message_documents, root_id, structured, unresolved)
+                                message_documents, money, normalized, root_id, structured, unresolved)
+from core.mailbox_rules import apply_document_rules, invoice_values
 from core.provisioning import security_event
 from core.security import require_permission, valid_access_token
 from database import get_db
+from models.budget import Budget
 from models.invoice import InvoiceItem, InvoiceStatus
-from models.mailbox import InboxDocument
+from models.mailbox import InboxDocument, InboxMessage
 from models.workflows import Workflows
 from schema.invoice import InvoiceCreate
 
@@ -38,18 +40,103 @@ def summary(row):
             'metadata': (row.extracted or {}).get('metadata') or {}}
 
 
+def attachment_target(row):
+    # A failed conformance check prevents trusting the data, not keeping
+    # another PDF alongside the original for manual review.
+    data = row.extracted or {}
+    return (not row.related_to and row.status in OPEN and not row.error_code
+            and row.media_type in {'application/pdf', 'application/xml'}
+            and not data.get('validation_error'))
+
+
+PDFA_DEFECTS = {'PDF_A_NONCOMPLIANT', 'PDF_A_FONT_NOT_EMBEDDED', 'PDF_A_LINK_FLAGS_MISSING'}
+
+
+def suggested_invoice(row):
+    if structured(row):
+        return True
+    # A PDF/A defect alone does not disqualify an invoice as a suggested
+    # destination. Keep it untrusted for identity matching and intake.
+    data = row.extracted or {}
+    report = data.get('validation_report') or {}
+    errors = [issue for issue in report.get('issues', []) if issue.get('severity') not in {'information', 'warning'}]
+    return bool(attachment_target(row) and row.media_type == 'application/pdf' and data.get('metadata')
+                and report.get('input_sha256') == row.sha256 and report.get('scope') == 'hybrid_pdf'
+                and report.get('status') == 'ungueltig' and report.get('xml_valid') is True
+                and report.get('pdfa_valid') is False and report.get('partial_profile') is False
+                and not report.get('issues_truncated') and errors
+                and all(issue.get('severity') == 'error' and issue.get('code') in PDFA_DEFECTS for issue in errors))
+
+
+def pdf_conflicts(hints, metadata):
+    """Hints can veto a default. They never establish the identity of an invoice."""
+    for hint, key, label, normalize in (
+            ('invoice_number', 'rechnungsnummer', 'Rechnungsnummer', lambda v: str(v or '').strip()),
+            ('supplier_name', 'lieferant_name', 'Lieferant', normalized),
+            ('vat_id', 'ust_idnr', 'USt-IdNr.', lambda v: ''.join(normalized(v).split())),
+            ('amount', 'gesamtbetrag_brutto', 'Bruttobetrag', money),
+            ('currency', 'waehrung', 'Währung', normalized),
+            ('invoice_date', 'rechnungsdatum', 'Rechnungsdatum', normalized)):
+        if hints.get(hint) not in (None, '') and (
+                normalize(hints[hint]) is None or normalize(hints[hint]) != normalize(metadata.get(key))):
+            yield label
+
+
+def folder_summary(row):
+    item = {**summary(row), 'budget_id': row.budget_id}
+    if (row.extracted or {}).get('rule_conflict'):
+        item['assignment_warning'] = 'Widersprüchliche Budgetregeln. Bitte Zuordnung prüfen.'
+    return item
+
+
+def pending_files(rows, pending):
+    roots = [r for r in rows if not r.related_to and r.status in OPEN and not r.error_code]
+    candidates = [r for r in roots if kind(r) != 'pdf']
+    invoice = candidates[0] if len(candidates) == 1 and suggested_invoice(candidates[0]) else None
+    result = []
+    for row in pending:
+        data = row.extracted or {}
+        item = folder_summary(row)
+        item['can_retry'] = bool(data.get('validation_error'))
+        if invoice and item['kind'] == 'pdf':
+            conflicts = list(pdf_conflicts(data.get('pdf_hints') or {}, invoice.extracted['metadata']))
+            if conflicts:
+                item['assignment_warning'] = 'Mögliche eigene Rechnung. Bitte prüfen (' + ', '.join(conflicts) + ').'
+            elif row.budget_id and row.budget_id != invoice.budget_id:
+                item['assignment_warning'] = f'Bisheriges Budget B{row.budget_id}.'
+            elif not any(d.get('rule_conflict') or d.get('duplicate_request') for d in (data, invoice.extracted)):
+                item['suggested_target_id'] = invoice.id
+        result.append(item)
+    return result
+
+
+def detachable(group):
+    # Matched originals stay together and financial cases must never be split here.
+    if any(r.status not in OPEN or r.invoice_id or r.error_code or
+           (r.extracted or {}).get('incoming_cancellation_id') or
+           (r.extracted or {}).get('duplicate_request') for r in group):
+        return []
+    return [r for r in group if r.related_to and kind(r) == 'pdf' and
+            (r.extracted or {}).get('case_role') == 'supporting' and
+            (r.extracted.get('attachment_decision') or {}).get('target_id') == r.related_to]
+
+
 def bundle(db, token, row):
     rows = message_documents(db, row.message_id)
     visible_ids = {r.id for r in documents(db, token).with_entities(InboxDocument.id).filter(InboxDocument.message_id == row.message_id).all()}
     pending = unresolved(rows)
     manager = 'secretary' in roles_for(token)
+    targets = [r for r in rows if attachment_target(r)] if manager else []
+    folder_ids = {r.id for r in targets + pending} if manager and pending else set()
+    group = members(rows, row)
+    removable = detachable(group) if manager and not pending else []
     return {'document': info(db, token, row), 'primary_id': root_id(row),
             'can_choose': can_choose_source(db, token, row.budget_id),
             'needs_review': bool(pending), 'can_resolve': manager,
-            'originals': [summary(r) for r in members(rows, row) if r.id in visible_ids],
-            'pending': [summary(r) for r in pending] if manager else [],
-            'targets': [summary(r) for r in rows if not r.related_to and not r.error_code
-                        and r.status in OPEN and kind(r) != 'uncertain'] if manager else [],
+            'originals': [{**summary(r), 'can_detach': r in removable} for r in group if r.id in visible_ids],
+            'pending': pending_files(rows, pending) if manager else [],
+            'targets': [folder_summary(r) for r in targets],
+            'companions': [summary(r) for r in rows if r.related_to in folder_ids and r.id in visible_ids],
             'versions': {r.id: r.version for r in rows} if manager else {}}
 
 
@@ -70,10 +157,100 @@ def get_bundle(document_id: str, db: Session = Depends(get_db), token=Depends(va
     return bundle(db, token, document(db, token, document_id))
 
 
-class AttachmentPlan(BaseModel):
+class AttachmentVersions(BaseModel):
     model_config = ConfigDict(extra='forbid')
     versions: dict[str, int] = Field(max_length=30)
+
+
+class AttachmentPlan(AttachmentVersions):
     assignments: dict[str, str] = Field(max_length=30)
+    confirmed_budget_changes: dict[str, str] = Field(default_factory=dict, max_length=30)
+
+
+class DetachAttachment(AttachmentVersions):
+    attachment_id: str = Field(max_length=36)
+
+
+@router.post('/documents/{document_id}/bundle/detach')
+def detach(document_id: str, value: DetachAttachment, request: Request, db: Session = Depends(get_db)):
+    from core.local_ai import candidate_budgets
+    _, token, actor = locked_financial_context(db, request, 'inbox.manage')
+    secretariat(token)
+    row = document(db, token, document_id)
+    rows = message_documents(db, row.message_id, locked=True)
+    group = members(rows, row)
+    parts = detachable(group)
+    item = next((r for r in parts if r.id == value.attachment_id), None)
+    if (not item or row in parts or unresolved(rows) or
+            value.versions != {r.id: r.version for r in rows}):
+        raise HTTPException(409, 'Die Anlage kann nicht mehr gelöst werden. Bitte neu laden.')
+    # A byte-identical copy of a simple PDF was a companion before assignment.
+    # Splitting off only one copy would expose two copies for separate intake.
+    previous = item.extracted['attachment_decision']
+    copies = [part for part in parts if part.sha256 == item.sha256 and
+              part.extracted['attachment_decision'].get('previous_primary_id') == previous.get('previous_primary_id')]
+    primary = next((p for p in copies if p.id == previous.get('previous_primary_id')), item)
+    budget_id = previous.get('previous_budget_id')
+    if budget_id and not candidate_budgets(db).filter(Budget.id == budget_id).with_for_update().first():
+        budget_id = None
+    now = utcnow()
+    for part in copies:
+        part.related_to = None if part == primary else primary.id
+        part.budget_id, part.status = budget_id, 'assigned' if budget_id else 'new'
+        part.assignment_rule_id = part.extracted['attachment_decision'].get('previous_rule_id') if budget_id else None
+        part.extracted = {**part.extracted, 'case_role': 'primary' if part == primary else 'alternative',
+                          'case_evidence': [] if part == primary else match(primary, part),
+                          'attachment_decision': {'target_id': primary.id, 'actor_id': actor, 'at': now.isoformat()}}
+    for part in group:
+        part.version += 1
+        part.modified_at = now
+    security_event(db, 'inbox.attachment_detached', actor_id=actor, target_id=row.message_id,
+                   details={'source': root_id(row), 'detached': [p.id for p in copies], 'budget_id': budget_id})
+    db.commit()
+    return bundle(db, token, row)
+
+
+@router.post('/documents/{document_id}/bundle/recheck')
+async def recheck(document_id: str, value: Mutation, request: Request, db: Session = Depends(get_db)):
+    """Retry a technical import failure without treating an unchecked PDF as a supplement."""
+    def current():
+        _, token, actor = locked_financial_context(db, request, 'inbox.manage')
+        secretariat(token)
+        row = document(db, token, document_id, value.version)
+        rows = message_documents(db, row.message_id, locked=True)
+        if row not in unresolved(rows) or not (row.extracted or {}).get('validation_error'):
+            raise HTTPException(409, 'Die Datei ist nicht mehr zur erneuten Prüfung vorgemerkt. Bitte neu laden.')
+        return token, actor, row, rows
+
+    def read():
+        _, _, row, _ = current()
+        content, filename = row.content, row.filename
+        db.rollback()
+        return content, filename
+
+    content, filename = await run_in_threadpool(read)
+    checked = await check_incoming(content, filename)
+
+    def persist():
+        from core.incoming_check_cache import pack
+        token, actor, row, rows = current()
+        if row.content != content or row.filename != filename or checked.report['input_sha256'] != row.sha256:
+            raise HTTPException(409, 'Das Original wurde geändert. Bitte neu laden.')
+        row.extracted = {**row.extracted, 'validation_error': None, 'validation_report': checked.report,
+                         'metadata': checked.metadata, 'pdf_hints': checked.pdf_hints,
+                         'original_hashes': checked.preview()['original_hashes']}
+        row.check_cache = pack(checked)
+        if checked.structured:
+            sender = db.query(InboxMessage.sender).filter_by(id=row.message_id).scalar()
+            apply_document_rules(db, row, invoice_values(sender, checked.metadata))
+        row.version += 1
+        row.modified_at = utcnow()
+        auto_group(rows)
+        security_event(db, 'inbox.attachment_rechecked', actor_id=actor, target_id=row.id)
+        db.commit()
+        return bundle(db, token, next(r for r in rows if r.id == root_id(row)))
+
+    return await run_in_threadpool(persist)
 
 
 @router.put('/documents/{document_id}/bundle')
@@ -88,22 +265,33 @@ def resolve(document_id: str, value: AttachmentPlan, request: Request, db: Sessi
     if set(value.assignments) != {r.id for r in pending}:
         raise HTTPException(422, 'Bitte für jeden ungeklärten Anhang einen Vorgang auswählen.')
     roots = {r.id: r for r in rows if not r.related_to and r.status in OPEN and not r.error_code}
+    changes = {}
+    groups = {}
     for item in pending:
         target_id = value.assignments[item.id]
         target = roots.get(target_id)
         if not target or value.assignments.get(target_id, target_id) != target_id:
             raise HTTPException(422, 'Bitte direkt einen eigenständigen Vorgang wählen; gegenseitige Zuordnungen sind nicht möglich.')
-        if target_id != item.id and (kind(item) != 'pdf' or kind(target) == 'uncertain'):
+        if target_id != item.id and (kind(item) != 'pdf' or not attachment_target(target)):
             raise HTTPException(422, 'Ungeprüfte strukturierte Daten dürfen nicht als Beilage zusammengefasst werden.')
+        groups[item.id] = members(rows, item)
+        if item.budget_id and item.budget_id != target.budget_id:
+            changes[item.id] = target_id
+    if changes != value.confirmed_budget_changes:
+        raise HTTPException(422, 'Bitte jede Änderung einer bestehenden Budgetzuordnung ausdrücklich bestätigen.')
     for item in pending:
         target = roots[value.assignments[item.id]]
-        original_members = members(rows, item)
-        for part in original_members:
+        for part in groups[item.id]:
+            decision = {'target_id': target.id, 'actor_id': actor, 'at': utcnow().isoformat()}
             if target.id != item.id:
+                decision.update(previous_primary_id=item.id, previous_budget_id=part.budget_id,
+                                previous_rule_id=part.assignment_rule_id)
+                if part.budget_id != target.budget_id:
+                    part.assignment_rule_id = None
                 part.related_to, part.budget_id = target.id, target.budget_id
                 part.status = 'assigned' if target.budget_id else 'new'
             part.extracted = {**(part.extracted or {}),
-                'attachment_decision': {'target_id': target.id, 'actor_id': actor, 'at': utcnow().isoformat()},
+                'attachment_decision': decision,
                 **({'case_role': 'supporting', 'case_evidence': ['Vom Sekretariat demselben Vorgang zugeordnet']}
                    if target.id != item.id else {})}
     # Every open source revision changes, invalidating concurrent previews/conversions.
@@ -112,7 +300,7 @@ def resolve(document_id: str, value: AttachmentPlan, request: Request, db: Sessi
             item.version += 1
             item.modified_at = utcnow()
     security_event(db, 'inbox.attachments_resolved', actor_id=actor, target_id=row.message_id,
-                   details={'assignments': value.assignments})
+                   details={'assignments': value.assignments, 'confirmed_budget_changes': changes})
     db.commit()
     return bundle(db, token, next(r for r in rows if r.id == root_id(row)))
 

@@ -6,6 +6,7 @@ from lxml import etree
 from core.duplicate_lines import line_keys
 from core.einvoice_extract import extract_pdf, extract_xml
 from core.invoice_document import InvoiceDocument
+from core.invoice_discounts import with_discounts
 from core.invoice_xml import NS, cii, node, ubl
 from schema.e_invoice import RechnungsMetadaten
 from tests.invoice_samples import invoice_data
@@ -13,6 +14,14 @@ from test_document_processing import pdf_with_xml
 
 
 class IncomingDiscountTests(unittest.TestCase):
+    def test_payment_and_partial_basis_allow_padding_but_no_subcent_rounding(self):
+        def tiers(amount, basis):
+            return with_discounts(dict(zahlbetrag=amount, waehrung='EUR',
+                zahlungsbedingung_text=f'#SKONTO#TAGE=5#PROZENT=2.00#BASISBETRAG={basis}#')).get('skontostaffeln')
+        self.assertEqual(tiers('100.0000', '50.0000')[0]['zahlbetrag'], '99.00')
+        self.assertNotIn('zahlbetrag', tiers('100.0001', '50.00')[0])
+        self.assertIsNone(tiers('100.00', '50.0001'))
+
     def test_hybrid_and_ubl_keep_the_full_amount_and_show_the_product(self):
         terms = "Bitte Belegnummer angeben.\n#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=25.25#"
         doc = InvoiceDocument(**invoice_data(zahlungsbedingung_text=terms, vorausgezahlt="20"))

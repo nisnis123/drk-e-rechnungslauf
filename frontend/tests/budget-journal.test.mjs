@@ -5,7 +5,27 @@ import { createRequire } from 'node:module';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
-import { canReverseJournalEntry, journalInvoiceLink, journalStatus } from '../utils/budgetJournal.ts';
+import { canReverseJournalEntry, journalDates, journalInvoiceLink, journalStatus } from '../utils/budgetJournal.ts';
+
+test('invoice dates stay separate from later bookings, including archived invoices', () => {
+  const invoice = { source: 'invoice', kind: 'income', is_archived: true, invoice_date: '2026-01-15', booking_date: '2026-01-24' };
+  const issued = { label: 'Rechnungsdatum', date: '2026-01-15' };
+  const booked = { label: 'Buchungsdatum', date: '2026-01-24' };
+  assert.deepEqual(journalDates(invoice), [issued, booked]);
+  assert.deepEqual(journalDates({ ...invoice, kind: 'expense' }), [issued, booked]);
+  assert.deepEqual(journalDates({ ...invoice, invoice_date: null }), [{ label: 'Rechnungsdatum', date: null }, booked]);
+  assert.deepEqual(journalDates({ ...invoice, booking_date: invoice.invoice_date }), [issued]);
+  assert.deepEqual(journalDates({ ...invoice, booking_date: null }), [issued]);
+});
+
+test('manual payments, refunds and supplier credits retain their own date labels', () => {
+  const entry = { booking_date: '2026-01-24' };
+  for (const source of ['manual', 'refund']) {
+    assert.deepEqual(journalDates({ ...entry, source }), [{ label: 'Zahlungsdatum', date: entry.booking_date }]);
+  }
+  assert.deepEqual(journalDates({ ...entry, source: 'invoice', is_supplier_credit: true }),
+    [{ label: 'Buchung / Beleg', date: entry.booking_date }]);
+});
 
 test('journal links open the correct invoice detail and never link manual IDs as invoices', () => {
   assert.equal(journalInvoiceLink({ source: 'invoice', kind: 'income', id: 7 }), '/rechnungen/RechnungsDetails?id=7');

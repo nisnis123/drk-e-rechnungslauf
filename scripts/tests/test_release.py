@@ -61,6 +61,11 @@ class ReleaseTests(unittest.TestCase):
                                                    'app/backend/app/verify_', 'app/ocr-service/validation_tests/'))
                                      for n in manifest['files']))
                 self.assertIn('app/backend/app/identity_recovery.py', manifest['files'])
+                self.assertIn('app/backend/omit_imagemath.py', manifest['files'])
+                self.assertIn(b'!backend/omit_imagemath.py', archive.read('app/.dockerignore'))
+                for service in ('backend', 'ocr-service'):
+                    dockerfile = archive.read(f'app/{service}/Dockerfile')
+                    self.assertIn(b'python -I omit_imagemath.py &&', dockerfile)
                 self.assertEqual(manifest['version'], metadata['version'])
                 self.assertFalse(manifest['development'])
                 app_version = json.loads(archive.read('app/frontend/app-version.json'))

@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 from keycloak_policy import production_realm
 
 ORIGIN = "http://localhost:8080"
+EXPECTED_VERSION = "26.8.4"
 
 
 def request(path, *, token=None, method="GET", data=None, form=None):
@@ -56,7 +57,8 @@ def main():
         return value
 
     info = admin("serverinfo")
-    assert info["systemInfo"]["version"] == "26.8.3"
+    version = info["systemInfo"]["version"]
+    assert version == EXPECTED_VERSION, f"Expected Keycloak {EXPECTED_VERSION}, found {version}"
     assert any(t["name"] == "drk" for t in info["themes"]["login"])
     for name in ("master", "DRK-local"):
         realm = admin("realms/" + name)
@@ -135,7 +137,7 @@ def main():
     finally:
         if created:
             admin("realms/" + name, "DELETE", expected=204)
-    print("Keycloak 26.8.3: theme discovery, realm/client defenses, exact scopes, refresh replay, production realm/MFA import, weak-password rejection and temporary lockout passed.")
+    print(f"Keycloak {version}: theme discovery, realm/client defenses, exact scopes, refresh replay, production realm/MFA import, weak-password rejection and temporary lockout passed.")
     print("Temporary test realm removed; synthetic password grant disabled. Interactive login/passkey/OTP visual checks remain separate.")
 
 
