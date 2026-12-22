@@ -235,12 +235,28 @@ class BundleTests(TestCase):
             report = row.extracted['validation_report']
             for change in ({'xml_valid': False}, {'partial_profile': True}, {'input_sha256': 'other'},
                            {'issues_truncated': True},
+                           {'issues': []}, {'issues': [{'severity': 'error', 'code': 'PDF_A_NOT_CONFIRMED'}]},
+                           {'issues': [*report['issues'], {'severity': 'fatal', 'code': 'OTHER'}]},
+                           {'issues': [*report['issues'], {'severity': 'exception', 'code': 'OTHER'}]},
                            {'issues': [*report['issues'], {'severity': 'error', 'code': 'OTHER'}]}):
                 with self.subTest(change=change):
                     row.extracted = {**row.extracted, 'validation_report': {**report, **change}}
                     db.commit()
                     pending = {item['id']: item for item in self.bundle()['pending']}
                     self.assertNotIn('suggested_target_id', pending[extra])
+
+    def test_pdfa_font_and_link_errors_only_affect_the_container(self):
+        main, extra = self.seed_pdfa_failure()
+        with self.sessions() as db:
+            row = db.get(InboxDocument, main)
+            row.extracted = {**row.extracted, 'validation_report': {
+                **row.extracted['validation_report'], 'issues': [
+                    {'severity': 'error', 'code': 'PDF_A_FONT_NOT_EMBEDDED'},
+                    {'severity': 'error', 'code': 'PDF_A_LINK_FLAGS_MISSING'}]}}
+            db.commit()
+        pending = {item['id']: item for item in self.bundle()['pending']}
+        self.assertEqual(pending[extra]['suggested_target_id'], main)
+        self.assertEqual(pending[main]['kind'], 'uncertain')
 
     def test_multiple_invoices_or_conflicting_pdf_do_not_suggest_a_target(self):
         self.seed(extras=1, xml_changes={'rechnungsnummer': 'BUNDLE-2'})

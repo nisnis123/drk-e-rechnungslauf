@@ -47,6 +47,9 @@ def attachment_target(row):
             and not data.get('validation_error'))
 
 
+PDFA_DEFECTS = {'PDF_A_NONCOMPLIANT', 'PDF_A_FONT_NOT_EMBEDDED', 'PDF_A_LINK_FLAGS_MISSING'}
+
+
 def suggested_invoice(row):
     if structured(row):
         return True
@@ -54,13 +57,13 @@ def suggested_invoice(row):
     # destination. Keep it untrusted for identity matching and intake.
     data = row.extracted or {}
     report = data.get('validation_report') or {}
+    errors = [issue for issue in report.get('issues', []) if issue.get('severity') not in {'information', 'warning'}]
     return bool(attachment_target(row) and row.media_type == 'application/pdf' and data.get('metadata')
                 and report.get('input_sha256') == row.sha256 and report.get('scope') == 'hybrid_pdf'
                 and report.get('status') == 'ungueltig' and report.get('xml_valid') is True
                 and report.get('pdfa_valid') is False and report.get('partial_profile') is False
-                and not report.get('issues_truncated')
-                and {issue.get('code') for issue in report.get('issues', []) if issue.get('severity') == 'error'}
-                == {'PDF_A_NONCOMPLIANT'})
+                and not report.get('issues_truncated') and errors
+                and all(issue.get('severity') == 'error' and issue.get('code') in PDFA_DEFECTS for issue in errors))
 
 
 def pending_files(rows, pending):
