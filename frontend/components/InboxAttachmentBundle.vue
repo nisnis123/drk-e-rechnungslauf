@@ -19,7 +19,20 @@
     </fieldset>
     <p v-if="evidence.length" class="match-proof"><span aria-hidden="true">✓</span><span><strong>Zuordnung nachvollzogen</strong><br>{{ evidence.join(' · ') }}</span></p>
     <p v-if="sources.length > 1" class="bundle-note">Sekretariat und zuständige Budgetverantwortliche können die Quelle bis zur Genehmigung wechseln. Nach einem Wechsel müssen die Angaben erneut geprüft werden.</p>
-    <div v-if="supporting.length" class="supporting"><strong>Beilagen zum selben Vorgang</strong><a v-for="item in supporting" :key="item.id" :href="fileUrl(item.id)">{{ item.filename }} <span>Herunterladen ↗</span></a></div>
+    <div v-if="supporting.length" class="supporting">
+      <strong>Beilagen zum selben Vorgang</strong>
+      <div v-for="item in supporting" :key="item.id" class="attachment">
+        <a :href="fileUrl(item.id)">{{ item.filename }} <span>Herunterladen ↗</span></a>
+        <template v-if="item.can_detach">
+          <button v-if="detaching !== item.id" type="button" class="secondary-button" :disabled="disabled" @click="detaching = item.id">Anlage lösen</button>
+          <div v-else class="detach">
+            <p>Diese Datei mit identischen Kopien als eigenen Vorgang in den Posteingang zurücklegen?</p>
+            <button type="button" class="secondary-button" :disabled="disabled" @click="detaching = ''">Abbrechen</button>
+            <button type="button" class="primary-button" :disabled="disabled" @click="$emit('detach', item.id)">Als eigenen Vorgang lösen</button>
+          </div>
+        </template>
+      </div>
+    </div>
 
     <p v-if="bundle.needs_review" class="bundle-note">Das Sekretariat klärt zuerst die weiteren Anhänge dieser Nachricht. Danach kann dieser Vorgang erfasst werden.</p>
   </section>
@@ -28,7 +41,8 @@
 import { originalLabel, type InboxBundle } from '~/types/inboxBundle';
 import { invoiceMoney } from '~/utils/invoiceDisplay';
 const props = defineProps<{ bundle: InboxBundle; selectedId: string; disabled?: boolean }>();
-defineEmits<{ select: [id: string] }>();
+defineEmits<{ select: [id: string]; detach: [id: string] }>();
+const detaching = ref('');
 const sources = computed(() => props.bundle.originals.filter(item => item.role !== 'supporting'));
 const supporting = computed(() => props.bundle.originals.filter(item => item.role === 'supporting'));
 const evidence = computed(() => [...new Set(sources.value.flatMap(item => item.evidence))]);
@@ -36,6 +50,9 @@ const identity = computed(() => props.bundle.originals.find(item => item.id === 
 const fileUrl = (id: string) => '/api/v1/inbox/documents/' + id + '/file';
 </script>
 <style scoped>
+.attachment,.detach { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.attachment a { flex:1 1 220px; }
+.detach p { flex-basis:100%; }
 .attachment-bundle { padding:0 0 16px; margin:16px 0 20px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .identity-strip { display:grid; grid-template-columns:1fr 1.4fr 1fr; gap:16px; padding:18px 0; margin:18px 0 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }.identity-strip dt { color:var(--muted); font-size:.74rem; margin-bottom:6px; }.identity-strip dd { margin:0; font-size:.88rem; font-weight:650; overflow-wrap:anywhere; }
 .bundle-heading { display:flex; align-items:flex-start; gap:16px; }.bundle-heading > div:nth-child(2) { flex:1; min-width:0; }.bundle-symbol { width:44px; height:48px; flex-shrink:0; border-radius:12px; display:grid; place-items:center; color:var(--accent-text); background:var(--surface-subtle); }.bundle-symbol svg { width:27px; height:27px; }

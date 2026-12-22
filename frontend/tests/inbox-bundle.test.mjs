@@ -55,6 +55,33 @@ test('PDF/A warning stays visible, only the simple PDF is movable, confirm is ex
   assert.match(html, /1 Vorgang · 1 Anlage/);
 });
 
+test('budget changes require explicit consent bound to the current folder and revision', async t => {
+  const files = attachmentCase(1);
+  const [a, b] = files.targets;
+  const [extra] = files.pending;
+  extra.budget_id = 1;
+  extra.assignment_warning = 'Bisheriges Budget B1.';
+  a.budget_id = null;
+  b.budget_id = 2;
+  assert.match(await render(files), /Bisheriges Budget B1/);
+  const { events, state, props } = setup(t, files);
+  state.move(extra.id, a.id);
+  state.submit();
+  assert.deepEqual(events, []);
+  state.confirmed.value = [extra.id];
+  state.move(extra.id, b.id);
+  state.submit();
+  assert.deepEqual(events, []);
+  state.confirmed.value = [extra.id];
+  props.files = structuredClone(files);
+  await nextTick();
+  state.submit();
+  assert.deepEqual(events, []);
+  state.confirmed.value = [extra.id];
+  state.submit();
+  assert.deepEqual(events, [['resolve', { [extra.id]: b.id }, { [extra.id]: b.id }]]);
+});
+
 test('only a valid drag suppresses native text selection, leaving taps and scrolling alone', t => {
   const files = attachmentCase(1);
   const { state } = setup(t, files);

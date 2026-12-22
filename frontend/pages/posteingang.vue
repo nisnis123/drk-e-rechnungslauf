@@ -93,7 +93,7 @@
               </summary>
               <InboxAttachmentBundle
                 :bundle="attachmentBundle" :selected-id="selected.id" :disabled="busy"
-                @select="selectSource" />
+                @select="selectSource" @detach="detachAttachment" />
             </details>
             <h2 v-else class="section-title">1. Belegoriginal</h2>
             <RechnungenOriginalPreview
@@ -444,6 +444,20 @@ async function open(doc: Document, keepSource = false) {
     if (results[0]?.status === 'rejected') throw results[0].reason;
   }, 'Rechnungsdaten und Original werden geladen …');
 }
+async function detachAttachment(id: string) {
+  const bundle = attachmentBundle.value;
+  if (!bundle || busy.value) return;
+  await perform(async () => {
+    const updated = await $fetch<InboxBundle>(base + '/documents/' + bundle.document.id + '/bundle/detach', {
+      method: 'POST', body: { versions: bundle.versions, attachment_id: id }, retry: 0 });
+    menu.refresh();
+    if (attachmentBundle.value !== bundle) return;
+    attachmentBundle.value = updated;
+    selected.value = updated.document;
+    reviewed.value = false;
+    notice.value = 'Die Anlage liegt als eigener Vorgang im Posteingang.';
+  }, 'Anlage wird gelöst …');
+}
 async function selectSource(id: string) {
   if (busy.value) return;
   let next: Document | undefined;
@@ -471,13 +485,13 @@ async function retryAttachment(id: string, version: number) {
   }, 'Anhang wird erneut geprüft …');
   if (next) await open(next, true);
 }
-async function resolveAttachments(assignments: Record<string, string>) {
+async function resolveAttachments(assignments: Record<string, string>, confirmedBudgetChanges?: Record<string, string>) {
   const review = reviewBundle.value;
   if (!review || busy.value) return;
   let next: Document | undefined;
   await perform(async () => {
     const result = await $fetch<InboxBundle>(base + '/documents/' + review.document.id + '/bundle', {
-      method: 'PUT', body: { versions: review.versions, assignments }, retry: 0 });
+      method: 'PUT', body: { versions: review.versions, assignments, confirmed_budget_changes: confirmedBudgetChanges }, retry: 0 });
     menu.refresh();
     if (reviewBundle.value !== review) return;
     reviewBundle.value = null;

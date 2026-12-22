@@ -57,6 +57,12 @@
                 <AppIcon name="swap" />{{ moving === file.id ? 'Schließen' : group.main ? 'Verschieben' : 'Zuordnen' }}
               </button>
             </div>
+            <p v-if="file.assignment_warning" class="warning">{{ file.assignment_warning }}</p>
+            <label v-if="group.main && budgetChanges[file.id]" class="warning confirm-change">
+              <input v-model="confirmed" type="checkbox" :value="file.id" :disabled="busy">
+              <span v-if="group.main.budget_id">Ich bestätige den Wechsel von Budget B{{ file.budget_id }} zu B{{ group.main.budget_id }}.</span>
+              <span v-else>Ich bestätige, dass die Zuordnung zu B{{ file.budget_id }} entfällt. Diese Mappe hat noch kein Budget.</span>
+            </label>
             <p v-if="file.kind === 'uncertain'" class="warning">
               <template v-if="file.can_retry">Technische Prüfung fehlgeschlagen. Prüfen Sie die Datei erneut, bevor Sie sie als Anlage verwenden.</template>
               <template v-else-if="file.validation_report?.xml_valid && file.validation_report.pdfa_valid === false">Die Rechnungs-XML ist gültig. Das PDF erfüllt die PDF/A-Vorgaben nicht. Bitte Rechnung prüfen.</template>
@@ -91,14 +97,15 @@
       </div>
       <div v-if="error" role="alert" class="error-box">{{ error }} <button type="button" class="secondary-button" :disabled="busy" @click="emit('close')">Zurück zum Posteingang</button></div>
       <footer>
-        <div class="summary" :class="{ pending: view.remaining }" role="status">
-          <AppIcon :name="view.remaining ? 'info' : 'checked'" />
+        <div class="summary" :class="{ pending: view.remaining || needsConfirmation }" role="status">
+          <AppIcon :name="view.remaining || needsConfirmation ? 'info' : 'checked'" />
           <span v-if="busy">{{ progress }}</span>
           <span v-else-if="view.remaining">{{ view.remaining }} {{ view.remaining === 1 ? 'Zuordnung offen' : 'Zuordnungen offen' }}</span>
+          <span v-else-if="needsConfirmation">Budgetänderung bei der Anlage bestätigen</span>
           <span v-else>{{ view.count }} {{ view.count === 1 ? 'Vorgang' : 'Vorgänge' }} · {{ view.attachments }} {{ view.attachments === 1 ? 'Anlage' : 'Anlagen' }}</span>
         </div>
         <button type="button" class="plain" :disabled="busy" @click="dismiss">Später</button>
-        <button type="button" class="primary-button" :disabled="busy || !!view.remaining" @click="submit">Übernehmen<AppIcon name="arrow" /></button>
+        <button type="button" class="primary-button" :disabled="busy || !!view.remaining || needsConfirmation" @click="submit">Übernehmen<AppIcon name="arrow" /></button>
       </footer>
     </template>
   </dialog>
@@ -110,7 +117,7 @@ import { destinations, folderLabel, folders, initialPlan, moveFile, type Attachm
 import { invoiceMoney } from '~/utils/invoiceDisplay';
 
 const props = defineProps<{ files: AttachmentFiles; sender?: string | null; busy?: boolean; progress?: string; error?: string }>();
-const emit = defineEmits<{ close: []; resolve: [plan: AttachmentPlan]; retry: [id: string, version: number] }>();
+const emit = defineEmits<{ close: []; resolve: [plan: AttachmentPlan, budgetChanges?: AttachmentPlan]; retry: [id: string, version: number] }>();
 const dialog = ref<HTMLDialogElement>();
 const list = ref<HTMLElement>();
 const preview = ref<BundleOriginal>();
@@ -120,6 +127,16 @@ const dragging = ref('');
 const over = ref<string | null>(null);
 const plan = ref(initialPlan(props.files));
 const view = computed(() => folders(props.files, plan.value));
+const confirmed = ref<string[]>([]);
+const budgetChanges = computed(() => {
+  const changes: AttachmentPlan = {};
+  for (const file of props.files.pending) {
+    const target = props.files.targets.find(t => t.id === plan.value[file.id]);
+    if (target && file.budget_id && file.budget_id !== target.budget_id) changes[file.id] = target.id;
+  }
+  return changes;
+});
+const needsConfirmation = computed(() => Object.keys(budgetChanges.value).some(id => !confirmed.value.includes(id)));
 const manual = new Set<string>();
 let previewTrigger: HTMLButtonElement | undefined;
 
@@ -136,6 +153,7 @@ watch(() => props.files, files => {
     if (target && target !== id) next = moveFile(files, next, id, target);
   }
   plan.value = next;
+  confirmed.value = [];
   moving.value = '';
   endDrag();
 });
@@ -175,6 +193,7 @@ function move(id: string, target: string) {
   const next = moveFile(props.files, plan.value, id, target);
   for (const key of Object.keys(next)) if (next[key] !== plan.value[key]) manual.add(key);
   manual.add(id);
+  confirmed.value = confirmed.value.filter(key => next[key] === plan.value[key]);
   plan.value = next;
   moving.value = '';
   focusMove(id);
@@ -239,7 +258,9 @@ function endDrag() {
   over.value = null;
 }
 function submit() {
-  if (!props.busy && !view.value.remaining) emit('resolve', { ...plan.value });
+  if (props.busy || view.value.remaining || needsConfirmation.value) return;
+  if (Object.keys(budgetChanges.value).length) emit('resolve', { ...plan.value }, budgetChanges.value);
+  else emit('resolve', { ...plan.value });
 }
 onMounted(() => dialog.value?.showModal());
 onBeforeUnmount(() => { endDrag(); dialog.value?.close(); });
@@ -305,6 +326,8 @@ h2 { color:var(--heading); font-size:21px; line-height:1.35; letter-spacing:-.02
 .actions { gap:6px; justify-self:end; }
 .choices,.warning { grid-column:2 / -1; }
 .warning { color:var(--warning-text); font-size:12.5px; }
+.confirm-change { display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:600; }
+.confirm-change input { flex:none; margin-top:2px; }
 .choices { flex-wrap:wrap; gap:8px; }
 .file .secondary-button { min-height:36px; padding:7px 10px; gap:6px; font-size:12.5px; max-width:100%; overflow-wrap:anywhere; }
 .choices button[aria-pressed=true] { color:var(--accent-text); border-color:var(--accent-line); background:var(--accent-soft); }

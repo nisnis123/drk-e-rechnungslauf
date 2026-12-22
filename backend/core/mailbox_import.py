@@ -16,7 +16,7 @@ from core.mailbox_connections import MailboxError, imap_connection, uidvalidity
 from core.mailbox_graph import GraphMailbox
 from core.mailbox_mime import plain
 from core.mailbox_parse import parse_message
-from core.mailbox_rules import invoice_values, matching_rules
+from core.mailbox_rules import apply_document_rules, invoice_values, matching_rules
 from core.incoming_documents import check_incoming
 from core.mailbox_state import configuration
 from core.secrets import decrypt, encrypt, secret_hash
@@ -109,7 +109,6 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
         # mailbox lease before each bounded call; the original is already safe.
         for item in parsed["documents"]:
             # Never route on a partial reference from the MIME parser, even on errors.
-            item["buyer_reference"] = None
             item["rule_values"] = {}
             if item["error_code"] or item.get('inline_image'):
                 continue
@@ -126,10 +125,8 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                 # Only validated, complete business data drives auto-assignment.
                 if checked.structured:
                     item["rule_values"] = invoice_values(parsed["sender"], checked.metadata)
-                    item["buyer_reference"] = item["rule_values"].get("buyer_reference")
             except HTTPException as exc:
                 item["validation_error"] = "DOCUMENT_CHECK_UNAVAILABLE"
-                item["buyer_reference"] = None
                 if exc.status_code in {400, 413, 422}:
                     item["error_code"] = "DOCUMENT_REJECTED"
             if (not item["error_code"] and not item.get("validation_error")
@@ -185,7 +182,7 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                 doc = InboxDocument(id=str(uuid4()), message_id=message.id, filename=item["filename"],
                     media_type=item["media_type"], sha256=item["sha256"], content=content,
                     status="ignored" if item.get('inline_image') else "quarantined" if item["error_code"] else "new", error_code=item["error_code"],
-                    extracted={"buyer_reference": item["buyer_reference"], "metadata": item.get("metadata"),
+                    extracted={"metadata": item.get("metadata"),
                                "pdf_hints": item.get("checked", {}).get("pdf_hints"),
                                "original_hashes": item.get("checked", {}).get("original_hashes"),
                                "inline_image": bool(item.get('inline_image')),
@@ -194,12 +191,8 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                     check_cache=item.get('check_cache'), created_at=utcnow(), modified_at=utcnow())
                 # Sender headers are untrusted. These rules classify documents;
                 # they never authorize invoices, approvals or payments.
-                rules = matching_rules(db, **item["rule_values"])
-                if len({r.budget_id for r in rules}) > 1:
-                    doc.extracted["rule_conflict"] = True
-                elif rules:
-                    doc.budget_id, doc.assignment_rule_id, doc.status = rules[0].budget_id, rules[0].id, "assigned"
-                elif item.get("ai_assignment") and not doc.error_code:
+                matched = apply_document_rules(db, doc, item["rule_values"])
+                if not matched and item.get("ai_assignment") and not doc.error_code:
                     result = apply_classification(db, ai_config, doc, item["ai_assignment"])
                     from core.provisioning import security_event
                     security_event(db, "inbox.ai_classified", target_id=doc.id,

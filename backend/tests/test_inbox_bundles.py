@@ -14,7 +14,7 @@ from core.mailbox_cases import auto_group, match
 from models.audit import AuditEvent
 from models.budget import Budget
 from models.invoice import Invoice
-from models.mailbox import InboxDocument, InboxMessage, InboxMailboxAction
+from models.mailbox import InboxDocument, InboxMessage, InboxMailboxAction, InboxRule
 from models.user_org_unit import UserOrgUnit
 from models.workflows import Workflows
 
@@ -112,10 +112,16 @@ class BundleTests(TestCase):
             'invoice': {'invoice_number': 'BUNDLE-1', 'supplier_name': 'Example Supplier', 'amount': '100',
                 'description': 'Synthetic invoice', 'currency': 'EUR', 'budget_id': 1, 'is_outgoing': False}})
 
-    def resolve(self, assignments, bundle=None):
+    def resolve(self, assignments, bundle=None, confirmed=None):
         bundle = bundle or self.bundle()
         return self.client.put(BASE + f'/documents/{bundle["document"]["id"]}/bundle', headers=self.origin,
-            json={'versions': bundle['versions'], 'assignments': assignments})
+            json={'versions': bundle['versions'], 'assignments': assignments,
+                  **({'confirmed_budget_changes': confirmed} if confirmed is not None else {})})
+
+    def detach(self, key, bundle=None):
+        bundle = bundle or self.bundle()
+        return self.client.post(BASE + f'/documents/{bundle["document"]["id"]}/bundle/detach', headers=self.origin,
+            json={'versions': bundle['versions'], 'attachment_id': key})
 
     def test_group_is_one_case_and_one_budget_reservation_preserves_every_file(self):
         message = self.seed()
@@ -293,6 +299,121 @@ class BundleTests(TestCase):
             row.extracted = {**row.extracted, 'rule_conflict': True}
             db.commit()
         self.assertNotIn('suggested_target_id', self.bundle()['pending'][0])
+
+    def test_existing_budget_needs_confirmation_even_when_the_invoice_has_none(self):
+        self.seed(extras=1)
+        main, extra = self.ids['invoice.pdf'], self.ids['extra0.pdf']
+        choice = {extra: main}
+        for budget in (2, None):
+            with self.sessions() as db:
+                for key in (main, self.ids['invoice.xml']):
+                    doc = db.get(InboxDocument, key)
+                    doc.budget_id, doc.status = budget, 'assigned' if budget else 'new'
+                    doc.version += 1
+                db.commit()
+            before = self.bundle()
+            self.assertNotIn('suggested_target_id', before['pending'][0])
+            self.assertEqual(before['pending'][0]['budget_id'], 1)
+            self.assertEqual(self.resolve(choice, before).status_code, 422)
+            self.assertEqual(self.resolve(choice, before, {extra: extra}).status_code, 422)
+            self.assertEqual(self.bundle('extra0.pdf')['document']['budget_id'], 1)
+        saved = self.resolve(choice, before, choice)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(self.detach(extra, before).status_code, 409)
+        self.assertEqual(self.detach(self.ids['invoice.xml']).status_code, 409)
+        self.assertEqual(self.detach(extra).status_code, 200)
+        restored = self.bundle('extra0.pdf')['document']
+        self.assertEqual((restored['related_to'], restored['status'], restored['budget_id']), (None, 'assigned', 1))
+        self.assertFalse(restored['needs_attachment_review'])
+        self.assertEqual(self.detach(extra).status_code, 409)
+
+    def test_detach_keeps_identical_copies_in_one_case(self):
+        self.seed(extras=2)
+        main, first, second = (self.ids[name] for name in ('invoice.pdf', 'extra0.pdf', 'extra1.pdf'))
+        with self.sessions() as db:
+            a, b = db.get(InboxDocument, first), db.get(InboxDocument, second)
+            b.content, b.sha256, b.extracted = a.content, a.sha256, a.extracted
+            auto_group([a, b])
+            db.commit()
+        primary, copy = sorted([first, second])
+        self.assertEqual(self.resolve({primary: main}).status_code, 200)
+        self.assertEqual(self.detach(copy).status_code, 200)
+        group = self.bundle('extra0.pdf')
+        self.assertEqual(group['primary_id'], primary)
+        self.assertEqual({r['id']: r['role'] for r in group['originals']}, {primary: 'primary', copy: 'alternative'})
+
+    def test_only_secretary_can_detach_and_never_after_conversion(self):
+        self.seed(extras=1)
+        extra = self.ids['extra0.pdf']
+        saved = self.resolve({extra: self.ids['invoice.pdf']}).json()
+        self.assertEqual([r['id'] for r in saved['originals'] if r['can_detach']], [extra])
+        self.local_session(roles=['treasurer'], username='treasurer', subject='treasurer')
+        self.assertEqual(self.detach(extra, saved).status_code, 403)
+        self.local_session(roles=['secretary'], username='secretary2', subject='secretary2')
+        self.assertEqual(self.convert().status_code, 201)
+        self.assertFalse(any(r['can_detach'] for r in self.bundle()['originals']))
+        self.assertEqual(self.detach(extra).status_code, 409)
+
+    def test_pdf_hints_can_veto_suggestions_even_if_the_number_matches(self):
+        self.seed(extras=1)
+        main, extra = self.ids['invoice.pdf'], self.ids['extra0.pdf']
+        with self.sessions() as db:
+            row = db.get(InboxDocument, main)
+            row.extracted = {**row.extracted, 'metadata': {**META, 'ust_idnr': 'DE 111111111'}}
+            pdf = db.get(InboxDocument, extra)
+            same = dict(invoice_number='BUNDLE-1', amount='100.0000', currency='eur',
+                        vat_id='DE111111111', supplier_name=' example  SUPPLIER ', invoice_date='2026-10-23')
+            pdf.extracted = {**pdf.extracted, 'pdf_hints': same}
+            db.commit()
+            self.assertEqual(self.bundle()['pending'][0]['suggested_target_id'], main)
+            for key, value in [('supplier_name', 'Other'), ('vat_id', 'DE222222222'), ('amount', '100.01'),
+                               ('currency', 'USD'), ('invoice_date', '2026-10-24'), ('amount', 'invalid')]:
+                with self.subTest(key=key, value=value):
+                    pdf.extracted = {**pdf.extracted, 'pdf_hints': {**same, key: value}}
+                    db.commit()
+                    pending = self.bundle()['pending'][0]
+                    self.assertNotIn('suggested_target_id', pending)
+                    self.assertIn('eigene Rechnung', pending['assignment_warning'])
+        self.assertEqual(self.resolve({extra: main}).status_code, 200)
+
+    def test_recheck_restores_verified_reference_rules_and_respects_human_assignments(self):
+        self.seed(extras=1, legacy=True)
+        main = self.ids['invoice.pdf']
+        metadata = {**META, 'kundennummer': 'X123', 'bestellnummer': 'Z123'}
+        async def validated(data, filename):
+            return checked(data, filename, metadata)
+        with self.sessions() as db:
+            db.delete(db.get(InboxDocument, self.ids['invoice.xml']))
+            row = db.get(InboxDocument, main)
+            db.get(InboxMessage, row.message_id).sender = 'mail@example.org'
+            rule = InboxRule(id=str(uuid4()), label='Buyer', buyer_reference='X123', budget_id=1,
+                             sender='mail@example.org', active=True, version=1, created_at=utcnow())
+            db.add(rule)
+            for mode in ('single', 'manual', 'unassigned', 'conflict'):
+                with self.subTest(mode=mode):
+                    db.refresh(row)
+                    row.budget_id, row.status, row.assignment_rule_id = None, 'new', None
+                    row.extracted = {'validation_error': 'DOCUMENT_CHECK_UNAVAILABLE'}
+                    if mode == 'manual':
+                        row.budget_id, row.status = 2, 'assigned'
+                        row.extracted['last_assignment'] = {'to_budget_id': 2}
+                    if mode == 'unassigned':
+                        row.extracted['last_assignment'] = {'to_budget_id': None}
+                    if mode == 'conflict':
+                        db.add(InboxRule(id=str(uuid4()), label='Order', order_reference='Z123',
+                                         budget_id=2, active=True, version=1, created_at=utcnow()))
+                    db.commit()
+                    with patch('api.inbox_bundles.check_incoming', side_effect=validated):
+                        result = self.client.post(BASE + f'/documents/{main}/bundle/recheck', headers=self.origin,
+                                                  json={'version': row.version})
+                    self.assertEqual(result.status_code, 200, result.text)
+                    body = result.json()
+                    db.refresh(row)
+                    self.assertEqual(body['document']['buyer_reference'], 'X123')
+                    self.assertEqual(row.budget_id, {'single': 1, 'manual': 2}.get(mode))
+                    self.assertEqual(row.assignment_rule_id, rule.id if mode == 'single' else None)
+                    self.assertEqual(body['document']['rule_conflict'], mode == 'conflict')
+                    self.assertEqual('suggested_target_id' in body['pending'][0], mode == 'single')
 
     def test_retry_technical_failure_rechecks_before_offering_plain_pdf(self):
         self.seed(extras=1)
