@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { decimal, distributionError, distributionRemainder, distributionTotals, positionCents, shareAmounts, shareInputs, sourceDistributionLines, type DistributionDraft } from '~/utils/budgetDistribution';
+import { decimal, distributionError, distributionRemainder, distributionTotals, positionCents, shareAmounts, shareInputs, readDistributionSource, type DistributionDraft } from '~/utils/budgetDistribution';
 import { invoiceQuantity, invoiceUnit } from '~/utils/invoiceDisplay';
 const props = defineProps<{ modelValue: DistributionDraft[]; standardBudget: number | null; total: string; currency: string; metadata: Record<string, unknown> | null; structured: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [DistributionDraft[]] }>();
 const expanded = reactive(new Set<string>());
-const sources = computed(() => sourceDistributionLines(props.metadata));
+const sourceData = computed(() => readDistributionSource(props.metadata));
+const sources = computed(() => sourceData.value.lines);
 const needsRefresh = computed(() => {
   if (!props.structured || !sources.value.some(line => line.amount.startsWith('-'))) return false;
   const amounts = new Map(props.modelValue.map(line => [line.position, line.amount]));
@@ -84,6 +85,7 @@ onMounted(() => {
 <template>
   <div class="budget-distribution">
     <p class="subtle">Ganze Positionen zuordnen oder einzelne Posten aufteilen. Ein verbleibender Restbetrag wird dem Standardbudget zugeordnet. Das Rechnungsoriginal bleibt erhalten.</p>
+    <p v-if="sourceData.invalid.length" class="field-error" role="alert">Betrag oder Steuersatz nicht lesbar bei Position {{ sourceData.invalid.join(', ') }}. Bitte den Restbetrag und die Verteilung mit dem Original abgleichen.</p>
     <p v-if="awaitingBudget" class="subtle" role="status">Wählen Sie oben ein Standardbudget für alle noch offenen ganzen Positionen.</p>
     <div v-if="needsRefresh">
       <p class="subtle">Die Aufteilung weicht vom Original ab. Sie können alle fehlenden Positionen ergänzen und die Bruttobeträge neu berechnen. Ihre Budgetauswahl bleibt erhalten.</p>

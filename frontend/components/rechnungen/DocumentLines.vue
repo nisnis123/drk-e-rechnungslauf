@@ -54,7 +54,7 @@ function changeMode(line: DocumentLine, event: Event) {
 }
 function taxChanged(line: DocumentLine) {
   if (line.steuerkategorie !== 'S') line.umsatzsteuersatz = '0';
-  else if (line.umsatzsteuersatz === '0') line.umsatzsteuersatz = '';
+  else if (/^0+(?:[.,]0+)?$/.test(line.umsatzsteuersatz)) line.umsatzsteuersatz = '';
   line.steuerbefreiungsgrund = ['S', 'Z'].includes(line.steuerkategorie) ? null : props.defaults?.tax_category === line.steuerkategorie ? defaultTaxReason(props.defaults.exemption_reason) : '';
 }
 function taxLabel(line: DocumentLine) { return taxCategories.find(item => item.value === line.steuerkategorie)?.label || 'Steuerkategorie auswählen'; }
@@ -85,7 +85,7 @@ function lineKey(line: DocumentLine) {
       <tbody v-for="(line, i) in modelValue" :key="lineKey(line)" data-invoice-line>
         <tr class="entry-row">
           <td class="description"><label><span class="mobile-label">Position {{ positionOffset + i + 1 }} · Leistung / Artikel</span><textarea v-model="line.beschreibung" name="beschreibung" :aria-label="`Position ${positionOffset + i + 1}: Leistung`" required maxlength="1000" rows="1" placeholder="Leistung oder Artikel beschreiben" /></label></td>
-          <td><label><span class="mobile-label">Menge</span><input v-model="line.menge" name="menge" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Menge`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,6})?"></label></td>
+          <td><label><span class="mobile-label">Menge</span><input v-model="line.menge" name="menge" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Menge`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,6}0*)?"></label></td>
           <td>
             <label>
               <span class="mobile-label">Einheit</span>
@@ -96,12 +96,12 @@ function lineKey(line: DocumentLine) {
               </select>
             </label>
           </td>
-          <td class="price-cell"><label><span class="mobile-label">Einzelpreis netto · {{ currency }}</span><input v-model="line.einzelpreis_netto" name="einzelpreis_netto" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Einzelpreis netto in ${currency}`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,6})?"></label></td>
+          <td class="price-cell"><label><span class="mobile-label">Einzelpreis netto · {{ currency }}</span><input v-model="line.einzelpreis_netto" name="einzelpreis_netto" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Einzelpreis netto in ${currency}`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,6}0*)?"></label></td>
           <td class="discount-cell">
             <span class="mobile-label">Rabatt</span>
             <div class="discount-control">
-              <input v-if="mode(line) === 'percent'" v-model="line.rabatt_prozent" name="rabatt_prozent" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Rabatt in Prozent`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2})?">
-              <input v-else v-model="line.rabatt_betrag" name="rabatt_betrag" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Rabatt als Betrag in ${currency}`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2})?">
+              <input v-if="mode(line) === 'percent'" v-model="line.rabatt_prozent" name="rabatt_prozent" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Rabatt in Prozent`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2}0*)?">
+              <input v-else v-model="line.rabatt_betrag" name="rabatt_betrag" class="numeric" :aria-label="`Position ${positionOffset + i + 1}: Rabatt als Betrag in ${currency}`" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2}0*)?">
               <select :value="mode(line)" :aria-label="`Position ${positionOffset + i + 1}: Rabattart`" @change="changeMode(line, $event)"><option value="percent">%</option><option value="absolute">{{ currency }}</option></select>
             </div>
           </td>
@@ -119,7 +119,7 @@ function lineKey(line: DocumentLine) {
             </summary>
             <div class="tax-fields" :class="{ 'tax-exempt': line.steuerkategorie === 'E' }">
               <label>Steuerkategorie<select v-model="line.steuerkategorie" name="steuerkategorie" :aria-label="`Position ${positionOffset + i + 1}: Steuerkategorie`" required @change="taxChanged(line)"><option value="" disabled>Bitte wählen</option><option v-for="item in taxCategories" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
-              <label v-if="line.steuerkategorie && line.steuerkategorie !== 'E'">Umsatzsteuer in Prozent<input v-model="line.umsatzsteuersatz" name="umsatzsteuersatz" :aria-label="`Position ${positionOffset + i + 1}: Umsatzsteuer in Prozent`" inputmode="decimal" required :readonly="line.steuerkategorie !== 'S'" pattern="[0-9]+([.,][0-9]{1,2})?"></label>
+              <label v-if="line.steuerkategorie && line.steuerkategorie !== 'E'">Umsatzsteuer in Prozent<input v-model="line.umsatzsteuersatz" name="umsatzsteuersatz" :aria-label="`Position ${positionOffset + i + 1}: Umsatzsteuer in Prozent`" inputmode="decimal" required :readonly="line.steuerkategorie !== 'S'" pattern="[0-9]+([.,][0-9]{1,2}0*)?"></label>
               <RechnungenTaxReasonSelect v-if="needsReason(line)" v-model="line.steuerbefreiungsgrund" :category="line.steuerkategorie" :label="`Position ${positionOffset + i + 1}: Begründung der Steuerbehandlung`" class="tax-reason" />
             </div>
           </details>

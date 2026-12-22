@@ -173,6 +173,27 @@ class BudgetDistributionTests(unittest.TestCase):
                 shares=[dict(budget_id=1, amount='-5')])])
         self.assertEqual(error.exception.status_code, 422)
 
+    def test_padded_decimal_values_preserve_return_and_tax_group(self):
+        from core.budget_distribution import source_lines
+        rows = source_lines(dict(gesamtbetrag_brutto='101.3300', posten=[
+            dict(positions_gesamtpreis_netto=net, umsatzsteuersatz=rate) for net, rate in
+            [('100.00', '19'), ('57.98', '19.0'), ('-72.8300', '19.0000')]]))
+        self.assertEqual([row['amount'] for row in rows.values()],
+                         [Decimal('119'), Decimal('69'), Decimal('-86.67')])
+
+    def test_quantity_rounding_never_creates_an_opposite_sign_final_share(self):
+        from schema.budget_distribution import DistributionLine
+        for sign in ('', '-'):
+            def validate(parts):
+                return DistributionLine(position='3', description='Pfand', amount=sign + '0.0200',
+                    quantity=sign + '4.0000000', shares=[dict(budget_id=i, quantity=sign + '1.0000000',
+                    amount=sign + value) for i, value in enumerate(parts, 1)])
+            validate(['0.01', '0.01', '0', '0'])
+            with self.assertRaises(ValidationError):
+                validate(['0.01', '0.01', '0.01', '0'])
+            with self.assertRaises(ValidationError):
+                validate(['0.01', '0', '0.01', '0'])
+
     def test_negative_tax_base_and_last_return_use_symmetric_rounding(self):
         from core.budget_distribution import source_lines
         rows = source_lines(dict(gesamtbetrag_brutto='1.78', posten=[

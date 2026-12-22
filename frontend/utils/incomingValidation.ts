@@ -1,3 +1,5 @@
+import { moneyCents } from './decimalInput.ts';
+
 export const intakeLabels: Record<string, string> = {
   invoice_number: 'Rechnungsnummer', supplier_name: 'Lieferant', amount: 'Bruttobetrag',
   currency: 'Währung', invoice_date: 'Rechnungsdatum', due_date: 'Fällig am', iban: 'IBAN',
@@ -23,7 +25,7 @@ export function validateIncoming(values: Record<string, unknown>, required: stri
   }
   for (const field of ['amount', 'payment_amount']) {
     const value = values[field];
-    if (value != null && value !== '' && !/^\d{1,12}([.,]\d{1,2})?$/.test(String(value))) errors[field] = 'Bitte einen Betrag ab 0 mit höchstens zwei Nachkommastellen eingeben.';
+    if (value != null && value !== '' && !Number.isFinite(moneyCents(String(value)))) errors[field] = 'Bitte einen Betrag ab 0 mit höchstens zwei Nachkommastellen eingeben.';
   }
   if (values.currency && !/^[A-Z]{3}$/.test(String(values.currency))) errors.currency = 'Bitte drei Großbuchstaben angeben, zum Beispiel EUR.';
   const bankError = ibanError(String(values.iban || ''));

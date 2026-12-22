@@ -290,6 +290,16 @@ class ContractTests(TestCase):
         with self.assertRaises(ValueError):
             messages(request)
 
+    def test_extraction_accepts_fractional_padding_without_guessing_thousands(self):
+        from core.ai_contract import normalize_number
+        for value in ('1.234,5600 EUR', '1234.560000', '1234,56'):
+            self.assertEqual(normalize_number(value, currency=True), '1234.56')
+        self.assertEqual(normalize_number('2,345600', currency=False), '2.3456')
+        self.assertEqual(normalize_number('12000', currency=True), '12000')
+        for value in ('1.000', '1,000', '1234.5601', '1234,5601'):
+            with self.assertRaises(ValueError):
+                normalize_number(value, currency=True)
+
     def test_extraction_only_normalizes_explicit_unambiguous_values(self):
         from core.ai_contract import Extraction, validate_extraction
         source = 'Rechnung ABC-1 vom 20.10.2026 über 1.234,56 EUR mit Umsatzsteuer 19,00 EUR.'

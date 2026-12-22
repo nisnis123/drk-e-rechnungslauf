@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { documentBudgetAllocation, shareAmounts, distributionError, distributionPayload, distributionDraft, distributionRemainder, distributionTotals, documentGrossAmounts, sourceDistributionLines } from '../utils/budgetDistribution.ts';
+import { documentBudgetAllocation, shareAmounts, distributionError, distributionPayload, distributionDraft, distributionRemainder, distributionTotals, documentGrossAmounts, readDistributionSource, sourceDistributionLines } from '../utils/budgetDistribution.ts';
 const line = { position: '1', description: 'Pflaster', amount: '60', quantity: '100', mode: 'quantity', shares: [{ budgetId: 1, value: '50' }, { budgetId: 2, value: '50' }] };
 test('exact quantity allocations and saved values round-trip', () => {
   assert.deepEqual(shareAmounts(line), ['30.00', '30.00']);
@@ -50,6 +50,32 @@ test('returned deposits reduce the gross distribution, independently of payable 
   assert.match(distributionError(lines, '101.33', 1), /Budget B2/);
   assert.equal(distributionError([lines[2]], '101.33', 2), '');
   assert.equal(distributionTotals([lines[2]], '101.33', 2).get(2), 10133n);
+});
+test('padded tax rate and net amount keep the return, genuine precision errors identify the position', () => {
+  const metadata = { gesamtbetrag_brutto: '101.3300', posten: [
+    { menge: '1', positions_gesamtpreis_netto: '100.00', umsatzsteuersatz: '19' },
+    { menge: '2', positions_gesamtpreis_netto: '57.98', umsatzsteuersatz: '19.0' },
+    { positionsnummer: 'PF', menge: '-1.0000000', positions_gesamtpreis_netto: '-72.8300', umsatzsteuersatz: '19.0000' },
+  ] };
+  const { lines, invalid } = readDistributionSource(metadata);
+  assert.deepEqual(invalid, []);
+  assert.deepEqual(lines.map(l => l.amount), ['119.00', '69.00', '-86.67']);
+  assert.equal(distributionRemainder(lines, metadata.gesamtbetrag_brutto), 0n);
+  for (const item of lines) item.shares = [{ budgetId: 1, value: item.quantity }];
+  assert.equal(distributionError(lines, '101,3300', 1), '');
+  assert.deepEqual(distributionPayload(lines)[2].shares, [{ budget_id: 1, amount: '-86.67', quantity: '-1' }]);
+  metadata.posten[2].umsatzsteuersatz = '19.0001';
+  assert.deepEqual(readDistributionSource(metadata).invalid, ['PF']);
+});
+test('four complete equal shares never overdraw a two-cent line in either direction', () => {
+  for (const sign of ['', '-']) for (const mode of ['quantity', 'percent']) {
+    const split = { ...line, mode, amount: sign + '0.0200', quantity: sign + '4.0000000',
+      shares: [1, 2, 3, 4].map(budgetId => ({ budgetId, value: mode === 'percent' ? '25.0000000' : sign + '1' })) };
+    assert.deepEqual(shareAmounts(split), [sign + '0.01', sign + '0.01', '0.00', '0.00']);
+    assert.equal(distributionError([split]), '');
+    split.shares.pop();
+    assert.throws(() => distributionPayload([split]));
+  }
 });
 test('signed tax rounding matches the server when a return comes first or last', () => {
   const lines = sourceDistributionLines({ gesamtbetrag_brutto: '1.78', posten: ['-0.50', '3', '-1'].map(net =>

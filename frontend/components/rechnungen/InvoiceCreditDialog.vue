@@ -14,8 +14,8 @@
               <label class="choice"><input v-model="selection[index]!.checked" type="checkbox"><span>{{ line.description }}<small>{{ invoiceQuantity(line.quantity) }} {{ invoiceUnit(line.unit, line.quantity) }} verfügbar · {{ line.tax }} % USt.</small></span></label>
               <span class="amount">{{ money(line.net) }} netto</span>
               <div v-if="selection[index]!.checked" class="position-fields">
-                <label class="form-field">Menge<input v-model="selection[index]!.quantity" :aria-label="'Menge für ' + line.description" required inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,6})?"></label>
-                <label v-if="priceMode" class="form-field">Nachlass je Einheit netto<input v-model="selection[index]!.discount" :aria-label="'Nachlass für ' + line.description" required inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,6})?"></label>
+                <label class="form-field">Menge<input v-model="selection[index]!.quantity" :aria-label="'Menge für ' + line.description" required inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,6}0*)?"></label>
+                <label v-if="priceMode" class="form-field">Nachlass je Einheit netto<input v-model="selection[index]!.discount" :aria-label="'Nachlass für ' + line.description" required inputmode="decimal" pattern="[0-9]+([,.][0-9]{1,6}0*)?"></label>
               </div>
             </div>
           </div>

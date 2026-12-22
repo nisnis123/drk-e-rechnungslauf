@@ -33,9 +33,18 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(dup.evidence(left, right | {'domain': 'example.net'}))
         self.assertEqual(dup.evidence(left | {'vat_id': 'de 100'}, right | {'vat_id': 'DE100'}), 'supplier')
 
+    def test_domain_match_does_not_round_a_different_amount_to_the_same_cent(self):
+        def candidate(amount):
+            return dup.source(VALUES | {'amount': amount, 'supplier_name': None}, [], sender='inbox@example.org')
+        self.assertEqual(dup.evidence(candidate('119.0000'), candidate('119.00')), 'domain')
+        self.assertIsNone(dup.evidence(candidate('119.0001'), candidate('119.00')))
+
     def test_plain_pdf_and_xml_match_when_lines_differ_or_are_missing(self):
         hints = labeled_fields('Lieferant: Nordlicht GmbH\nRechnungs-Nr. 23/2027\nGesamtbetrag: 119,00 EUR\nRechnungsdatum: 20.10.2026')
         self.assertEqual(hints, VALUES)
+        self.assertEqual(labeled_fields('Gesamtbetrag: 1.119,3000 EUR'), {'amount': '1119.30', 'currency': 'EUR'})
+        self.assertEqual(labeled_fields('Gesamtbetrag: 119,0001 EUR'), {})
+        self.assertEqual(labeled_fields('Gesamtbetrag: 1,000'), {})
         self.assertEqual(labeled_fields('Rechnungsnr. 12\nRechnungsnr. 13'), {})
         pdf = dup.source(hints, ['a'*64])
         xml = dup.source(VALUES | {'amount': '123.00'}, ['b'*64], metadata={'posten': LINES})

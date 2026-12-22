@@ -748,7 +748,7 @@ onMounted(async () => {
               <label class="form-field"
                 >Skonto in %<input
                   v-model="form.skonto_prozent" name="skonto_prozent"
-                  inputmode="decimal" pattern="[0-9]{1,3}([.,][0-9]{1,2})?" ></label
+                  inputmode="decimal" pattern="[0-9]{1,3}([.,][0-9]{1,2}0*)?" ></label
               ><label class="form-field"
                 >Skontofrist in Tagen<input
                   :value="form.skonto_tage" name="skonto_tage"
@@ -760,12 +760,12 @@ onMounted(async () => {
               ><label class="form-field"
                 >Bereits gezahlter Betrag<input
                   v-model="form.vorausgezahlt" name="vorausgezahlt"
-                  inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" ></label
+                  inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,2}0*)?" ></label
               ><label class="form-field"
                 >Rundung (max. ±0,99)<input
                   v-model="form.rundungsbetrag" name="rundungsbetrag"
                   inputmode="decimal"
-                  pattern="-?0([.,][0-9]{1,2})?"
+                  pattern="-?0([.,][0-9]{1,2}0*)?"
               ></label>
             </div>
             <p class="subtle">

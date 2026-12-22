@@ -1,3 +1,5 @@
+import { decimalText } from './decimalInput.ts';
+
 export const monitoringStages = [
   { key: 'yellow', flag: 'yellow_enabled', color: 'Gelb', title: 'Vorwarnung' },
   { key: 'orange', flag: 'orange_enabled', color: 'Orange', title: 'Überschreitung' },
@@ -17,7 +19,7 @@ export function monitoringActive(policy: BudgetPolicy) {
 
 // Keep the euro limit as a decimal string, including amounts beyond Number's exact cent range.
 function decimal(raw: string, digits: number) {
-  const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(String(raw).trim());
+  const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(decimalText(String(raw).trim()));
   if (!match) return '';
   const whole = match[1]!.replace(/^0+(?=\d)/, '');
   const fraction = (match[2] || '').replace(/0+$/, '');

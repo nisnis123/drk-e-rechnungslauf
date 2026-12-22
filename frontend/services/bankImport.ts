@@ -1,3 +1,5 @@
+import { moneyCents } from '../utils/decimalInput.ts';
+
 export interface Discount { index: number; deadline: string; amount: string; deduction: string; percent: string }
 export interface Bill {
   id: string; version: number; number: string; party: string; outgoing: boolean; supplier_credit: boolean;
@@ -41,9 +43,7 @@ export const modes = { partial: 'Teilzahlung', payment: 'Zahlung', overpayment: 
 export const methods = { transfer: 'Überweisung', direct_debit: 'Lastschrift', other: 'Sonstige' };
 
 export function cents(raw: string): number {
-  const match = /^(-?)(\d{1,12})(?:[,.](\d{1,2}))?$/.exec(raw.trim());
-  if (!match) return NaN;
-  return (match[1] ? -1 : 1) * (Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0')));
+  return moneyCents(raw.trim(), true);
 }
 
 const formatter = new Intl.NumberFormat('de-DE',{ style:'currency', currency:'EUR' });

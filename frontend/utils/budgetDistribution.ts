@@ -1,4 +1,5 @@
 import { lineNet } from './outgoingAmounts.ts';
+import { decimalText, scaledDecimal as scaled } from './decimalInput.ts';
 import type { DocumentLine } from '../services/outgoingDocument';
 
 export interface BudgetShare { budget_id: number; amount: string; quantity?: string | null }
@@ -8,15 +9,6 @@ export interface DistributionDraft {
   mode: 'amount' | 'quantity' | 'percent'; shares: { budgetId: number | null; value: string }[];
 }
 export interface BudgetApproval { budget_id: number; budget_name: string; amount: string | number; approved_by: number | null; approved_at: string | null; lead_approved_by?: number | null; lead_approved_at?: string | null }
-function scaled(value: string | number, places: number, signed = false): bigint {
-  const text = String(value).trim().replace(',', '.');
-  const negative = signed && text.startsWith('-');
-  const digits = negative ? text.slice(1) : text;
-  if (!new RegExp(`^\\d+(?:\\.\\d{1,${places}})?$`).test(digits)) throw Error('Bitte gültige Zahlen eingeben.');
-  const [whole, fraction = ''] = digits.split('.');
-  const magnitude = BigInt(whole!) * 10n ** BigInt(places) + BigInt(fraction.padEnd(places, '0'));
-  return negative ? -magnitude : magnitude;
-}
 export const cents = (value: string | number) => scaled(value, 2);
 export const positionCents = (value: string | number) => scaled(value, 2, true);
 export function decimal(value: bigint, places = 2): string {
@@ -40,10 +32,15 @@ function portions(line: DistributionDraft, total: bigint, split = false): bigint
   const denominator = split ? 2n : basis(line, line.mode);
   if (!denominator) return [];
   const weights = split ? [1n, 1n] : line.shares.map(s => scaled(s.value, line.mode === 'amount' ? 2 : 6, line.mode !== 'percent'));
-  const complete = weights.reduce((a, b) => a + b, 0n) === denominator;
+  const complete = weights.every(weight => weight * denominator >= 0n) &&
+    weights.reduce((a, b) => a + b, 0n) === denominator;
   let used = 0n;
   return weights.map((weight, index) => {
-    const value = complete && index === weights.length - 1 ? total - used : roundDivide(total * weight, denominator);
+    // Keep existing allocations stable. Never spend the last cent twice when
+    // several small shares round up (also enforced by DistributionLine).
+    const remaining = total - used;
+    const rounded = roundDivide(total * weight, denominator);
+    const value = complete && (index === weights.length - 1 || abs(rounded) > abs(remaining)) ? remaining : rounded;
     used += value;
     return value;
   });
@@ -120,9 +117,9 @@ export function distributionPayload(lines: DistributionDraft[]): DistributionLin
   return lines.map(line => {
     const amounts = shareAmounts(line);
     return { position: line.position, description: line.description.trim(), amount: decimal(positionCents(line.amount)),
-      quantity: line.mode === 'quantity' ? line.quantity.replace(',', '.') : null,
+      quantity: line.mode === 'quantity' ? decimalText(line.quantity.trim()) : null,
       shares: line.shares.map((share, i) => ({ budget_id: share.budgetId!, amount: amounts[i]!,
-        quantity: line.mode === 'quantity' ? share.value.replace(',', '.') : null })) };
+        quantity: line.mode === 'quantity' ? decimalText(share.value.trim()) : null })) };
   });
 }
 export function distributionDraft(lines: DistributionLine[]): DistributionDraft[] {
@@ -130,10 +127,11 @@ export function distributionDraft(lines: DistributionLine[]): DistributionDraft[
     mode: line.quantity ? 'quantity' : 'amount', shares: line.shares.map(s => ({ budgetId: s.budget_id, value: String(line.quantity ? s.quantity : s.amount) })) }));
 }
 
-export function sourceDistributionLines(metadata: Record<string, unknown> | null): DistributionDraft[] {
+export function readDistributionSource(metadata: Record<string, unknown> | null) {
   const source = metadata?.posten;
-  if (!Array.isArray(source)) return [];
+  const invalid: string[] = [];
   const result: DistributionDraft[] = []; const groups = new Map<string, { base: bigint; tax: bigint }>();
+  if (!Array.isArray(source)) return { lines: result, invalid };
   for (const [index, item] of source.entries()) {
     try {
       const net = positionCents(item.positions_gesamtpreis_netto);
@@ -142,15 +140,21 @@ export function sourceDistributionLines(metadata: Record<string, unknown> | null
       const tax = roundDivide(group.base * rate, 10000n), amount = net + tax - group.tax;
       group.tax = tax; groups.set(key, group);
       if (!amount) continue;
-      result.push({ position: String(item.positionsnummer || index + 1), description: String(item.beschreibung || `Position ${index + 1}`), amount: decimal(amount), quantity: item.menge ? String(item.menge) : '', mode: item.menge ? 'quantity' : 'amount', shares: [] });
-    } catch { /* Missing source amounts are retained in the standard-budget remainder. */ }
+      const quantity = item.menge ? decimalText(item.menge) : '';
+      result.push({ position: String(item.positionsnummer || index + 1), description: String(item.beschreibung || `Position ${index + 1}`),
+        amount: decimal(amount), quantity, mode: quantity ? 'quantity' : 'amount', shares: [] });
+    } catch { invalid.push(String(item?.positionsnummer || index + 1)); }
   }
   try {
     const delta = distributionRemainder(result, String(metadata?.gesamtbetrag_brutto));
     const last = result.at(-1);
     if (last && abs(delta) <= 1n && positionCents(last.amount) + delta !== 0n) last.amount = decimal(positionCents(last.amount) + delta);
   } catch { /* The separately validated header total remains authoritative. */ }
-  return result;
+  return { lines: result, invalid };
+}
+
+export function sourceDistributionLines(metadata: Record<string, unknown> | null) {
+  return readDistributionSource(metadata).lines;
 }
 
 export function documentGrossAmounts(lines: DocumentLine[]): string[] {

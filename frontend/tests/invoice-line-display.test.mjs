@@ -65,11 +65,19 @@ test('budget allocation summaries hide empty quantity decimals and preserve real
   assert.doesNotMatch(html, /1\.000000|2\.500000/);
 });
 
+test('the distribution names an unreadable position instead of silently omitting it', async () => {
+  const app = createSSRApp(budgets, { modelValue: [], standardBudget: 1, total: '10.00', currency: 'EUR',
+    structured: true, metadata: { posten: [{ positionsnummer: 'PF-7', positions_gesamtpreis_netto: '-5.001' }] } });
+  app.component('BudgetChoice', { render: () => h('div') });
+  const html = await renderToString(app);
+  assert.match(html, /role="alert"[^>]*>[^<]*Position PF-7/);
+});
+
 test('opening a distribution before selecting a budget includes returns and keeps explicit choices', async t => {
   const props = reactive({ modelValue: [], standardBudget: null, total: '10.00', currency: 'EUR', structured: true,
     metadata: { gesamtbetrag_brutto: '10.00', posten: [
       { positions_gesamtpreis_netto: '7' }, { positions_gesamtpreis_netto: '5' },
-      { positions_gesamtpreis_netto: '-2', menge: '-4' },
+      { positions_gesamtpreis_netto: '-2.0000', menge: '-4.0000000', umsatzsteuersatz: '0.0000' },
     ] } });
   const scope = effectScope();
   t.after(() => scope.stop());

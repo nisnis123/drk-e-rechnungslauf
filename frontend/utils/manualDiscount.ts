@@ -1,3 +1,5 @@
+import { moneyCents } from './decimalInput.ts';
+
 export interface DiscountDraft { percent: string; mode: 'days' | 'date'; term: string }
 export interface ReviewedDiscount { percent: string; mode: 'days' | 'date'; days: number; deadline: string }
 export type ReviewedTerms = ReviewedDiscount | ReviewedDiscount[];
@@ -36,8 +38,7 @@ export function discountTerm(draft: DiscountDraft, issued: string) {
 }
 
 function hundredths(value: string) {
-  const parts = /^(\d{1,12})(?:[,.](\d{1,2}))?$/.exec(value);
-  return parts ? BigInt(parts[1]! + (parts[2] || '').padEnd(2, '0')) : 0n;
+  return BigInt(moneyCents(value) || 0);
 }
 
 function euros(cents: bigint) {

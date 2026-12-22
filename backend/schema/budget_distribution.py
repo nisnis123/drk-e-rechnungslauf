@@ -38,8 +38,12 @@ class DistributionLine(BaseModel):
             from core.invoice_document import rounded
             allocated = Decimal(0)
             for index, share in enumerate(self.shares):
-                expected = (self.amount - allocated if index == len(self.shares) - 1
-                            else rounded(self.amount * share.quantity / self.quantity))
+                # Match the editor's half-up rounding, bounded by the cents still
+                # available. Previously valid splits keep their exact amounts.
+                remaining = self.amount - allocated
+                expected = rounded(self.amount * share.quantity / self.quantity)
+                if index == len(self.shares) - 1 or abs(expected) > abs(remaining):
+                    expected = remaining
                 if share.amount != expected:
                     raise ValueError('Beträge und Mengenanteile passen nicht zusammen.')
                 allocated += share.amount

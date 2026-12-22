@@ -1,3 +1,5 @@
+import { comparableDecimal } from './decimalInput.ts';
+
 import type { DocumentValidationReport } from '../types/documentValidation';
 import type { InboxMetadata } from './inboxPreview';
 import { invoiceDate, invoiceMoney, invoiceTimestamp } from './invoiceDisplay.ts';
@@ -78,7 +80,8 @@ export function suggestedDuplicateReason(report: DuplicateReport | null, documen
   if (!match || !['paid', 'open'].includes(match.status)) return '';
   const current = report.current;
   const lines = match.line_match;
-  const sameDetails = match.evidence === 'supplier' && current.amount && current.amount === match.amount &&
+  const sameDetails = match.evidence === 'supplier' && current.amount && match.amount &&
+    /^\d+(?:\.\d{1,2})?$/.test(comparableDecimal(current.amount)) && comparableDecimal(current.amount) === comparableDecimal(match.amount) &&
     current.currency && current.currency === match.currency && current.invoice_date && current.invoice_date === match.invoice_date &&
     (!current.order || !match.order || current.order === match.order) &&
     (!lines || (lines.equal === lines.current && lines.equal === lines.other));

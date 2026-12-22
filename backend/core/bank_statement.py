@@ -118,11 +118,14 @@ def parse_date(value):
 
 
 def money(raw, *, xml=False):
+    # A bare 1.000 or 1,000 in a CSV could be one or a thousand. CAMT has no grouping.
+    if not xml and re.fullmatch(r'[+-]?\d{1,3}[.,]\d{3}', raw):
+        raise ValueError('Betragsformat nicht eindeutig.')
     if not xml and ',' in raw:
-        if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d{1,2}', raw):
+        if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d{1,2}0*', raw):
             raise ValueError('Betragsformat nicht eindeutig.')
         raw = raw.replace('.', '').replace(',', '.')
-    if not re.fullmatch(r'[+-]?[0-9]{1,12}(?:\.[0-9]{1,2})?', raw) or (xml and raw.startswith('-')):
+    if not re.fullmatch(r'[+-]?[0-9]{1,12}(?:\.[0-9]{1,2}0*)?', raw) or (xml and raw.startswith('-')):
         raise ValueError('Ungültiger Betrag.')
     return Decimal(raw).quantize(Decimal('.01'))
 

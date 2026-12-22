@@ -1,10 +1,9 @@
+import { scaledDecimal } from './decimalInput.ts';
+
 // Integer arithmetic mirrors the server's half-up line rounding. Only a draft
 // estimate; the independently validated server document remains authoritative.
 function scaled(value: string | undefined, places: number): bigint {
-  const text = (value || '0').trim().replace(',', '.');
-  if (!new RegExp(`^\\d+(?:\\.\\d{1,${places}})?$`).test(text)) throw Error('decimal');
-  const [whole, fraction = ''] = text.split('.');
-  return BigInt(whole!) * 10n ** BigInt(places) + BigInt(fraction.padEnd(places, '0'));
+  return scaledDecimal(value || '0', places);
 }
 /** Calculate a unit price from the gross bank charge using the editor's tax rate. */
 export function returnFeeNet(gross: string, rate: string): string {
