@@ -55,6 +55,29 @@ test('PDF/A warning stays visible, only the simple PDF is movable, confirm is ex
   assert.match(html, /1 Vorgang · 1 Anlage/);
 });
 
+test('only a valid drag suppresses native text selection, leaving taps and scrolling alone', t => {
+  const files = attachmentCase(1);
+  const { state } = setup(t, files);
+  const [pdf] = files.pending;
+  const press = (file, overrides = {}) => {
+    let prevented = false;
+    state.startDrag({
+      pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse', clientX: 20, clientY: 10,
+      preventDefault() { prevented = true; }, ...overrides,
+    }, file);
+    return prevented;
+  };
+  assert.equal(press(files.targets[0]), false);
+  assert.equal(press(pdf, { button: 2 }), false);
+  assert.equal(press(pdf, { pointerType: 'touch', target: { closest: () => null } }), false);
+  assert.equal(press(pdf), true);
+  state.track({ pointerId: 1, clientX: 20, clientY: 25 });
+  assert.equal(state.dragging.value, pdf.id);
+  state.dismiss(true);
+  assert.equal(state.dragging.value, '');
+  assert.equal(press(files.targets[0]), false);
+});
+
 test('three independent invoices, four unassigned PDFs, dropped PDFs can move again or split off', t => {
   const files = attachmentCase(7);
   const { events, state } = setup(t, files);
@@ -63,7 +86,7 @@ test('three independent invoices, four unassigned PDFs, dropped PDFs can move ag
   assert.equal(state.view.value.count, 3);
   assert.equal(state.view.value.remaining, 4);
   state.submit();
-  const drag = { pointerId: 1, isPrimary: true, button: 0, clientX: 10, clientY: 10 };
+  const drag = { pointerId: 1, isPrimary: true, button: 0, clientX: 10, clientY: 10, preventDefault() {} };
   const moved = { ...drag, clientY: 100 };
   const zone = { dataset: { folder: b.id } };
   state.dialog.value = {

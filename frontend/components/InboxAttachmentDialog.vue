@@ -1,6 +1,6 @@
 <template>
   <dialog
-    ref="dialog" class="folder-dialog" aria-labelledby="folder-title" @cancel.prevent="dismiss(true)"
+    ref="dialog" class="folder-dialog" :class="{ 'is-dragging': dragging }" aria-labelledby="folder-title" @cancel.prevent="dismiss(true)"
     @pointermove="track" @pointerup="drop" @pointercancel="endDrag" @lostpointercapture="endDrag">
     <header class="dialog-top">
       <span class="mail-icon"><AppIcon name="mail" /></span>
@@ -185,6 +185,8 @@ let frame = 0;
 function startDrag(event: PointerEvent, file: BundleOriginal) {
   if (press || !event.isPrimary || event.button !== 0 || !movable(file)) return;
   if (event.pointerType === 'touch' && !(event.target as Element).closest('.grip')) return;
+  // WebKit can start a text selection in adjacent rows before the drag threshold.
+  event.preventDefault();
   dialog.value?.setPointerCapture(event.pointerId);
   press = { pointerId: event.pointerId, file: file.id, x: event.clientX, y: event.clientY };
 }
@@ -285,7 +287,8 @@ h2 { color:var(--heading); font-size:21px; line-height:1.35; letter-spacing:-.02
 .file.nested { margin-left:47px; }
 .file.nested::before { content:''; position:absolute; left:-24px; top:0; height:30px; width:15px; border:solid var(--line); border-width:0 0 2px 2px; border-radius:0 0 0 7px; }
 .file-info { grid-column:1 / 3; gap:var(--gap); }
-.file-info.movable { cursor:grab; user-select:none; -webkit-user-select:none; }
+.file-info.movable { cursor:grab; }
+.file-info.movable, .folder-dialog.is-dragging { -webkit-user-select:none; user-select:none; }
 .file-info.movable:active { cursor:grabbing; }
 .file-info .grip { stroke-width:3.2px; color:var(--muted); touch-action:none; }
 .drag-label {
