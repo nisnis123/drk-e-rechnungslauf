@@ -17,7 +17,7 @@ Bei offenen Entscheidungen klappt die Zuordnung beim Bearbeiten auf. Das Sekreta
 
 Gibt es genau eine vollständig geprüfte E-Rechnung, ist sie als Ziel für weitere einfache PDFs vorausgewählt. Das gilt auch, wenn zum selben Vorgang ein nachweislich inhaltsgleiches XML gehört. Bei mehreren möglichen Rechnungen, widersprüchlichen Rechnungsnummern, abweichenden Budgetzuordnungen oder offenen Regelkonflikten wählst du das Ziel selbst. Prüfe insbesondere, ob ein weiteres PDF eine eigenständige Rechnung enthält.
 
-Auch eine E-Rechnung, deren formale Prüfung Beanstandungen ergab, kann als eigener Vorgang Anlagen erhalten. Ihre Rechnungsdaten musst du weiterhin prüfen. Strukturierte Rechnungen lassen sich nicht als einfache Anlagen ablegen. War der Prüfdienst beim Import nicht erreichbar, kannst du die betroffene Datei mit **Erneut prüfen** neu einlesen lassen.
+Auch eine E-Rechnung mit formalen Mängeln kann als eigener Vorgang Anlagen erhalten. Ist die eingebettete Rechnungs-XML vollständig und gültig und betrifft der einzige Fehler das PDF/A-Format, wird die Rechnung ebenfalls als Ziel vorgeschlagen. So kann etwa eine Zahlungserinnerung bei der Rechnung bleiben. Die Rechnung musst du weiterhin prüfen. Strukturierte Rechnungen lassen sich nicht als einfache Anlagen ablegen. War der Prüfdienst beim Import nicht erreichbar, kannst du die betroffene Datei mit **Erneut prüfen** neu einlesen lassen.
 
 Erst **Zuordnung bestätigen** speichert die Entscheidung. Bis dahin bleibt die finanzielle Erfassung auch für Budgetverantwortliche gesperrt. Eine manuell zugeordnete Anlage kann nicht als alternative Rechnungsquelle gewählt werden.
 

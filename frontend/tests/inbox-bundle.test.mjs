@@ -49,6 +49,17 @@ test('a PDF can target an invoice needing review while that invoice remains inde
   assert.match(html, /1 Entscheidung fehlt/);
 });
 
+test('a PDF/A warning remains visible alongside the proposed attachment', async () => {
+  const main = { ...invoice, kind: 'uncertain', validation_report: { xml_valid: true, pdfa_valid: false } };
+  const app = createSSRApp(component(true), props(main, [main, { ...extra, suggested_target_id: main.id }]));
+  app.component('InboxDocumentPreview', { render: () => null });
+  const html = await renderToString(app);
+  assert.match(html, /Rechnungs-XML ist gültig/);
+  assert.match(html, /PDF\/A-Vorgaben nicht/);
+  assert.match(html, /Vorausgewählt/);
+  assert.match(html, /Alle Anhänge eingeordnet/);
+});
+
 test('failed checks offer retry and leave the decision open', async () => {
   const app = createSSRApp(component(true), props(invoice, [{ ...extra, kind: 'uncertain', can_retry: true }]));
   app.component('InboxDocumentPreview', { render: () => null });

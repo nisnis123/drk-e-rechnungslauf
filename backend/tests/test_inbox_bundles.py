@@ -199,18 +199,26 @@ class BundleTests(TestCase):
             self.assertEqual(db.get(InboxMessage, message).status, 'review')
             self.assertEqual(db.query(InboxMailboxAction).count(), 0)
 
-    def test_pdf_can_attach_to_hybrid_needing_review_but_never_the_reverse(self):
+    def seed_pdfa_failure(self):
         self.seed(extras=1, legacy=True)
         main, extra = self.ids['invoice.pdf'], self.ids['extra0.pdf']
         with self.sessions() as db:
             db.delete(db.get(InboxDocument, self.ids['invoice.xml']))
             row = db.get(InboxDocument, main)
             row.extracted = {**row.extracted, 'validation_report': {
-                **row.extracted['validation_report'], 'status': 'ungueltig', 'pdfa_valid': False, 'xml_valid': True}}
+                **row.extracted['validation_report'], 'scope': 'hybrid_pdf', 'status': 'ungueltig',
+                'pdfa_valid': False, 'xml_valid': True, 'issues': [{'severity': 'error', 'code': 'PDF_A_NONCOMPLIANT'}]}}
             db.commit()
+        return main, extra
+
+    def test_pdf_can_attach_to_hybrid_needing_review_but_never_the_reverse(self):
+        main, extra = self.seed_pdfa_failure()
         bundle = self.bundle('extra0.pdf')
         self.assertEqual({item['id'] for item in bundle['targets']}, {main, extra})
-        self.assertTrue(all('suggested_target_id' not in item for item in bundle['pending']))
+        pending = {item['id']: item for item in bundle['pending']}
+        self.assertEqual(pending[extra]['suggested_target_id'], main)
+        self.assertEqual(pending[main]['kind'], 'uncertain')
+        self.assertNotIn('suggested_target_id', pending[main])
         self.assertEqual(self.resolve({main: extra, extra: extra}).status_code, 422)
         response = self.resolve({main: main, extra: main}, bundle)
         self.assertEqual(response.status_code, 200, response.text)
@@ -219,6 +227,20 @@ class BundleTests(TestCase):
         self.assertFalse(response.json()['needs_review'])
         self.assertEqual(self.convert('extra0.pdf').status_code, 409)
         self.assertEqual(self.client.get(BASE + '/documents').json()['total'], 1)
+
+    def test_pdfa_failure_requires_complete_valid_xml_and_no_other_errors_for_suggestion(self):
+        main, extra = self.seed_pdfa_failure()
+        with self.sessions() as db:
+            row = db.get(InboxDocument, main)
+            report = row.extracted['validation_report']
+            for change in ({'xml_valid': False}, {'partial_profile': True}, {'input_sha256': 'other'},
+                           {'issues_truncated': True},
+                           {'issues': [*report['issues'], {'severity': 'error', 'code': 'OTHER'}]}):
+                with self.subTest(change=change):
+                    row.extracted = {**row.extracted, 'validation_report': {**report, **change}}
+                    db.commit()
+                    pending = {item['id']: item for item in self.bundle()['pending']}
+                    self.assertNotIn('suggested_target_id', pending[extra])
 
     def test_multiple_invoices_or_conflicting_pdf_do_not_suggest_a_target(self):
         self.seed(extras=1, xml_changes={'rechnungsnummer': 'BUNDLE-2'})

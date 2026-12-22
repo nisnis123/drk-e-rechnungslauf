@@ -47,10 +47,26 @@ def attachment_target(row):
             and not data.get('validation_error'))
 
 
+def suggested_invoice(row):
+    if structured(row):
+        return True
+    # A PDF/A defect alone does not disqualify an invoice as a suggested
+    # destination. Keep it untrusted for identity matching and intake.
+    data = row.extracted or {}
+    report = data.get('validation_report') or {}
+    return bool(attachment_target(row) and row.media_type == 'application/pdf' and data.get('metadata')
+                and report.get('input_sha256') == row.sha256 and report.get('scope') == 'hybrid_pdf'
+                and report.get('status') == 'ungueltig' and report.get('xml_valid') is True
+                and report.get('pdfa_valid') is False and report.get('partial_profile') is False
+                and not report.get('issues_truncated')
+                and {issue.get('code') for issue in report.get('issues', []) if issue.get('severity') == 'error'}
+                == {'PDF_A_NONCOMPLIANT'})
+
+
 def pending_files(rows, pending):
     roots = [r for r in rows if not r.related_to and r.status in OPEN and not r.error_code]
     candidates = [r for r in roots if kind(r) != 'pdf']
-    invoice = candidates[0] if len(candidates) == 1 and structured(candidates[0]) else None
+    invoice = candidates[0] if len(candidates) == 1 and suggested_invoice(candidates[0]) else None
     result = []
     for row in pending:
         data = row.extracted or {}

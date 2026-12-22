@@ -32,7 +32,7 @@
             <button type="button" class="secondary-button" :disabled="disabled" @click="emit('retry', item.id, item.version)">Erneut prüfen</button>
             <label class="form-field"><input v-model="assignments[item.id]" type="checkbox" :true-value="item.id" false-value="" :disabled="disabled"> Trotzdem als eigenen Vorgang behalten</label>
           </template>
-          <p v-else-if="item.kind !== 'pdf'" class="bundle-note">Eigener Vorgang · Die Rechnungsdaten müssen noch geprüft werden. Diese Datei kann selbst keine Anlage sein.</p>
+          <p v-else-if="item.kind !== 'pdf'" class="bundle-note">Eigener Vorgang · <template v-if="item.validation_report?.xml_valid && item.validation_report.pdfa_valid === false">Die Rechnungs-XML ist gültig. Das PDF erfüllt die PDF/A-Vorgaben nicht. </template>Die Rechnungsdaten müssen noch geprüft werden. Diese Datei kann selbst keine Anlage sein.</p>
           <label v-else class="form-field">Zu welchem Vorgang gehört diese Datei?
             <select v-model="assignments[item.id]" required :disabled="disabled" @change="clearDependents(item.id)">
               <option disabled value="">Zuordnung auswählen …</option>
@@ -40,7 +40,7 @@
               <option v-for="target in targetsFor(item.id)" :key="target.id" :value="target.id">Anlage zu {{ target.filename }}{{ target.kind === 'uncertain' ? ' · Prüfung offen' : '' }}</option>
             </select>
           </label>
-          <p v-if="item.suggested_target_id && assignments[item.id] === item.suggested_target_id" class="bundle-note">Vorausgewählt, weil die E-Mail nur eine eindeutige E-Rechnung enthält.</p>
+          <p v-if="item.suggested_target_id && assignments[item.id] === item.suggested_target_id" class="bundle-note">Vorausgewählt, weil die E-Mail genau eine Rechnung mit geprüften XML-Daten enthält.</p>
         </article>
         <div class="review-footer"><p>{{ remaining ? `${remaining} ${remaining === 1 ? 'Entscheidung fehlt' : 'Entscheidungen fehlen'}` : 'Alle Anhänge eingeordnet. Zuordnung jetzt bestätigen.' }}</p><button class="primary-button" :disabled="disabled || remaining > 0">Zuordnung bestätigen</button></div>
       </form>
