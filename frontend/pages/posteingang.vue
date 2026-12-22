@@ -484,7 +484,7 @@ async function convert() {
   if (terms?.error) fieldErrors.value.manual_discount = terms.error;
   if (!valid || terms?.error) { await showErrors(); return; }
   if (multipleBudgets.value) {
-    const issue = distributionError(budgetDistribution.value, invoice.amount);
+    const issue = distributionError(budgetDistribution.value, invoice.amount, budgetId.value);
     if (issue) {
       fieldErrors.value.budget_distribution = issue;
       await showErrors();

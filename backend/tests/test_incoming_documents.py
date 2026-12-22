@@ -53,6 +53,44 @@ class IncomingPersistenceTests(unittest.TestCase):
         return self.client.post(self.path + "/invoice", headers=self.headers(),
             files={"datei": (filename, content)}, data={"data": json.dumps(value or self.value)})
 
+    def test_return_lines_reduce_each_reservation_and_survive_editing(self):
+        xml = ubl(extra=''.join(f"""
+          <cac:InvoiceLine><cbc:ID>{key}</cbc:ID><cbc:InvoicedQuantity>{quantity}</cbc:InvoicedQuantity>
+            <cbc:LineExtensionAmount>{net}</cbc:LineExtensionAmount>
+            <cac:Item><cac:ClassifiedTaxCategory><cbc:Percent>19</cbc:Percent></cac:ClassifiedTaxCategory></cac:Item>
+          </cac:InvoiceLine>""" for key, quantity, net in [('1', 2, '120.00'), ('2', -3, '-20.00')]))
+        pdf = pdf_with_xml(xml.replace(b'>69.00<', b'>119.03<'))
+        goods = dict(position='1', description='Ware', amount='142.80',
+                     shares=[dict(budget_id=1, amount='71.40'), dict(budget_id=2, amount='71.40')])
+        deposit = dict(position='2', description='Rückgabe', amount='-23.80', quantity='-3',
+                       shares=[dict(budget_id=1, amount='-7.93', quantity='-1'),
+                               dict(budget_id=2, amount='-15.87', quantity='-2')])
+        self.value['invoice']['budget_distribution'] = [goods, deposit]
+        headers = self.headers('treasurer')
+        response = self.client.post(self.path + '/invoice', headers=headers,
+            files={'datei': ('synthetic.pdf', pdf)}, data={'data': json.dumps(self.value)})
+        self.assertEqual(response.status_code, 201, response.text)
+        key = response.json()['id']
+        saved = self.client.get(f'/api/v1/invoices/{key}', headers=headers).json()
+        self.assertEqual((saved['amount'], saved['payment_amount']), (119, 119.03))
+        self.assertEqual(saved['budget_distribution'][1]['shares'][1]['quantity'], '-2')
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(Budget, 1).remaining_amount, Decimal('9836.53'))
+            self.assertEqual(db.get(Budget, 2).remaining_amount, Decimal('9844.47'))
+
+        path = self.path + '/invoice/' + key
+        goods['shares'] = [dict(budget_id=1, amount='142.80')]
+        denied = self.client.put(path, headers=headers, json=self.value)
+        self.assertEqual(denied.status_code, 422, denied.text)
+        self.assertIn('Budget B2', denied.json()['detail'])
+        deposit['shares'] = [dict(budget_id=1, amount='-23.80', quantity='-3')]
+        changed = self.client.put(path, headers=headers, json=self.value)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(Budget, 1).remaining_amount, Decimal('9781.00'))
+            self.assertEqual(db.get(Budget, 2).remaining_amount, Decimal('9900.00'))
+            self.assertEqual(db.get(Invoice, key).file_blob, pdf)
+
     def add_rule(self, key, budget_id, **conditions):
         with database.SessionLocal() as db:
             db.add(InboxRule(id=key, budget_id=budget_id, label="Internal rule", created_at=utcnow(), **conditions))

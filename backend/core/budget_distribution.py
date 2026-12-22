@@ -58,12 +58,13 @@ def source_lines(metadata):
             tax = rounded(base * rate / 100)
             result[key]['amount'] += tax - previous_tax
             previous_tax = tax
-    # A header-level VAT rounding difference belongs to the last position.
+    # Keep one cent of VAT rounding on the last distributable line, including returns.
     gross = (metadata or {}).get('gesamtbetrag_brutto')
     if result and gross is not None:
         delta = Decimal(str(gross)) - sum(v['amount'] for v in result.values())
-        if abs(delta) <= Decimal('0.01') and result[next(reversed(result))]['amount'] + delta > 0:
-            result[next(reversed(result))]['amount'] += delta
+        last = next((row for row in reversed(result.values()) if row['amount']), None)
+        if last and abs(delta) <= Decimal('0.01') and last['amount'] + delta != 0:
+            last['amount'] += delta
     return result
 
 
@@ -92,6 +93,13 @@ def replace(db, invoice, lines, actor, global_finance, *, previous=None, unchang
     lines = [DistributionLine.model_validate(line) for line in lines] if lines else []
     if len({line.position for line in lines}) != len(lines):
         raise HTTPException(422, 'Jede Rechnungsposition darf nur einmal verteilt werden.')
+    # Negative values must come from the incoming original, even for a manually
+    # reviewed XML. Never let a free-form entry create a credit against a budget.
+    signed = [line for line in lines if line.amount < 0 or (line.quantity or 0) < 0]
+    if signed:
+        if invoice.is_outgoing or invoice.document_format != 'incoming':
+            raise HTTPException(422, 'Negative Positionen sind nur aus einer Eingangsrechnung zulässig.')
+        validate_sources(signed, source_lines((invoice.document_data or {}).get('metadata')))
     allocated = sum((line.amount for line in lines), Decimal(0))
     if allocated > invoice.amount:
         raise HTTPException(422, 'Die verteilten Positionen überschreiten den Rechnungsbetrag.')
@@ -100,6 +108,9 @@ def replace(db, invoice, lines, actor, global_finance, *, previous=None, unchang
         for share in line.shares:
             target[share.budget_id] += share.amount
     target[invoice.budget_id] += invoice.amount - allocated
+    for budget_id, amount in target.items():
+        if amount < 0:
+            raise HTTPException(422, f'Die Abzüge für Budget B{budget_id} übersteigen die zugeordneten Beträge.')
     target = {key: value for key, value in target.items() if value > 0}
     if invoice.amount == 0:
         target = {invoice.budget_id: Decimal(0)}
