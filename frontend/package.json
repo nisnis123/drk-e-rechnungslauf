@@ -48,7 +48,7 @@
       }
     },
     "simple-git": "^4.0.1",
-    "postcss-selector-parser": "7.1.7",
+    "postcss-selector-parser": "7.1.8",
     "@rollup/plugin-node-resolve": "$@rollup/plugin-node-resolve"
   },
   "engines": {
