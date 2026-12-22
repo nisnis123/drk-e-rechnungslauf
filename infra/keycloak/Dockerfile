@@ -1,6 +1,6 @@
 # Refresh vendor OS errata without adding a package manager to the runtime.
 # Pattern: https://www.keycloak.org/server/containers#_installing_additional_rpm_packages
-FROM quay.io/keycloak/keycloak:26.8.3 AS vendor
+FROM quay.io/keycloak/keycloak:26.8.4 AS vendor
 FROM registry.access.redhat.com/ubi9/ubi:9.8 AS updates
 COPY --from=vendor / /mnt/rootfs/
 COPY infra/keycloak/block_compromised_ca.py /tmp/block_compromised_ca.py
