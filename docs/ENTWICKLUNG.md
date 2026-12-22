@@ -40,6 +40,16 @@ Der erste Befehl ergänzt die drei Demorechnungen. Du kannst ihn wiederholen, oh
 
 In der Demo gibt der einzige Kassier (`treasurer`) das Budget frei. Die zweite Freigabe übernimmt `admin` als Mitglied der gewählten Leitung. Falls du die Demo mit einer früheren Version eingerichtet hast, prüfe, ob „Lokaler Testverein“ als gewählte Einheit gekennzeichnet ist.
 
+### Mappen im Posteingang testen
+
+Die [acht lokalen Mappenbeispiele](http://localhost:3000/testfaelle/mappen) verwenden denselben Dialog wie der Posteingang mit fiktiven Dateien. Die Simulation ist ausschließlich im lokalen Build mit `LOCAL_INTAKE_CASES=1` enthalten, braucht keine Anmeldung und speichert keine Zuordnungen. Die Dateivorschau zeigt dort nur Beispieldaten.
+
+Mit `./scripts/local.sh exec -T backend python -m app.seed_attachment_demo` legst du die acht Testmails zusätzlich in der lokalen Demo-Datenbank an. Der Dokumentdienst muss laufen. Der Befehl erzeugt eigene PDFs und Rechnungs-XML, verschickt keine Nachrichten und lässt vorhandene Testfälle unverändert. Melde dich als `secretary` an und öffne im [Posteingang](http://localhost:3000/posteingang) einen Anhang der gewünschten Nachricht mit **Bearbeiten**. Hier speichert **Übernehmen** die Zuordnung tatsächlich.
+
+- **MAPPE-01** enthält eine Zahlungserinnerung und ein PDF mit gültiger Rechnungs-XML und PDF/A-Mangel. Die Anlage ist vorausgewählt, der Prüfhinweis bleibt sichtbar.
+- **MAPPE-02 bis MAPPE-07** decken zwei E-Rechnungen, einfache PDFs, inhaltsgleiche Originale, eine einzelne Beilage, eine wiederholbare technische Prüfung und mehrere Beilagen ab.
+- Bei [MAPPE-08](http://localhost:3000/testfaelle/mappen?fall=8) bleiben drei ZUGFeRD-Rechnungen eigenständig. Ordne Lieferschein und Auftrag der Mappe A, den Stundenzettel der Mappe B und den Leistungsnachweis der Mappe C zu. Erwartet werden drei Vorgänge mit insgesamt vier Anlagen. Ziehe eine Anlage auf das Feld für einen eigenen Vorgang und anschließend wieder in ihre Mappe zurück.
+
 ### Bankimport ausprobieren
 
 Nach Aktivierung des Standardprozesses und Einrichtung der Demobelege erzeugt dieser Befehl zwei Budgets und zwölf Rechnungen. Er simuliert den Versand und die nötigen Freigaben bis auf eine noch offene Freigabe. Mit dem zweiten Befehl kommen acht unabhängige Belege für die Nachprüfung hinzu. Der dritte Befehl setzt das Demo-Spendenbudget als Standard, wenn noch kein Standard vorhanden ist. Eine Wiederholung setzt keine Buchungen zurück.

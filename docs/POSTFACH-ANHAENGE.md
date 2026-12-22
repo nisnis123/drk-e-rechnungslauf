@@ -10,16 +10,17 @@ Die Oberfläche zeigt die gemeinsamen Rechnungsangaben und die Kriterien der Zuo
 
 ## Weitere PDFs einordnen
 
-Bei offenen Entscheidungen klappt die Zuordnung beim Bearbeiten auf. Das Sekretariat prüft die Anhänge und bestätigt die Auswahl vor der Rechnungserfassung.
+Sind noch Anhänge einzuordnen, öffnet sich beim Bearbeiten im Sekretariat zuerst **Vorgänge zusammenstellen**. Jede Mappe steht für einen Vorgang. Oben unter **Noch offen** stehen die Dateien ohne Zuordnung. Über das Auge kannst du die Datei prüfen.
 
-- Mit **Anlage zu …** bleibt die Datei beim gewählten Rechnungsoriginal erhalten und erzeugt keine weitere Rechnung.
-- Mit **Eigener Vorgang** bleibt die Datei separat im Posteingang und wird eigenständig geprüft und erfasst.
+- Ziehe ein einfaches PDF am Dateinamen oder am Griff in die gewünschte Mappe. Bei langen Listen scrollt die Ansicht am oberen und unteren Rand mit. Auf dem Touchscreen verwendest du den Griff.
+- Alternativ öffnest du **Zuordnen** oder **Verschieben** und wählst unter dem Dateinamen **Anlage zu …**. Das PDF bleibt beim gewählten Rechnungsoriginal und erzeugt keine weitere Rechnung.
+- Für einen **eigenen Vorgang** ziehst du das PDF auf das Feld unter den Mappen oder wählst die gleichnamige Schaltfläche. Die Datei bleibt separat im Posteingang. Verschiebst du später ihr Hauptdokument als Anlage in eine andere Mappe, folgen ihm seine Anlagen.
 
 Gibt es genau eine vollständig geprüfte E-Rechnung, ist sie als Ziel für weitere einfache PDFs vorausgewählt. Das gilt auch, wenn zum selben Vorgang ein nachweislich inhaltsgleiches XML gehört. Bei mehreren möglichen Rechnungen, widersprüchlichen Rechnungsnummern, abweichenden Budgetzuordnungen oder offenen Regelkonflikten wählst du das Ziel selbst. Prüfe insbesondere, ob ein weiteres PDF eine eigenständige Rechnung enthält.
 
 Auch eine E-Rechnung mit formalen Mängeln kann als eigener Vorgang Anlagen erhalten. Ist die eingebettete Rechnungs-XML vollständig und gültig und meldet die Prüfung ausschließlich nachgewiesene PDF/A-Formatfehler, wird die Rechnung ebenfalls als Ziel vorgeschlagen. So kann etwa eine Zahlungserinnerung bei der Rechnung bleiben. Die Rechnung musst du weiterhin prüfen. Strukturierte Rechnungen lassen sich nicht als einfache Anlagen ablegen. War der Prüfdienst beim Import nicht erreichbar, kannst du die betroffene Datei mit **Erneut prüfen** neu einlesen lassen.
 
-Erst **Zuordnung bestätigen** speichert die Entscheidung. Bis dahin bleibt die finanzielle Erfassung auch für Budgetverantwortliche gesperrt. Eine manuell zugeordnete Anlage kann nicht als alternative Rechnungsquelle gewählt werden.
+Erst **Übernehmen** speichert die Entscheidung und öffnet die Rechnungserfassung. **Später** verwirft die Auswahl. Bis zur Zuordnung bleibt die finanzielle Erfassung auch für Budgetverantwortliche gesperrt. Eine manuell zugeordnete Anlage kann nicht als alternative Rechnungsquelle gewählt werden.
 
 ## Rechnungsquelle wechseln
 

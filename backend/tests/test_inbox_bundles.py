@@ -199,6 +199,18 @@ class BundleTests(TestCase):
             self.assertEqual(db.get(InboxMessage, message).status, 'review')
             self.assertEqual(db.query(InboxMailboxAction).count(), 0)
 
+    def test_folder_shows_fixed_xml_even_when_opened_from_a_separate_pdf(self):
+        self.seed(extras=1)
+        bundle = self.bundle('extra0.pdf')
+        main, extra = self.ids['invoice.pdf'], self.ids['extra0.pdf']
+        self.assertEqual([(r['id'], r['related_to'], r['role']) for r in bundle['companions']],
+                         [(self.ids['invoice.xml'], main, 'alternative')])
+        self.assertEqual([r['id'] for r in bundle['pending']], [extra])
+        result = self.resolve({extra: main}, bundle).json()
+        self.assertEqual(result['document']['id'], main)
+        self.assertFalse(result['companions'])
+        self.assertEqual(len(result['originals']), 3)
+
     def seed_pdfa_failure(self):
         self.seed(extras=1, legacy=True)
         main, extra = self.ids['invoice.pdf'], self.ids['extra0.pdf']
@@ -320,6 +332,7 @@ class BundleTests(TestCase):
         self.assertTrue(response['can_choose'])
         self.assertEqual(response['pending'], [])
         self.assertEqual(response['targets'], [])
+        self.assertEqual(response['companions'], [])
         self.assertNotIn('extra0.pdf', str(response))
         self.assertEqual(self.resolve({}).status_code, 403)
         url = BASE + f'/documents/{self.ids["extra0.pdf"]}/bundle/recheck'

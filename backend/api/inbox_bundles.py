@@ -91,12 +91,15 @@ def bundle(db, token, row):
     visible_ids = {r.id for r in documents(db, token).with_entities(InboxDocument.id).filter(InboxDocument.message_id == row.message_id).all()}
     pending = unresolved(rows)
     manager = 'secretary' in roles_for(token)
+    targets = [r for r in rows if attachment_target(r)] if manager else []
+    folder_ids = {r.id for r in targets + pending} if manager and pending else set()
     return {'document': info(db, token, row), 'primary_id': root_id(row),
             'can_choose': can_choose_source(db, token, row.budget_id),
             'needs_review': bool(pending), 'can_resolve': manager,
             'originals': [summary(r) for r in members(rows, row) if r.id in visible_ids],
             'pending': pending_files(rows, pending) if manager else [],
-            'targets': [summary(r) for r in rows if attachment_target(r)] if manager else [],
+            'targets': [summary(r) for r in targets],
+            'companions': [summary(r) for r in rows if r.related_to in folder_ids and r.id in visible_ids],
             'versions': {r.id: r.version for r in rows} if manager else {}}
 
 

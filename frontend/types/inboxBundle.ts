@@ -22,5 +22,6 @@ export interface BundleOriginal {
 export interface InboxBundle {
   document: InboxDocument; primary_id: string; can_choose: boolean; needs_review: boolean; can_resolve: boolean;
   originals: BundleOriginal[]; pending: BundleOriginal[]; targets: BundleOriginal[]; versions: Record<string, number>;
+  companions: BundleOriginal[];
 }
 export const originalLabel = (kind: string) => ({ zugferd: 'ZUGFeRD', xml: 'XML · E-Rechnung', pdf: 'PDF', uncertain: 'Prüfung offen' }[kind] || 'Anhang');

@@ -11,6 +11,9 @@ export default defineNuxtConfig({
         pages.push({
           name: 'local-intake-cases', path: '/testfaelle/eingang',
           file: fileURLToPath(new URL('./local/IntakeCases.vue', import.meta.url)),
+        }, {
+          name: 'local-attachment-cases', path: '/testfaelle/mappen',
+          file: fileURLToPath(new URL('./local/AttachmentCases.vue', import.meta.url)),
         });
       }
     },
