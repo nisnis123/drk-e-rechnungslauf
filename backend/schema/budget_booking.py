@@ -82,6 +82,7 @@ class BudgetJournalItem(BaseModel):
     income_outstanding: Money | None = None
     currency: str
     booking_date: date | None
+    invoice_date: date | None = None
     created_at: datetime
     description: str
     counterparty: str

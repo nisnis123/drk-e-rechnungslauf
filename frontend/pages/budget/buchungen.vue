@@ -2,7 +2,7 @@
 import { formatCurrency, type Budget } from '~/services/budgetService';
 import { documentError } from '~/services/outgoingDocument';
 import { invoiceDate, invoiceMoney, invoiceTimestamp } from '~/utils/invoiceDisplay';
-import { canReverseJournalEntry, journalInvoiceLink, journalStatus, type BudgetJournal, type BudgetJournalItem } from '~/utils/budgetJournal';
+import { canReverseJournalEntry, journalDates, journalInvoiceLink, journalStatus, type BudgetJournal, type BudgetJournalItem } from '~/utils/budgetJournal';
 import type { BudgetDetailFigures } from '~/utils/budgetCharts';
 const boardName = useBoardName();
 
@@ -254,7 +254,7 @@ onBeforeUnmount(() => { clearTimeout(timer); sequence++; });
         </fieldset>
       </form>
       <section class="surface-card journal" aria-labelledby="journal-title">
-        <div class="journal-heading"><div><h2 id="journal-title">Buchungsjournal · {{ budget.name }}</h2><p class="subtle">Rechnungen, weitere Buchungen und Stornos · neueste Beleg- bzw. Zahlungsdaten zuerst. Ohne Rechnungsdatum gilt das Erfassungsdatum.</p></div><span>{{ journal.total }} {{ journal.total === 1 ? 'Eintrag' : 'Einträge' }}</span></div>
+        <div class="journal-heading"><div><h2 id="journal-title">Buchungsjournal · {{ budget.name }}</h2><p class="subtle">Neueste Buchungen zuerst. Fehlt das Buchungsdatum, wird nach Belegdatum oder ersatzweise nach Erfassungsdatum sortiert.</p></div><span>{{ journal.total }} {{ journal.total === 1 ? 'Eintrag' : 'Einträge' }}</span></div>
         <div class="journal-filters">
           <label class="form-field">Journal durchsuchen<SearchInput v-model="search" placeholder="Beschreibung, Rechnungsnummer oder Gegenpartei …" :options="journal.items.flatMap(item => [item.description, item.counterparty, item.reference])" /></label>
           <label class="form-field">Buchungsart<select v-model="kindFilter"><option value="">Alle Buchungen</option><option value="expense">Ausgaben</option><option value="income">Einnahmen</option></select></label>
@@ -267,7 +267,7 @@ onBeforeUnmount(() => { clearTimeout(timer); sequence++; });
               <td>
                 <span class="booking-kind">{{ entry.is_supplier_credit ? (entry.kind === 'expense' ? 'Gutschrift · Ausgabenminderung' : 'Lieferantengutschrift') : entry.source === 'refund' ? 'Bestätigte Rückzahlung' : entry.source === 'invoice' ? (entry.kind === 'expense' ? 'Eingangsrechnung' : 'Ausgangsrechnung') : entry.reversal_of_id ? 'Storno' : 'Weitere Buchung' }} #{{ entry.id }}</span>
                 <strong>{{ entry.description || 'Ohne Beschreibung' }}</strong>
-                <small>{{ entry.is_supplier_credit ? 'Buchung / Beleg' : entry.source === 'invoice' ? 'Rechnungsdatum' : 'Zahlungsdatum' }}: {{ invoiceDate(entry.booking_date) }}</small>
+                <small v-for="field in journalDates(entry)" :key="field.label">{{ field.label }}: {{ invoiceDate(field.date) }}</small>
                 <small v-if="entry.payment_method">{{ methodLabel(entry.kind, entry.payment_method) }}</small>
                 <span v-if="entry.reversed_by_id" class="status-label">Storniert durch #{{ entry.reversed_by_id }}</span>
                 <span v-if="entry.reversal_of_id" class="status-label">Gegenbuchung zu #{{ entry.reversal_of_id }}</span>

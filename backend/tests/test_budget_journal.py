@@ -1,5 +1,5 @@
 """The budget journal includes all sources exactly once, with cash-only totals."""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
@@ -174,6 +174,20 @@ class BudgetJournalAPI(unittest.TestCase):
         self.assertEqual(overview['outstanding_income_amount'], 0)
         self.assertEqual(overview['outstanding_income_count'], 0)
         self.assertEqual(summary['total_outstanding_income_amount'], 0)
+
+    def test_invoice_date_is_independent_of_payment_and_edit_dates(self):
+        with database.SessionLocal() as db:
+            outgoing = self.invoice(db, InvoiceStatus.OUT_PROCESS_CLOSED, is_outgoing=True, is_archived=True,
+                                    invoice_date=datetime(2026, 1, 15), payment_date=date(2026, 1, 24),
+                                    updated_at=datetime(2026, 1, 25))
+            incoming = self.invoice(db, invoice_date=datetime(2026, 1, 17), payment_date=date(2026, 1, 22))
+            undated = self.invoice(db, invoice_date=None, payment_date=date(2026, 1, 21))
+            ids = [outgoing.id, incoming.id, undated.id]
+            db.commit()
+        rows = [item for item in self.journal('?source=invoice')['items'] if item['id'] in ids]
+        self.assertEqual([item['id'] for item in rows], ids)
+        self.assertEqual([item['booking_date'] for item in rows], ['2026-01-24', '2026-01-22', '2026-01-21'])
+        self.assertEqual([item['invoice_date'] for item in rows], ['2026-01-15', '2026-01-17', None])
 
     def test_combined_pagination_is_complete_stable_and_ordered_by_record_date(self):
         self.create()

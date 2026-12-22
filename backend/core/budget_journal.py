@@ -167,6 +167,7 @@ def read_budget_journal(db, budget_id, *, page, page_size, search='', kind=None,
             if supplier and not row.expense_reduction:
                 from core.budget_income import IncomeShare
                 share = IncomeShare(original_amount, supplier.paid, supplier.outstanding, 0)
+            invoice_date = row.invoice_date.date() if row.invoice_date else None
             items[('invoice', row.id)] = BudgetJournalItem(
                 id=row.id, source='invoice', is_supplier_credit=row.is_supplier_credit,
                 kind='income' if row.is_outgoing or (row.is_supplier_credit and not row.expense_reduction) else 'expense',
@@ -175,7 +176,8 @@ def read_budget_journal(db, budget_id, *, page, page_size, search='', kind=None,
                 income_refunded=share.refunded if share else None,
                 income_received=share.paid if share else None,
                 income_outstanding=share.outstanding if share else None,
-                booking_date=dates[row.id] if row.payment_date or (supplier and supplier.paid_on) else row.invoice_date.date() if row.invoice_date else None,
+                invoice_date=invoice_date,
+                booking_date=dates[row.id] if row.payment_date or (supplier and supplier.paid_on) else invoice_date,
                 created_at=row.created_at, description=row.description or '',
                 counterparty=(row.customer_name if row.is_outgoing else row.supplier_name) or 'Nicht hinterlegt',
                 reference=row.invoice_number or '', actor_name=actor_name, payment_state=states[row.id],
