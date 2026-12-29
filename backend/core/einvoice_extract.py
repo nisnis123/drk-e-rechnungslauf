@@ -32,6 +32,8 @@ ROOTS = {
 MAX_XML = 5 * 1024 * 1024
 MAX_LINES = 1000
 MAX_PAGES = 50
+EN16931 = 'urn:cen.eu:en16931:2017'
+XRECHNUNG_3 = EN16931 + '#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0'
 
 
 def xml_root(data):
@@ -48,6 +50,22 @@ def xml_root(data):
     if sum(1 for _ in root.iter()) > 50000:
         raise DocumentError("DOCUMENT_XML_LIMIT")
     return root
+
+
+def cii_digest(data):
+    """Compare entire CII invoices, never replace either immutable original."""
+    root = xml_root(data)
+    if root.tag != '{' + NS['rsm'] + '}CrossIndustryInvoice':
+        return None
+    profiles = root.findall('rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID', NS)
+    if len(profiles) != 1 or profiles[0].text not in (EN16931, XRECHNUNG_3):
+        return None
+    profiles[0].text = EN16931
+    for term in root.findall('rsm:SupplyChainTradeTransaction/ram:ApplicableHeaderTradeSettlement/'
+                             'ram:SpecifiedTradePaymentTerms/ram:Description', NS):
+        if term.text:
+            term.text = term.text.rstrip(' \t\r\n')
+    return hashlib.sha256(etree.tostring(root, method='c14n')).hexdigest()
 
 
 def text(node, path):

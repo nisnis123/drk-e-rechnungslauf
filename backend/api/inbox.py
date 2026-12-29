@@ -1,4 +1,5 @@
 """Permission-scoped incoming documents and explicit secretariat review."""
+from hashlib import sha256
 from typing import Literal
 from urllib.parse import quote
 from uuid import uuid4
@@ -32,7 +33,7 @@ from models.invoice import Invoice
 from models.user import User
 from schema.invoice import InvoiceCreate
 from core.mailbox_cases import (message_documents, members, require_resolved, require_bundle_open,
-                                require_source_choice, kind, match)
+                                require_source_choice, kind, match, same_xml_copy)
 
 router = APIRouter(prefix="/inbox", tags=["Posteingang"],
                    dependencies=[Depends(require_permission("invoice.read"))])
@@ -418,6 +419,10 @@ def persist_conversion(document_id, value, request, db, content, digest, checked
         validate_sources(record.budget_distribution, source_lines(checked.metadata))
     row.extracted = {**(row.extracted or {}), "metadata": checked.metadata,
                      "validation_report": checked.report, "validation_error": None}
+    copies = [item for item in group if (item.extracted or {}).get('xml_copy')]
+    if copies and (not checked.xml or sha256(checked.xml).hexdigest() not in (row.extracted.get('original_hashes') or [])
+                   or any(not same_xml_copy(row, item) or sha256(item.content).hexdigest() != item.sha256 for item in copies)):
+        raise HTTPException(409, 'Die XML-Beilage stimmt nicht mehr mit dem geprüften Original überein.')
     if any(item.id != row.id and (item.extracted or {}).get('case_role') != 'supporting'
            and not match(row, item) for item in group):
         raise HTTPException(409, 'Die erneute Prüfung bestätigt die Übereinstimmung der Originale nicht mehr. Bitte den Vorgang fachlich klären.')

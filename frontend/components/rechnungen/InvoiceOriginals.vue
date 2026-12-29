@@ -5,8 +5,8 @@
     <p v-if="error" class="error-box" role="alert">{{ error }} <button type="button" class="secondary-button" :disabled="busy" @click="emit('changed')">Rechnung neu laden</button></p>
     <div v-if="result" class="original-list">
       <article v-for="item in result.items" :key="item.id" class="original-row" :class="{ active: item.id === result.active_id, selecting: item.id === selected?.id }">
-        <div class="format-icon" aria-hidden="true">{{ item.kind === 'xml' ? 'XML' : 'PDF' }}</div>
-        <div class="original-info"><div class="original-title"><strong>{{ item.role === 'supporting' ? 'Beilage' : originalLabel(item.kind, item.validation_report) }}</strong><span v-if="item.id === result.active_id" class="active-label">Aktive Quelle</span><span v-else-if="item.kind === 'zugferd' && item.role !== 'supporting'" class="subtle">Bevorzugtes Format</span></div><p class="filename">{{ item.filename }}</p><p v-if="item.evidence.length" class="evidence">{{ item.evidence.join(' · ') }}</p>
+        <div class="format-icon" aria-hidden="true">{{ item.media_type === 'application/xml' || item.kind === 'xml' ? 'XML' : 'PDF' }}</div>
+        <div class="original-info"><div class="original-title"><strong>{{ item.role === 'supporting' ? (item.media_type === 'application/xml' ? 'Weitere XML-Ausfertigung' : 'Beilage') : originalLabel(item.kind, item.validation_report) }}</strong><span v-if="item.id === result.active_id" class="active-label">Aktive Quelle</span><span v-else-if="item.kind === 'zugferd' && item.role !== 'supporting'" class="subtle">Bevorzugtes Format</span></div><p class="filename">{{ item.filename }}</p><p v-if="item.evidence.length" class="evidence">{{ item.evidence.join(' · ') }}</p>
           <div class="original-actions"><a :href="fileUrl(item.id)">Original herunterladen ↗</a><button v-if="result.can_switch && item.selectable && item.id !== result.active_id" type="button" class="secondary-button" :disabled="busy" @click="choose(item)">Diese Quelle prüfen und wählen</button></div>
         </div>
       </article>

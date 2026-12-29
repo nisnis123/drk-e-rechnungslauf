@@ -22,7 +22,7 @@
     <div v-if="supporting.length" class="supporting">
       <strong>Beilagen zum selben Vorgang</strong>
       <div v-for="item in supporting" :key="item.id" class="attachment">
-        <a :href="fileUrl(item.id)">{{ item.filename }} <span>Herunterladen ↗</span></a>
+        <a :href="fileUrl(item.id)"><span v-if="item.media_type === 'application/xml'">Weitere XML-Ausfertigung · </span>{{ item.filename }} <span>Herunterladen ↗</span></a>
         <template v-if="item.can_detach">
           <button v-if="detaching !== item.id" type="button" class="secondary-button" :disabled="disabled" @click="detaching = item.id">Anlage lösen</button>
           <div v-else class="detach">

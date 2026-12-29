@@ -16,7 +16,9 @@ from core.incoming_documents import check_incoming
 from core.invoice_document import InvoiceDocument
 from core.invoice_identity import digest
 from core.invoice_xml import ubl
+from core.einvoice_extract import EN16931, XRECHNUNG_3
 from core.mailbox_cases import auto_group, unresolved
+from core.mailbox_parse import invoice_digest
 from core.secrets import secret_hash
 from database import SessionLocal
 from models import registry  # noqa: F401
@@ -33,6 +35,7 @@ CASES = (
     ('Eine Rechnung und drei Anlagen', 'many', ['Lieferschein', 'Auftrag', 'Leistungsnachweis']),
     ('Drei ZUGFeRD-Rechnungen und vier PDFs', 'multiple',
      ['Lieferschein', 'Stundenzettel', 'Auftrag', 'Leistungsnachweis']),
+    ('ZUGFeRD mit PDF/A-Hinweis und separater XRechnung ohne BT-10', 'xml_copy', []),
 )
 LABEL = 'Lokale Testdaten · Keine echte Forderung. Keine Zahlung ausführen.'
 
@@ -77,9 +80,15 @@ async def documents(number, scenario, extras):
                 generated = await generate_invoice_document(sample(reference), 'zugferd')
                 files.append((reference + '.pdf', base64.b64decode(generated['pdf_base64'], validate=True)))
         else:
-            generated = await generate_invoice_document(sample(number), 'zugferd')
+            doc = sample(number)
+            if scenario == 'xml_copy':
+                doc = doc.model_copy(update={'kundennummer': None, 'lieferdatum': doc.leistung_ende})
+            generated = await generate_invoice_document(doc, 'zugferd')
             pdf = base64.b64decode(generated['pdf_base64'], validate=True)
-            files.append((number + '.pdf', with_pdfa_defect(pdf) if scenario == 'warning' else pdf))
+            files.append((number + '.pdf', with_pdfa_defect(pdf) if scenario in {'warning', 'xml_copy'} else pdf))
+            if scenario == 'xml_copy':
+                xml = base64.b64decode(generated['xml_base64'], validate=True)
+                files.append((number + '.xml', xml.replace(EN16931.encode(), XRECHNUNG_3.encode(), 1)))
             if scenario == 'pair':
                 files.append((number + '.xml', base64.b64decode(generated['xml_base64'], validate=True)))
         if scenario == 'two':
@@ -88,10 +97,12 @@ async def documents(number, scenario, extras):
         reference = number + '-' + 'ABAC'[index] if scenario == 'multiple' else number
         files.append((f'{title}-{reference}.pdf', plain_pdf(title, reference)))
     checked = [await check_incoming(content, filename) for filename, content in files]
-    if scenario == 'warning':
+    if scenario in {'warning', 'xml_copy'}:
         report = checked[0].report
         if not report.get('xml_valid') or report.get('pdfa_valid') is not False:
             raise RuntimeError('Der PDF/A-Testfall wurde nicht erkannt.')
+        if scenario == 'xml_copy' and any(issue['severity'] == 'warning' for issue in report['issues']):
+            raise RuntimeError('Unerwartete zusätzliche Warnung im PDF/A-Beispiel.')
     elif any(not item.structured for item in checked[:-len(extras)]):
         raise RuntimeError('Ungültige Testrechnung ' + number)
     return checked
@@ -116,13 +127,16 @@ def insert(db, source, key, title, scenario, docs):
         retry = scenario == 'retry' and item.plain_pdf
         extracted = {'validation_error': 'DOCUMENT_CHECK_UNAVAILABLE'} if retry else dict(
             metadata=item.metadata, pdf_hints=item.pdf_hints, validation_report=item.report,
-            original_hashes=item.preview()['original_hashes'])
+            original_hashes=item.preview()['original_hashes'], cii_digest=invoice_digest(item.xml))
         rows.append(InboxDocument(id=str(uuid4()), message_id=msg.id, filename=item.filename,
             media_type='application/' + item.suffix[1:], content=item.original, sha256=digest(item.original),
             status='new', created_at=now, modified_at=now, extracted=extracted,
             check_cache=None if retry else pack(item), version=1))
     auto_group(rows)
-    if not unresolved(rows) or (scenario == 'pair' and not rows[1].related_to):
+    if scenario == 'xml_copy':
+        if unresolved(rows) or not rows[1].extracted.get('xml_copy'):
+            raise RuntimeError('XML-Ausfertigung wurde nicht zugeordnet.')
+    elif not unresolved(rows) or (scenario == 'pair' and not rows[1].related_to):
         raise RuntimeError('Unerwartete Gruppierung in ' + key)
     db.add_all(rows)
     return rows[0].id
