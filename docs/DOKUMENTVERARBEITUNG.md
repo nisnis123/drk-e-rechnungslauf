@@ -61,6 +61,8 @@ Der Dokumentdienst läuft im internen Docker-Netz ohne Datenbank- und Anbieterzu
 
 Für lokale PDFs baut der Dokumentdienst die Poppler-Werkzeuge `pdftotext` und `pdftoppm` aus dem Debian-Quellpaket. Die Layouttests verwenden zusätzlich `pdftohtml`. Das Laufzeitimage enthält das Paket `poppler-utils-offline` mit der Debian-Quellversion und ohne libcurl. Bei Sicherheitsupdates für Poppler den Build mit aktualisierten Paketlisten wiederholen und die folgenden Tests ausführen.
 
+Für die Texterkennung baut der Dokumentdienst [Tesseract 5.5.6](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.6) aus dem per SHA-256 geprüften Quellarchiv. Diese Version enthält die fünf zuvor einzeln eingespielten Korrekturen. Der Build führt die zugehörigen Regressionstests und den zusätzlichen Test für `intproto_addclass` aus. Die [Testauswahl](../ocr-service/validation/tesseract_security_tests.cmake) bleibt auch bei Versionswechseln Teil des Builds.
+
 ## Reproduzierbare Prüfung
 
 Führe die folgenden Befehle in der [lokalen Demo](ENTWICKLUNG.md) aus. Das Skript `fetch_validation_fixtures.py` lädt externe Testdateien nach `.local/`, damit sie außerhalb des Repositorys bleiben.

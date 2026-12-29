@@ -12,7 +12,6 @@
 !ocr-service/validation/install.py
 !ocr-service/validation/patch_dependencies.py
 !ocr-service/validation/tesseract_security_tests.cmake
-!ocr-service/validation/rebase_tesseract_patch.py
 !ocr-service/validation/manifest.json
 !backend
 !backend/omit_imagemath.py
