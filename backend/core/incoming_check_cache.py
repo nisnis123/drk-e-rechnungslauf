@@ -14,7 +14,7 @@ from core.config import settings
 from core.incoming_documents import IncomingDocument
 from schema.e_invoice import DokumentPruefbericht
 
-VERSION = 6  # Re-extract item descriptions and structured payment terms.
+VERSION = 7  # Recheck pending originals with Mustang 2.27 and ZUGFeRD 2.6 rules.
 MAX_AGE = timedelta(days=7)
 
 

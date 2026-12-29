@@ -12,9 +12,9 @@ Im Posteingang steht das Warnband über der betroffenen Datei. „Vergleichen“
 | Anderer Eingang ohne Buchung | Die Originale prüfen und eines erfassen. Der andere Eingang wird danach gegen die erfasste Rechnung geprüft. |
 | Kein Zugriff auf den Vergleichsvorgang | Keine fremden Rechnungsdaten oder Links. Bei einem Eingang oder laufenden Vorgang „Klärung anfordern“ wählen. |
 
-Rückfragen stehen im Posteingang von Sekretariat und Kasse. Sie lösen keine externe Nachricht aus. Ein zurückgestellter Eingang bleibt in „Alle Vorgänge“ erhalten. Beim Zurückstellen oder Anfordern einer Klärung werden Angaben aus dem ungespeicherten Formular nicht übernommen.
+Rückfragen stehen im Posteingang von Sekretariat und Kasse. Sie lösen keine externe Nachricht aus. Ein zurückgestellter Eingang erzeugt keine Warnung mehr. Die Entscheidung bleibt protokolliert. Eine automatisch zugeordnete XML-Ausfertigung findest du bei den Originalen der Rechnung. Andere zurückgestellte Eingänge bleiben in „Alle Vorgänge“ erhalten. Beim Zurückstellen oder Anfordern einer Klärung werden Angaben aus dem ungespeicherten Formular nicht übernommen.
 
-Prüfergebnis, Begründung, Person und Zeitpunkt bleiben bei der Rechnung dokumentiert. Eine Freigabe, Zahlung oder Verrechnung erfordert serverseitig einen aktuellen Prüfstand. Ändert sich beispielsweise der Zahlungsstatus des früheren Vorgangs, muss der Treffer erneut bewertet werden. Die Ablehnung eines offenen Vorgangs bleibt möglich.
+Nach einer gültigen Klärung verschwindet das Warnband. Prüfergebnis, Begründung, Person und Zeitpunkt bleiben im Verlauf der Rechnung dokumentiert. Eine Freigabe, Zahlung oder Verrechnung erfordert serverseitig einen aktuellen Prüfstand. Ändert sich beispielsweise der Zahlungsstatus des früheren Vorgangs, muss der Treffer erneut bewertet werden. Die Ablehnung eines offenen Vorgangs bleibt möglich.
 
 ## Vergleichsregeln
 

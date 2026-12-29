@@ -27,6 +27,7 @@ function loadPreview(name) {
     if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/invoiceDisplay') return display;
     if (specifier === '~/utils/invoiceIds') return invoiceIds;
+    if (specifier === '~/utils/eInvoiceGuidance') return require('../utils/eInvoiceGuidance.ts');
     if (specifier === '~/utils/inboxPreview') return preview;
     return require(specifier);
   }, exports, computed, ref);
@@ -222,12 +223,23 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
   app.component('BudgetJournalLink', journalLink);
   app.component('BudgetMonitoringBadge', monitoringBadge);
   app.component('RechnungenBudgetDistributionSummary', distributionSummary);
+  app.component('RechnungenDuplicateNotice', {
+    props: ['report', 'documents'],
+    setup: props => () => h('div', { 'data-active-hits': (props.report ? 1 : 0) + (props.documents?.length || 0) }),
+  });
   for (const name of ['LoadingState', 'EInvoiceValidationReport', 'AppIcon',
     'RechnungenSelfBillingDelivery', 'RechnungenInvoiceCreditPdf', 'RechnungenInvoiceCorrections',
     'BudgetReassignment', 'InboxMailText', 'RechnungenIncomingCorrections', 'RechnungenInvoiceOriginals',
-    'RechnungenIncomingCancellationsPanel', 'RechnungenDuplicateNotice', 'InboxRuleFromInvoice']) app.component(name, stub);
+    'RechnungenIncomingCancellationsPanel', 'InboxRuleFromInvoice']) app.component(name, stub);
   return renderToString(app);
 }
+
+test('resolved invoice reviews disappear without hiding new inbox matches or changed evidence', async () => {
+  const invoice = { id: invoiceId, is_outgoing: false, items: [], amount: '100.00', duplicate_check: { blocked: false } };
+  assert.match(await renderDetail(invoice), /data-active-hits="0"/);
+  assert.match(await renderDetail({ ...invoice, duplicate_documents: [{ status: 'new' }] }), /data-active-hits="1"/);
+  assert.match(await renderDetail({ ...invoice, duplicate_check: { blocked: true } }), /data-active-hits="1"/);
+});
 
 test('budget readers can open the selected journal from a closed credit or an outgoing invoice', async () => {
   const getBudget = async id => ({ id, name: 'Strom', org_unit_name: 'Vorstand',

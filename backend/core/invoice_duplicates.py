@@ -19,6 +19,7 @@ from core.budget_distribution import amounts, scope
 from core.invoice_identity import digest, match_number, normalized, number_identity, IDENTITY_FIELDS
 from core.invoice_ids import InvoiceId
 from core.duplicate_lines import line_keys, overlap
+from core.mailbox_cases import OPEN
 from models.audit import AuditEvent
 from models.budget import Budget
 from models.invoice import Invoice, InvoiceStatus
@@ -123,6 +124,7 @@ def inbox_matches(visible, sources, roots):
         InboxDocument.id, InboxDocument.related_to, InboxDocument.filename, InboxDocument.extracted,
         InboxDocument.sha256, InboxDocument.invoice_id, InboxDocument.created_at, InboxDocument.status,
         InboxMessage.sender).filter(InboxDocument.invoice_id.is_(None), InboxDocument.error_code.is_(None),
+            InboxDocument.status.in_(OPEN),
             or_(InboxDocument.match_number.in_(numbers), InboxDocument.sha256.in_(hashes))).order_by(
                 InboxDocument.created_at, InboxDocument.id)
     entries = defaultdict(list)

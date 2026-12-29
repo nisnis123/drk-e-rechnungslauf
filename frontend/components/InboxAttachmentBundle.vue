@@ -14,7 +14,7 @@
       <legend class="sr-only">Rechnungsquelle auswählen</legend>
       <label v-for="item in sources" :key="item.id" class="source-option" :class="{ chosen: selectedId === item.id }">
         <input type="radio" name="inbox-source" :value="item.id" :checked="selectedId === item.id" @change="$emit('select', item.id)">
-        <span class="source-body"><span class="source-top"><strong>{{ originalLabel(item.kind) }}</strong><span v-if="item.kind === 'zugferd'" class="recommended">Bevorzugt</span></span><span class="filename">{{ item.filename }}</span><span class="source-caption">{{ item.kind === 'zugferd' ? 'PDF mit eingebetteten Rechnungsdaten' : item.kind === 'xml' ? 'Strukturierte Rechnungsdaten als XML' : 'Angaben anhand des Originals prüfen' }}</span><span v-if="selectedId === item.id" class="selection-label">✓ Als Rechnungsquelle ausgewählt</span></span>
+        <span class="source-body"><span class="source-top"><strong>{{ originalLabel(item.kind, item.validation_report) }}</strong><span v-if="item.kind === 'zugferd'" class="recommended">Bevorzugt</span></span><span class="filename">{{ item.filename }}</span><span class="source-caption">{{ item.kind === 'zugferd' ? 'PDF mit eingebetteten Rechnungsdaten' : item.kind === 'xml' ? 'Strukturierte Rechnungsdaten als XML' : 'Angaben anhand des Originals prüfen' }}</span><span v-if="selectedId === item.id" class="selection-label">✓ Als Rechnungsquelle ausgewählt</span></span>
       </label>
     </fieldset>
     <p v-if="evidence.length" class="match-proof"><span aria-hidden="true">✓</span><span><strong>Zuordnung nachvollzogen</strong><br>{{ evidence.join(' · ') }}</span></p>
@@ -22,7 +22,7 @@
     <div v-if="supporting.length" class="supporting">
       <strong>Beilagen zum selben Vorgang</strong>
       <div v-for="item in supporting" :key="item.id" class="attachment">
-        <a :href="fileUrl(item.id)">{{ item.filename }} <span>Herunterladen ↗</span></a>
+        <a :href="fileUrl(item.id)"><span v-if="item.media_type === 'application/xml'">Weitere XML-Ausfertigung · </span>{{ item.filename }} <span>Herunterladen ↗</span></a>
         <template v-if="item.can_detach">
           <button v-if="detaching !== item.id" type="button" class="secondary-button" :disabled="disabled" @click="detaching = item.id">Anlage lösen</button>
           <div v-else class="detach">

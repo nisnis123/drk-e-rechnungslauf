@@ -162,9 +162,10 @@ class InboxListPerformanceTests(TestCase):
             counts.append(measured)
             self.assertEqual(response.json()['total'], 25)
             for row in response.json()['items']:
-                # Includes the ignored, authorized duplicate, excludes all five
-                # duplicates belonging to the other organization's budget.
-                self.assertEqual(row['duplicate_count'], 25)
+                # Exclude the dismissed copy and the five in another budget.
+                self.assertEqual(row['duplicate_count'], 24)
+                self.assertEqual(len(row['duplicate_documents']), 24)
+                self.assertTrue(all(hit['status'] in {'new', 'assigned'} for hit in row['duplicate_documents']))
                 self.assertEqual(row['budget_name'], 'Budget 1')
                 self.assertTrue(row['can_reassign'])
                 self.assertIsNone(row['message_id'])

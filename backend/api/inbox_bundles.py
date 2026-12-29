@@ -17,7 +17,7 @@ from core.incoming_documents import check_incoming, FIELD_MAP, require_intact_in
 from core.incoming_policy import validate_intake
 from core.invoice_integrity import check_revision, require_open
 from core.mailbox_cases import (OPEN, auto_group, can_choose_source, kind, match, members,
-                                message_documents, money, normalized, root_id, structured, unresolved)
+                                message_documents, money, normalized, pdfa_only, root_id, structured, unresolved)
 from core.mailbox_rules import apply_document_rules, invoice_values
 from core.provisioning import security_event
 from core.security import require_permission, valid_access_token
@@ -49,23 +49,8 @@ def attachment_target(row):
             and not data.get('validation_error'))
 
 
-PDFA_DEFECTS = {'PDF_A_NONCOMPLIANT', 'PDF_A_FONT_NOT_EMBEDDED', 'PDF_A_LINK_FLAGS_MISSING'}
-
-
 def suggested_invoice(row):
-    if structured(row):
-        return True
-    # A PDF/A defect alone does not disqualify an invoice as a suggested
-    # destination. Keep it untrusted for identity matching and intake.
-    data = row.extracted or {}
-    report = data.get('validation_report') or {}
-    errors = [issue for issue in report.get('issues', []) if issue.get('severity') not in {'information', 'warning'}]
-    return bool(attachment_target(row) and row.media_type == 'application/pdf' and data.get('metadata')
-                and report.get('input_sha256') == row.sha256 and report.get('scope') == 'hybrid_pdf'
-                and report.get('status') == 'ungueltig' and report.get('xml_valid') is True
-                and report.get('pdfa_valid') is False and report.get('partial_profile') is False
-                and not report.get('issues_truncated') and errors
-                and all(issue.get('severity') == 'error' and issue.get('code') in PDFA_DEFECTS for issue in errors))
+    return structured(row) or (attachment_target(row) and pdfa_only(row))
 
 
 def pdf_conflicts(hints, metadata):
@@ -230,6 +215,8 @@ async def recheck(document_id: str, value: Mutation, request: Request, db: Sessi
 
     content, filename = await run_in_threadpool(read)
     checked = await check_incoming(content, filename)
+    from core.mailbox_parse import invoice_digest
+    digest = await run_in_threadpool(invoice_digest, checked.xml)
 
     def persist():
         from core.incoming_check_cache import pack
@@ -238,7 +225,7 @@ async def recheck(document_id: str, value: Mutation, request: Request, db: Sessi
             raise HTTPException(409, 'Das Original wurde geändert. Bitte neu laden.')
         row.extracted = {**row.extracted, 'validation_error': None, 'validation_report': checked.report,
                          'metadata': checked.metadata, 'pdf_hints': checked.pdf_hints,
-                         'original_hashes': checked.preview()['original_hashes']}
+                         'original_hashes': checked.preview()['original_hashes'], 'cii_digest': digest}
         row.check_cache = pack(checked)
         if checked.structured:
             sender = db.query(InboxMessage.sender).filter_by(id=row.message_id).scalar()

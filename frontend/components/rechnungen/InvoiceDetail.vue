@@ -44,7 +44,7 @@
         <RechnungenIncomingCorrections v-if="!outgoing" :corrections="invoice.source_corrections" />
         <RechnungenDuplicateNotice
           v-if="!outgoing" :key="'duplicates-' + invoice.id + ':' + invoice.version"
-          :report="invoice.duplicate_check" :documents="invoice.duplicate_documents"
+          :report="invoice.duplicate_check?.blocked ? invoice.duplicate_check : null" :documents="invoice.duplicate_documents"
           :current="{ supplier_name: invoice.supplier_name, invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date, amount: String(invoice.amount), currency: invoice.currency }"
           :invoice-id="invoice.id" :version="invoice.version" :stage="nextStep?.step_id" :closed="invoiceClosed(invoice)" @refresh="load" />
         <p v-if="!outgoing && invoice.payment_method === 'direct_debit'" class="notice"><strong>Lastschrift – keine Überweisung tätigen.</strong> {{ invoice.status === 'rejected' ? invoice.direct_debit_blocked_at ? 'Die Lastschriftsperre wurde bestätigt.' : 'Rechnung abgelehnt: Die Kasse muss die Lastschrift blockieren.' : invoice.is_paid ? 'Der Einzug wurde als bezahlt bestätigt.' : 'Der Lieferant zieht den Betrag automatisch ein. Die Freigabe bestätigt noch keinen erfolgten Einzug.' }}</p>
@@ -396,8 +396,30 @@ async function load() {
   } finally { if (ticket === generation) loading.value = false; }
 }
 watch(() => route.query.id, () => { showPdf.value = false; invoice.value = null; outgoingCorrections.value = undefined; void load(); });
-onMounted(load);
-onBeforeUnmount(() => { generation++; });
+// "Eingang öffnen" opens another tab. Refresh the comparison on return without
+// remounting the workflow or discarding a partially completed form.
+async function refreshIncomingMatches() {
+  const current = invoice.value;
+  const ticket = generation;
+  if (loading.value || props.outgoing || !current?.duplicate_documents?.length) return;
+  try {
+    const updated = await invoices.getInvoice(current.id);
+    if (generation === ticket && current === invoice.value && updated.version === current.version) {
+      current.duplicate_documents = updated.duplicate_documents;
+      current.duplicate_check = updated.duplicate_check;
+    }
+  } catch {
+    // Keep the existing warning until the next successful read.
+  }
+}
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('focus', refreshIncomingMatches);
+  return load();
+});
+onBeforeUnmount(() => {
+  generation++;
+  window.removeEventListener('focus', refreshIncomingMatches);
+});
 </script>
 <style scoped>
 .credit-tag { display:inline-flex;align-items:center;gap:6px;color:var(--success-text);background:var(--success-bg);padding:6px 10px;border-radius:8px;font-size:13px;font-weight:600; }

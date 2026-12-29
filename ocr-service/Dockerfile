@@ -12,27 +12,11 @@ RUN mkdir /original /arial && \
 
 FROM python:3.15-slim-trixie AS tesseract-build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    cmake ninja-build g++ git pkg-config libgtest-dev libleptonica-dev tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd
-ADD --checksum=sha256:9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884 \
-    https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.3 /tmp/tesseract.tar.gz
-# Upstream fixes published after 5.5.3, including their own regression cases.
-ADD --checksum=sha256:1b80580e4d3e33f9f4d31e3f88cddbf2a7ede75408d2ccc4159ece6acbcd4b46 \
-    https://github.com/tesseract-ocr/tesseract/commit/8b0574680f3b22f246ade6a4c8e3029104255c63.patch /patches/01-intproto.patch
-ADD --checksum=sha256:21af537b323ccfd44501ec07b54476580c8132499de2bd5014ddbff46cc114dd \
-    https://github.com/tesseract-ocr/tesseract/commit/103dc134eb36411ddc6833ec20aa2c76795bd0ff.patch /patches/02-fullyconnected.patch
-ADD --checksum=sha256:8bfd76c5dbe80249ad48152d286fc87fcefd8a57129099413a70476321cb7feb \
-    https://github.com/tesseract-ocr/tesseract/commit/2d04d640db2e8c7e3bab2369d599343b5a8b8443.patch /patches/03-unicharset.patch
-ADD --checksum=sha256:81cfeadb66eaaa62215963f4eb613212da3b153cac3685e1c8b8b6d19a9e6980 \
-    https://github.com/tesseract-ocr/tesseract/commit/1bda5079b1c8a7e25f523486837426903d29ce84.patch /patches/04-normproto.patch
-ADD --checksum=sha256:fe931cd9ccc6787ef22076d9b12507b6429043e0f7792272bdbc8e3c47cacf41 \
-    https://github.com/tesseract-ocr/tesseract/commit/56e09ca12e751623fe796ce1554ce704bffd2ef0.patch /patches/05-genericvector.patch
+    cmake ninja-build g++ pkg-config libgtest-dev libleptonica-dev tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd
+ADD --checksum=sha256:0344a7f4dee60cb59aa3898537db71e704657e7ed5d1ab3d4abf21f15c8a6cdd \
+    https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.6 /tmp/tesseract.tar.gz
 COPY ocr-service/validation/tesseract_security_tests.cmake /tmp/security-tests.cmake
-COPY ocr-service/validation/rebase_tesseract_patch.py /tmp/rebase-patch.py
 RUN mkdir /src && tar -xzf /tmp/tesseract.tar.gz --strip-components=1 -C /src && \
-    python /tmp/rebase-patch.py && \
-    cd /src && for patch_file in /patches/*.patch; do \
-        git apply --check --include='src/**' --include='unittest/*.cc' "$patch_file" && \
-        git apply --include='src/**' --include='unittest/*.cc' "$patch_file" || exit 1; done && \
     printf '\ninclude(/tmp/security-tests.cmake)\n' >> /src/CMakeLists.txt && \
     cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF \
@@ -84,7 +68,6 @@ COPY --from=tesseract-build /install/usr/local/bin/tesseract /usr/local/bin/tess
 COPY --from=tesseract-build /install/usr/local/share/tessdata/ /usr/local/share/tessdata/
 COPY --from=tesseract-build /usr/share/tesseract-ocr/5/tessdata/deu.traineddata /usr/share/tesseract-ocr/5/tessdata/eng.traineddata /usr/share/tesseract-ocr/5/tessdata/osd.traineddata /usr/local/share/tessdata/
 COPY --from=tesseract-build /src/LICENSE /usr/local/share/licenses/tesseract/LICENSE
-COPY --from=tesseract-build /patches/ /usr/local/share/licenses/tesseract/security-patches/
 COPY --from=tesseract-build /usr/share/doc/tesseract-ocr-deu/copyright /usr/local/share/licenses/tesseract/language-data-copyright
 ENV TESSDATA_PREFIX=/usr/local/share/tessdata
 RUN timeout 10 tesseract --version && timeout 10 tesseract --list-langs && \

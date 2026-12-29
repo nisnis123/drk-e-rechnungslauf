@@ -92,8 +92,16 @@ test('a valid embedded XML never disguises a failed PDF/A check', () => {
     issues: [{ severity: 'error', code: 'PDF_A_FONT_NOT_EMBEDDED' }] };
   const overview = validationOverview(pdfReport);
   assert.equal(overview.passed, false);
-  assert.equal(overview.tone, 'warning');
-  assert.equal(overview.shortTitle, 'XML geprüft · PDF manuell prüfen');
+  assert.equal(overview.tone, 'info');
+  assert.equal(overview.shortTitle, 'XML geprüft · PDF/A-Hinweis');
+  assert.deepEqual(overview.counts, { error: 0, warning: 0, information: 1 });
+  assert.equal(explainInvoiceIssue(pdfReport.issues[0], pdfReport).level, 'information');
+  for (const change of [{ xml_valid: false }, { partial_profile: true }, { issues_truncated: true },
+    { status: 'fehler' }, { issues: [] }, { issues: [{ code: 'PDF_A_NOT_CONFIRMED', severity: 'error' }] },
+    { issues: [...pdfReport.issues, { code: 'XML_ERROR', severity: 'error' }] },
+    { issues: [...pdfReport.issues, { code: 'OTHER', severity: 'warning' }] }]) {
+    assert.notEqual(validationOverview({ ...pdfReport, ...change }).tone, 'info');
+  }
   assert.equal(validationOverview(pdfReport, 'outgoing').tone, 'error');
   assert.match(explainInvoiceIssue(pdfReport.issues[0], pdfReport).explanation, /Schrift ist nicht eingebettet/);
   assert.match(explainInvoiceIssue({ code: 'PDF_A_NONCOMPLIANT', severity: 'error' }, pdfReport).explanation, /XML hat ihre technische Prüfung bestanden/);

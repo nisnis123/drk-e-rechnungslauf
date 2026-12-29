@@ -8,15 +8,12 @@ import base64
 from decimal import Decimal
 import hashlib
 import json
-from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from smoke_auth import api_tokens
 from smoke_outgoing import API, call, check_smoke_environment, demo_budget, invoice_data
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def upload(path, token, content, filename, data=None, expected=200):
@@ -41,14 +38,7 @@ def upload(path, token, content, filename, data=None, expected=200):
 
 def main():
     check_smoke_environment()
-    access = json.loads((ROOT / ".local/access.json").read_text())
-    tokens = {}
-    for user in ["admin", "member", "treasurer", "outsider"]:
-        form = urlencode({"grant_type": "password", "client_id": "backend", "username": user,
-            "password": access["users"][user]["password"], "scope": "openid profile email"}).encode()
-        with urlopen(Request("http://localhost:8080/realms/DRK-local/protocol/openid-connect/token", data=form,
-                             headers={"Content-Type": "application/x-www-form-urlencoded"}), timeout=30) as response:
-            tokens[user] = json.load(response)["access_token"]
+    tokens = {name: api_tokens(name)["access_token"] for name in ("admin", "member", "treasurer", "outsider")}
     member, treasurer = tokens["member"], tokens["treasurer"]
     budget = demo_budget(member)
     before = Decimal(str(budget["remaining_amount"]))

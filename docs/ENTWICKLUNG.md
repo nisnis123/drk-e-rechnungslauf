@@ -44,11 +44,12 @@ In der Demo gibt der einzige Kassier (`treasurer`) das Budget frei. Die zweite F
 
 Die [acht lokalen Mappenbeispiele](http://localhost:3000/testfaelle/mappen) verwenden denselben Dialog wie der Posteingang mit fiktiven Dateien. Die Simulation ist ausschließlich im lokalen Build mit `LOCAL_INTAKE_CASES=1` enthalten, braucht keine Anmeldung und speichert keine Zuordnungen. Die Dateivorschau zeigt dort nur Beispieldaten.
 
-Mit `./scripts/local.sh exec -T backend python -m app.seed_attachment_demo` legst du die acht Testmails zusätzlich in der lokalen Demo-Datenbank an. Der Dokumentdienst muss laufen. Der Befehl erzeugt eigene PDFs und Rechnungs-XML, verschickt keine Nachrichten und lässt vorhandene Testfälle unverändert. Melde dich als `secretary` an und öffne im [Posteingang](http://localhost:3000/posteingang) einen Anhang der gewünschten Nachricht mit **Bearbeiten**. Hier speichert **Übernehmen** die Zuordnung tatsächlich.
+Mit `./scripts/local.sh exec -T backend python -m app.seed_attachment_demo` legst du neun Testmails zusätzlich in der lokalen Demo-Datenbank an. Der Dokumentdienst muss laufen. Der Befehl erzeugt eigene PDFs und Rechnungs-XML, verschickt keine Nachrichten und lässt vorhandene Testfälle unverändert. Melde dich als `secretary` an und öffne im [Posteingang](http://localhost:3000/posteingang) einen Anhang der gewünschten Nachricht mit **Bearbeiten**. Hier speichert **Übernehmen** die Zuordnung tatsächlich.
 
 - **MAPPE-01** enthält eine Zahlungserinnerung und ein PDF mit gültiger Rechnungs-XML und PDF/A-Mangel. Die Anlage ist vorausgewählt, der Prüfhinweis bleibt sichtbar.
 - **MAPPE-02 bis MAPPE-07** decken zwei E-Rechnungen, einfache PDFs, inhaltsgleiche Originale, eine einzelne Beilage, eine wiederholbare technische Prüfung und mehrere Beilagen ab.
 - Bei [MAPPE-08](http://localhost:3000/testfaelle/mappen?fall=8) bleiben drei ZUGFeRD-Rechnungen eigenständig. Ordne Lieferschein und Auftrag der Mappe A, den Stundenzettel der Mappe B und den Leistungsnachweis der Mappe C zu. Erwartet werden drei Vorgänge mit insgesamt vier Anlagen. Ziehe eine Anlage auf das Feld für einen eigenen Vorgang und anschließend wieder in ihre Mappe zurück.
+- **MAPPE-09** enthält ein ZUGFeRD-PDF mit PDF/A-Hinweis und dieselbe Rechnung als XRechnung ohne Käuferreferenz. Im Posteingang erscheint nur das PDF als Hauptbeleg. Öffne es mit **Bearbeiten**. Die XML steht direkt als Beilage bereit, ohne Zuordnungsdialog oder Dublettenwarnung.
 
 ### Bankimport ausprobieren
 
@@ -172,17 +173,14 @@ npm --prefix frontend run build
 npm --prefix frontend audit --include=dev --audit-level=low
 ```
 
-**Durchgängige Tests** mit lokalen Konten erzeugen Belege und Nachrichten. Der temporäre Passwort-Grant wird auch beim Verlassen des Blocks zurückgesetzt.
+Die lokalen Tests verwenden den Authorization Code Flow mit PKCE. Der direkte Passwortzugriff für den Anwendungsclient bleibt deaktiviert. Der [Dokumenttest](DOKUMENTVERARBEITUNG.md#reproduzierbare-prüfung) verwendet die reguläre Anwendungssitzung und prüft auch die Abmeldung. Die weiteren API-Tests verwenden kurzlebige Zugriffstoken aus dem lokalen Anmeldeablauf.
+
+**Durchgängige Tests** mit lokalen Konten erzeugen Belege und Nachrichten.
 
 ```sh
-(
-  set -eu
-  trap 'python3 scripts/update_local_keycloak.py' EXIT
-  python3 scripts/update_local_keycloak.py --test-password-grant
-  python3 scripts/smoke_local.py
-  python3 scripts/smoke_incoming.py
-  python3 scripts/smoke_outgoing.py
-)
+python3 scripts/smoke_local.py
+python3 scripts/smoke_incoming.py
+python3 scripts/smoke_outgoing.py
 ```
 
 Für die isolierte Serverprobe baust du zunächst die lokalen Images und startest anschließend `python3 scripts/tests/integration_installer.py`. Der Test benötigt freie Loopback-Ports 18080/18443. Er prüft TLS mit einer Test-CA, Anmeldung am internen Dienst, Sicherung und Rückkehr nach einer fehlgeschlagenen Migration. Er ersetzt keine Prüfung mit öffentlichem DNS oder realen Anbietern.

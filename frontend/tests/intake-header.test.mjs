@@ -61,6 +61,7 @@ test('saving restrictions distinguish failed checks, unresolved hits, and nonblo
   for (const key of ['speicher', 'iban', 'teilprofil', 'pdfa']) {
     assert.equal(intakeMessages(intakeCase(key)).locked, false, key);
   }
+  assert.equal(intakeMessages(intakeCase('pdfa')).messages[0].severity, 'info');
   const reviewed = intakeCase('abgelehnt');
   reviewed.duplicate.blocked = false;
   const result = intakeMessages(reviewed);

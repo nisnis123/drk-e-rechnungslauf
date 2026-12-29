@@ -1,8 +1,8 @@
-# Run the five upstream regression suites that accompany our pinned backports.
+# Keep the regression suites for the five former backports in the release build.
 # Training utilities and their unrelated test fixtures are not needed.
 find_package(GTest REQUIRED)
 enable_testing()
-foreach(name normproto fullyconnected genericvector unicharset_load intproto)
+foreach(name normproto fullyconnected genericvector unicharset_load intproto intproto_addclass)
     add_executable(${name}_security_test unittest/${name}_test.cc)
     # Upstream's shared test header declares unused training helpers. For
     # static linking use its regular export declarations, without requiring

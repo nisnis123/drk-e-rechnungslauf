@@ -2,7 +2,7 @@
   <div class="invoice-document-preview">
     <template v-if="!positionsOnly">
     <p class="subtle">Ausgelesene Angaben aus dem importierten Original. Beträge und Mengen werden mit ihrer ursprünglichen Genauigkeit angezeigt.</p>
-    <p v-if="report?.status !== 'gueltig' || report?.partial_profile" class="notice">Die Angaben sind noch nicht vollständig technisch bestätigt. Bitte den Prüfbericht und das Original berücksichtigen.</p>
+    <p v-if="!pdfaOnly(report) && (report?.status !== 'gueltig' || report?.partial_profile)" class="notice">Die Angaben sind noch nicht vollständig technisch bestätigt. Bitte den Prüfbericht und das Original berücksichtigen.</p>
     <dl class="invoice-facts">
       <div><dt>{{ metadata.dokumenttyp === '381' ? 'Gutschriftsnummer' : 'Rechnungsnummer' }}</dt><dd>{{ metadata.rechnungsnummer || 'Nicht hinterlegt' }}</dd></div>
       <div><dt>Rechnungsdatum</dt><dd>{{ invoiceDate(metadata.rechnungsdatum) }}</dd></div>
@@ -49,6 +49,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { pdfaOnly } from '~/utils/eInvoiceGuidance';
 import InvoicePositionTable from './InvoicePositionTable.vue';
 import { invoiceDate, invoiceQuantity } from '~/utils/invoiceDisplay';
 import { sourceNumber, sourceMoney, type InboxMetadata } from '~/utils/inboxPreview';

@@ -8,6 +8,17 @@ import tempfile
 
 from core.config import settings
 from core.mailbox_connections import MailboxError
+from core.document_jobs import DocumentError, run_job
+
+
+def invoice_digest(xml):
+    """Keep untrusted XML out of API and mailbox worker processes."""
+    if not xml:
+        return None
+    try:
+        return run_job(xml, mode='xml', module='app.mail_parse_worker', timeout=10)['digest']
+    except (DocumentError, OSError):
+        return None  # Identity unavailable: keep separate originals.
 
 
 def parse_message(raw):

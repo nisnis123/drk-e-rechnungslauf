@@ -37,7 +37,7 @@ async function render(files) {
   return renderToString(app);
 }
 
-test('PDF/A warning stays visible, only the simple PDF is movable, confirm is explicit', async t => {
+test('PDF/A information stays visible, only the simple PDF is movable, confirm is explicit', async t => {
   const files = attachmentCase(0);
   const [main, extra] = files.pending;
   const { events, state } = setup(t, files);
@@ -50,6 +50,7 @@ test('PDF/A warning stays visible, only the simple PDF is movable, confirm is ex
   state.submit();
   assert.deepEqual(events, [['resolve', { [main.id]: main.id, [extra.id]: extra.id }]]);
   const html = await render(files);
+  assert.match(html, /class="pdf-info"/);
   assert.match(html, /Rechnungs-XML ist gültig/);
   assert.match(html, /PDF\/A-Vorgaben nicht/);
   assert.match(html, /1 Vorgang · 1 Anlage/);

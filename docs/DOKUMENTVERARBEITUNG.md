@@ -14,7 +14,7 @@
 | `fehler` | Technisches Problem beheben und erneut prüfen. Keine ersatzweise manuelle Freigabe. |
 | PDF ohne Rechnungs-XML | Angaben von Hand prüfen und bestätigen. Das PDF erhält keine E-Rechnungsbestätigung. |
 
-Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
+Bei einer vollständig geprüften Rechnungs-XML erscheinen reine PDF/A-Mängel im Rechnungseingang als blauer Hinweis. Der technische Bericht behält den ursprünglichen Befund. Vergleiche die Angaben weiterhin mit dem sichtbaren PDF und dokumentiere die Prüfung. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
 
 ### Skonto und Artikelbeschreibungen
 
@@ -59,7 +59,13 @@ Eine hochgeladene Datei darf höchstens 10 MiB groß sein. Für PDFs gilt eine G
 
 Der Dokumentdienst läuft im internen Docker-Netz ohne Datenbank- und Anbieterzugänge. Er begrenzt Laufzeit, Speicher und Ausgabe. Die [Werkzeugversionen und Prüfsummen](../ocr-service/validation/manifest.json) gelten für die beim Image-Build installierten Validatoren. Originalhash, Bericht, Regelstand und Zeitpunkt gehören zusammen. Bei einer geänderten Prüfung bleiben frühere Nachweise erhalten.
 
+Für ZUGFeRD verwendet der Dienst [Mustang 2.27.0](https://github.com/ZUGFeRD/mustangproject/releases/tag/core-2.27.0) zum Zusammenführen von PDF und XML sowie zur Prüfung mit dem Regelstand ZUGFeRD 2.6 / Factur-X 1.10. Der lokale Build ersetzt AssertJ und Byte Buddy gemäß Manifest. Die im Original enthaltenen Jackson-Bibliotheken bleiben erhalten. Nach dem Update werden zwischengespeicherte Eingangsprüfungen der Vorversion bei der nächsten Verwendung neu ausgeführt. Archivierte Berichte bleiben unverändert.
+
+Die PDF/A-Prüfung wertet den eingebetteten veraPDF-Bericht getrennt von der XML-Prüfung aus. Nur ein abgeschlossener Auftrag mit bestätigtem PDF/A-3-Profil, ausgeführten Prüfungen und übereinstimmenden Ergebnissen in den Teilberichten kann die PDF/A-Konformität bestätigen. Ein positiver Gesamtstatus der Kommandozeile allein reicht dafür nicht aus.
+
 Für lokale PDFs baut der Dokumentdienst die Poppler-Werkzeuge `pdftotext` und `pdftoppm` aus dem Debian-Quellpaket. Die Layouttests verwenden zusätzlich `pdftohtml`. Das Laufzeitimage enthält das Paket `poppler-utils-offline` mit der Debian-Quellversion und ohne libcurl. Bei Sicherheitsupdates für Poppler den Build mit aktualisierten Paketlisten wiederholen und die folgenden Tests ausführen.
+
+Für die Texterkennung baut der Dokumentdienst [Tesseract 5.5.6](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.6) aus dem per SHA-256 geprüften Quellarchiv. Diese Version enthält die fünf zuvor einzeln eingespielten Korrekturen. Der Build führt die zugehörigen Regressionstests und den zusätzlichen Test für `intproto_addclass` aus. Die [Testauswahl](../ocr-service/validation/tesseract_security_tests.cmake) bleibt auch bei Versionswechseln Teil des Builds.
 
 ## Reproduzierbare Prüfung
 
@@ -76,4 +82,11 @@ python3 scripts/fetch_validation_fixtures.py
   -v "$PWD/.local/validation-fixtures:/fixtures:ro" \
   -v "$PWD/backend/tests:/app/tests:ro" \
   ocr python -m unittest discover -s /app/validation_checks -v
+```
+
+Starte für den Test über die laufende Anwendung auch die aktualisierten lokalen Container. Der Test meldet das lokale Kassenkonto über Keycloak an, prüft Beispielbelege direkt über die API und über das Frontend, vergleicht den Regelstand mit dem Manifest und meldet das Konto wieder ab. Er erzeugt keine Buchung.
+
+```sh
+./scripts/local.sh up -d --build --wait
+python3 scripts/smoke_einvoice.py
 ```

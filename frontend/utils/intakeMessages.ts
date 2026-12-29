@@ -74,8 +74,8 @@ export function intakeMessages(state: IntakeStatus, blockingOnly = false) {
   if (state.missingFile) add('file', 'Original fehlt', 'Bitte dieselbe Datei erneut auswählen.', 'Datei auswählen');
   if (validation) {
     const check = validationOverview(validation);
-    if (check.tone === 'error' || (check.tone === 'warning' && !check.plainPdf)) {
-      add('validation', check.shortTitle, check.shortHint, 'Prüfbericht', check.tone === 'error' ? 'error' : 'warning');
+    if (check.tone !== 'success' && !check.plainPdf) {
+      add('validation', check.shortTitle, check.shortHint, 'Prüfbericht', check.tone);
     }
   }
   const keys = Object.keys(fields);

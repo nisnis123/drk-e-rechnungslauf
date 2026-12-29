@@ -27,7 +27,9 @@ export function attachmentCase(index: number, retried = false): AttachmentFiles 
   if (index !== 2) files.targets.push(invoice);
   if (index === 0) {
     invoice.kind = 'uncertain';
-    invoice.validation_report = { status: 'ungueltig', xml_valid: true, pdfa_valid: false, issues: [] };
+    invoice.validation_report = { status: 'ungueltig', scope: 'hybrid_pdf', xml_valid: true, pdfa_valid: false, issues: [
+      { severity: 'error', code: 'PDF_A_FONT_NOT_EMBEDDED', message: 'Schrift nicht eingebettet.' },
+    ] };
     files.pending.push(invoice);
   }
   if (index === 1) files.targets.push(file(ref + '-B', 'xml'));

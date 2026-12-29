@@ -15,7 +15,7 @@ from core.config import settings
 from core.mailbox_connections import MailboxError, imap_connection, uidvalidity
 from core.mailbox_graph import GraphMailbox
 from core.mailbox_mime import plain
-from core.mailbox_parse import parse_message
+from core.mailbox_parse import invoice_digest, parse_message
 from core.mailbox_rules import apply_document_rules, invoice_values, matching_rules
 from core.incoming_documents import check_incoming
 from core.mailbox_state import configuration
@@ -107,6 +107,7 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
     if parsed is not None:
         # Never hold DB locks while untrusted document tools run. Renew the
         # mailbox lease before each bounded call; the original is already safe.
+        compare_xml = {'application/xml', 'application/pdf'} <= {d['media_type'] for d in parsed['documents']}
         for item in parsed["documents"]:
             # Never route on a partial reference from the MIME parser, even on errors.
             item["rule_values"] = {}
@@ -119,6 +120,8 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
             try:
                 checked = asyncio.run(check_incoming(content, item["filename"]))
                 item["checked"] = checked.preview()
+                if compare_xml and checked.xml:
+                    item['cii_digest'] = invoice_digest(checked.xml)
                 item["metadata"] = checked.metadata
                 from core.incoming_check_cache import pack
                 item['check_cache'] = pack(checked)
@@ -183,6 +186,7 @@ def store(config, lease, remote_id, raw=None, *, error_code=None, subject=None, 
                     media_type=item["media_type"], sha256=item["sha256"], content=content,
                     status="ignored" if item.get('inline_image') else "quarantined" if item["error_code"] else "new", error_code=item["error_code"],
                     extracted={"metadata": item.get("metadata"),
+                               "cii_digest": item.get("cii_digest"),
                                "pdf_hints": item.get("checked", {}).get("pdf_hints"),
                                "original_hashes": item.get("checked", {}).get("original_hashes"),
                                "inline_image": bool(item.get('inline_image')),
