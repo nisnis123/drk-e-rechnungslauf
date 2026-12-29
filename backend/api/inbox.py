@@ -110,9 +110,10 @@ def info(db, token, row, *, duplicates=None, budgets=None, routing_org_ids=None,
     # Only disclose duplicates the requesting user can read.
     siblings = siblings if siblings is not None else message_documents(db, row.message_id)
     bundle_ids = {r.id for r in members(siblings, row)}
-    same_files = sum(r.sha256 == row.sha256 for r in members(siblings, row))
+    same_files = sum(r.sha256 == row.sha256 and r.status != "ignored" for r in members(siblings, row))
     duplicate_count = (max(0, duplicates.get(row.sha256, 0) - same_files) if duplicates is not None else
-                       documents(db, token).filter(InboxDocument.sha256 == row.sha256, InboxDocument.id.notin_(bundle_ids)).count())
+                       documents(db, token).filter(InboxDocument.sha256 == row.sha256, InboxDocument.status != "ignored",
+                                                   InboxDocument.id.notin_(bundle_ids)).count())
     budget = (budgets.get(row.budget_id) if budgets is not None else
               db.get(Budget, row.budget_id) if row.budget_id else None)
     can_reassign = (can_route(db, token, row.budget_id) if routing_org_ids is None else
@@ -213,7 +214,7 @@ def list_documents(state: Literal["open", "unassigned", "all"] = "open", skip: i
     # Scope duplicates to the same authorized query, including other pages and
     # statuses. Resolve display data once per request, never cache permissions.
     duplicates = dict(visible.with_entities(InboxDocument.sha256, func.count(InboxDocument.id)).filter(
-        InboxDocument.sha256.in_({row.sha256 for row in rows})).group_by(InboxDocument.sha256).all()) if rows else {}
+        InboxDocument.status != "ignored", InboxDocument.sha256.in_({row.sha256 for row in rows})).group_by(InboxDocument.sha256).all()) if rows else {}
     budgets = {budget.id: budget for budget in db.query(Budget).filter(
         Budget.id.in_({row.budget_id for row in rows if row.budget_id})).all()} if rows else {}
     routing_org_ids = (set() if roles_for(token) & {"secretary", "treasurer"} or not rows else
@@ -243,7 +244,7 @@ def list_documents(state: Literal["open", "unassigned", "all"] = "open", skip: i
                            'items': [item for _, item in visible_rows]})
     if rows:
         senders = dict(db.query(InboxMessage.id, InboxMessage.sender).filter(InboxMessage.id.in_(siblings.keys())).all())
-        sources = {r.id: invoice_duplicates.mail_source(r, senders.get(r.message_id)) for r in rows if not r.error_code}
+        sources = {r.id: invoice_duplicates.mail_source(r, senders.get(r.message_id)) for r in rows if not r.error_code and r.status != 'ignored'}
         reports = invoice_duplicates.reports(db, token, sources)
         other = invoice_duplicates.inbox_matches(visible, sources, {r.id: r.related_to or r.id for r in rows})
         for item, row in zip(items, rows):
