@@ -6,9 +6,9 @@ import time
 import subprocess
 import uuid
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from smoke_auth import api_tokens
 from smoke_outgoing import check_smoke_environment, invoice_data
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,12 +79,7 @@ try:
     check_smoke_environment()
     tokens = {}
     for username in access['users']:
-        form = urlencode({'grant_type': 'password', 'client_id': 'backend', 'username': username,
-                          'password': access['users'][username]['password'], 'scope': 'openid profile email'}).encode()
-        body = check('Keycloak login ' + username,
-                      request('http://localhost:8080/realms/DRK-local/protocol/openid-connect/token',
-                              'POST', form, headers={'Content-Type': 'application/x-www-form-urlencoded'}))
-        tokens[username] = json.loads(body)['access_token']
+        tokens[username] = api_tokens(username)['access_token']
         check('API profile ' + username, request(API + '/api/v1/users/me', token=tokens[username]))
     check('Anonymous invoice access denied', request(API + '/api/v1/invoices/'), 401)
     check('Anonymous document generation denied', request(API + '/api/v1/outgoing-e-invoices/generate-xrechnung-xml', 'POST', {}), 401)

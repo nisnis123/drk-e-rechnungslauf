@@ -173,17 +173,14 @@ npm --prefix frontend run build
 npm --prefix frontend audit --include=dev --audit-level=low
 ```
 
-**Durchgängige Tests** mit lokalen Konten erzeugen Belege und Nachrichten. Der temporäre Passwort-Grant wird auch beim Verlassen des Blocks zurückgesetzt.
+Die lokalen Tests verwenden den Authorization Code Flow mit PKCE. Der direkte Passwortzugriff für den Anwendungsclient bleibt deaktiviert. Der [Dokumenttest](DOKUMENTVERARBEITUNG.md#reproduzierbare-prüfung) verwendet die reguläre Anwendungssitzung und prüft auch die Abmeldung. Die weiteren API-Tests verwenden kurzlebige Zugriffstoken aus dem lokalen Anmeldeablauf.
+
+**Durchgängige Tests** mit lokalen Konten erzeugen Belege und Nachrichten.
 
 ```sh
-(
-  set -eu
-  trap 'python3 scripts/update_local_keycloak.py' EXIT
-  python3 scripts/update_local_keycloak.py --test-password-grant
-  python3 scripts/smoke_local.py
-  python3 scripts/smoke_incoming.py
-  python3 scripts/smoke_outgoing.py
-)
+python3 scripts/smoke_local.py
+python3 scripts/smoke_incoming.py
+python3 scripts/smoke_outgoing.py
 ```
 
 Für die isolierte Serverprobe baust du zunächst die lokalen Images und startest anschließend `python3 scripts/tests/integration_installer.py`. Der Test benötigt freie Loopback-Ports 18080/18443. Er prüft TLS mit einer Test-CA, Anmeldung am internen Dienst, Sicherung und Rückkehr nach einer fehlgeschlagenen Migration. Er ersetzt keine Prüfung mit öffentlichem DNS oder realen Anbietern.

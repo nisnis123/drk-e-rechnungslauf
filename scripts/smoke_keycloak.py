@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Local Admin/token API checks; no browser, login-page scraping or real-user mutations.
+"""Local Keycloak checks with PKCE and a disposable realm for policy tests.
 
-Requires hardened DRK-local. Creates/removes only a random synthetic realm.
-Temporarily permits the existing synthetic app's test password grant, reverting
-it in finally, to check token audience, roles and refresh replay protection.
+The synthetic DRK-local app client keeps password grants disabled throughout.
 """
 import base64
 import json
@@ -15,6 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from keycloak_policy import production_realm
+from smoke_auth import api_tokens
 
 ORIGIN = "http://localhost:8080"
 EXPECTED_VERSION = "26.8.4"
@@ -42,6 +41,25 @@ def request(path, *, token=None, method="GET", data=None, form=None):
         except ValueError:
             value = {}
         return error.code, value
+
+
+def check_app_login():
+    endpoint = "/realms/DRK-local/protocol/openid-connect/token"
+    form = {"grant_type": "password", "client_id": "backend"}
+    status, error = request(endpoint, method="POST", form=form)
+    assert status == 400 and error.get("error") == "unauthorized_client", "Password grant must be blocked by default"
+    tokens = api_tokens("treasurer")
+    # Decode only to inspect a token obtained directly from the local issuer;
+    # real application signature verification is tested by the backend suite.
+    payload = tokens["access_token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert "backend" in claims["aud"]
+    assert claims["resource_access"]["backend"]["roles"] == ["treasurer"]
+    assert "realm-management" not in claims.get("resource_access", {})
+    assert claims["exp"] - claims["iat"] <= 300
+    refresh = {"grant_type": "refresh_token", "client_id": "backend", "refresh_token": tokens["refresh_token"]}
+    assert request(endpoint, method="POST", form=refresh)[0] == 200
+    assert request(endpoint, method="POST", form=refresh)[0] == 400, "Used refresh token was accepted again"
 
 
 def main():
@@ -79,27 +97,8 @@ def main():
     assert "kc-admin-api" not in client["defaultClientScopes"]
     sync = admin(path + "?clientId=drk-user-sync")[0]
     assert not sync["fullScopeAllowed"] and "kc-admin-api" in sync["defaultClientScopes"]
-    endpoint = "/realms/DRK-local/protocol/openid-connect/token"
-    form = {"grant_type": "password", "client_id": "backend", "username": "treasurer", "password": access["users"]["treasurer"]["password"]}
-    status, error = request(endpoint, method="POST", form=form)
-    assert status == 400 and error.get("error") == "unauthorized_client", "Password grant must be blocked by default"
-    try:
-        admin(path + client["id"], "PUT", {"directAccessGrantsEnabled": True}, expected=204)
-        status, tokens = request(endpoint, method="POST", form=form)
-        assert status == 200, "Explicit local test grant failed"
-        # Decode only to inspect a token obtained directly from the local issuer;
-        # real application signature verification is tested by the backend suite.
-        payload = tokens["access_token"].split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        assert "backend" in claims["aud"]
-        assert claims["resource_access"]["backend"]["roles"] == ["treasurer"]
-        assert "realm-management" not in claims.get("resource_access", {})
-        assert claims["exp"] - claims["iat"] <= 300
-        refresh = {"grant_type": "refresh_token", "client_id": "backend", "refresh_token": tokens["refresh_token"]}
-        assert request(endpoint, method="POST", form=refresh)[0] == 200
-        assert request(endpoint, method="POST", form=refresh)[0] == 400, "Used refresh token was accepted again"
-    finally:
-        admin(path + client["id"], "PUT", {"directAccessGrantsEnabled": False}, expected=204)
+    check_app_login()
+    assert not admin(path + client["id"])["directAccessGrantsEnabled"]
 
     name = "drk-test-" + secrets.token_hex(6)
     created = False
@@ -138,7 +137,7 @@ def main():
         if created:
             admin("realms/" + name, "DELETE", expected=204)
     print(f"Keycloak {version}: theme discovery, realm/client defenses, exact scopes, refresh replay, production realm/MFA import, weak-password rejection and temporary lockout passed.")
-    print("Temporary test realm removed; synthetic password grant disabled. Interactive login/passkey/OTP visual checks remain separate.")
+    print("Temporary test realm removed; local app password grant remained disabled. Interactive login/passkey/OTP visual checks remain separate.")
 
 
 if __name__ == "__main__":

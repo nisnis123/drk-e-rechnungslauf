@@ -83,3 +83,10 @@ python3 scripts/fetch_validation_fixtures.py
   -v "$PWD/backend/tests:/app/tests:ro" \
   ocr python -m unittest discover -s /app/validation_checks -v
 ```
+
+Starte für den Test über die laufende Anwendung auch die aktualisierten lokalen Container. Der Test meldet das lokale Kassenkonto über Keycloak an, prüft Beispielbelege direkt über die API und über das Frontend, vergleicht den Regelstand mit dem Manifest und meldet das Konto wieder ab. Er erzeugt keine Buchung.
+
+```sh
+./scripts/local.sh up -d --build --wait
+python3 scripts/smoke_einvoice.py
+```

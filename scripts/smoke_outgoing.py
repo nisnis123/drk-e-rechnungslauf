@@ -12,9 +12,10 @@ from pathlib import Path
 import subprocess
 import sys
 from urllib.error import HTTPError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
+
+from smoke_auth import api_tokens
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -81,14 +82,7 @@ def check_smoke_environment():
 
 def main():
     check_smoke_environment()
-    access = json.loads((ROOT / ".local/access.json").read_text())
-    tokens = {}
-    for user in ["member", "treasurer", "outsider"]:
-        form = urlencode({"grant_type": "password", "client_id": "backend", "username": user,
-                          "password": access["users"][user]["password"], "scope": "openid profile email"}).encode()
-        with urlopen(Request("http://localhost:8080/realms/DRK-local/protocol/openid-connect/token",
-                data=form, headers={"Content-Type": "application/x-www-form-urlencoded"}), timeout=30) as response:
-            tokens[user] = json.load(response)["access_token"]
+    tokens = {name: api_tokens(name)["access_token"] for name in ("member", "treasurer", "outsider")}
     member, treasurer = tokens["member"], tokens["treasurer"]
     issuer = call("/issuer", member)
     budget = demo_budget(member)
