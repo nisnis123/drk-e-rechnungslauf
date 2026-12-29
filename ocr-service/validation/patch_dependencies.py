@@ -12,18 +12,29 @@ import zipfile
 
 def patch(destination, manifest):
     replacements = manifest["mustang_dependency_replacements"]
+    artifacts = {item["name"]: item for item in manifest["artifacts"]}
+    vendor = artifacts["mustang-validator"]
     target = destination / "mustang/validator.jar"
     with zipfile.ZipFile(target) as original:
         entries = {name: original.read(name) for name in original.namelist() if not name.endswith("/")}
     if any(re.fullmatch(r"META-INF/[^/]+\.(SF|RSA|DSA|EC)", name, re.I) for name in entries):
         raise ValueError("Refusing to modify a signed vendor artifact")
     before = hashlib.sha256(target.read_bytes()).hexdigest()
+    if before != vendor["sha256"]:
+        raise ValueError("Unexpected Mustang artifact")
+    for component in ("Mustang-CLI", "library", "validator"):
+        pom = entries[f"META-INF/maven/org.mustangproject/{component}/pom.properties"]
+        if f"version={vendor['version']}".encode() not in pom.splitlines():
+            raise ValueError("Mustang component version mismatch: " + component)
     protected = {
         name: data for name, data in entries.items()
         if not name.startswith("META-INF/")
         and not any(name.startswith(item["namespace"]) for item in replacements)
     }
     for item in replacements:
+        artifact = artifacts[item["name"]]
+        if any(artifact[key] != item[key] for key in ("path", "version", "sha256")):
+            raise ValueError("Replacement metadata mismatch: " + item["name"])
         prefix, metadata = item["namespace"], item["metadata"]
 
         def replaced(name):

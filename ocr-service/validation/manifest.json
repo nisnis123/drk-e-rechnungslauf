@@ -17,10 +17,12 @@
     },
     {
       "name": "mustang-validator",
-      "version": "2.26.0",
-      "url": "https://github.com/ZUGFeRD/mustangproject/releases/download/core-2.26.0/Mustang-CLI-2.26.0.jar",
-      "sha256": "42d7868cb68264874a7b8cab4c3587b03b23ccc7cd72373da917f66758bb9736",
-      "path": "mustang/validator.jar"
+      "version": "2.27.0",
+      "url": "https://github.com/ZUGFeRD/mustangproject/releases/download/core-2.27.0/Mustang-CLI-2.27.0.jar",
+      "sha256": "731ec37f62048202ca28b0d05c4e66ec96363acd547ae0c39fec1d979a83bb70",
+      "path": "mustang/validator.jar",
+      "rules_version": "ZUGFeRD 2.6 / Factur-X 1.10",
+      "rebuild": 1
     },
     {
       "name": "kosit-license",
@@ -38,24 +40,10 @@
     },
     {
       "name": "mustang-license",
-      "version": "2.26.0",
-      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.26.0/LICENSE",
+      "version": "2.27.0",
+      "url": "https://raw.githubusercontent.com/ZUGFeRD/mustangproject/core-2.27.0/LICENSE",
       "sha256": "ba98dd76bda1e82034791438bb931145f85e5db3975852a015344ad5990fa21b",
       "path": "licenses/mustang-LICENSE.txt"
-    },
-    {
-      "name": "jackson-core",
-      "version": "2.22.3",
-      "url": "https://repo.maven.apache.org/maven2/com/fasterxml/jackson/core/jackson-core/2.22.3/jackson-core-2.22.3.jar",
-      "sha256": "8a501126a385b25841915d839508f8a66e2a0dbc8a6709d055ef3b3e852b094c",
-      "path": "patches/jackson-core.jar"
-    },
-    {
-      "name": "jackson-databind",
-      "version": "2.22.3",
-      "url": "https://repo.maven.apache.org/maven2/com/fasterxml/jackson/core/jackson-databind/2.22.3/jackson-databind-2.22.3.jar",
-      "sha256": "556db5439e206114346043f68d200497dc96a0bca62a360a81784092ebd0e0a9",
-      "path": "patches/jackson-databind.jar"
     },
     {
       "name": "assertj-core",
@@ -73,22 +61,6 @@
     }
   ],
   "mustang_dependency_replacements": [
-    {
-      "name": "jackson-core",
-      "version": "2.22.3",
-      "path": "patches/jackson-core.jar",
-      "sha256": "8a501126a385b25841915d839508f8a66e2a0dbc8a6709d055ef3b3e852b094c",
-      "namespace": "com/fasterxml/jackson/core/",
-      "metadata": "META-INF/maven/com.fasterxml.jackson.core/jackson-core/"
-    },
-    {
-      "name": "jackson-databind",
-      "version": "2.22.3",
-      "path": "patches/jackson-databind.jar",
-      "sha256": "556db5439e206114346043f68d200497dc96a0bca62a360a81784092ebd0e0a9",
-      "namespace": "com/fasterxml/jackson/databind/",
-      "metadata": "META-INF/maven/com.fasterxml.jackson.core/jackson-databind/"
-    },
     {
       "name": "assertj-core",
       "version": "3.27.7",

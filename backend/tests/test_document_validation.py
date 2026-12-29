@@ -19,8 +19,17 @@ def kosit(*, accept=True, valid=True, steps=True):
 
 
 def mustang(*, pdf=True, pdf_valid=True, flavour="3b", rules=12, exception=False):
-    part = f'''<pdf>ValidationResult [flavour={flavour}, totalAssertions=123, assertions=[], isCompliant={str(pdf_valid).lower()}]<summary status="{'valid' if pdf_valid else 'invalid'}"/></pdf>''' if pdf else ''
-    return f'''<validation>{part}<xml><info><rules><fired>{rules}</fired></rules></info><summary status="valid"/></xml>
+    failures = 0 if pdf_valid else 1
+    part = f'''<pdf><report><jobs><job>
+      <validationReport jobEndStatus="normal" profileName="PDF/A-{flavour} validation profile"
+                        isCompliant="{str(pdf_valid).lower()}">
+        <details passedRules="150" passedChecks="200" failedRules="{failures}" failedChecks="{failures}"></details>
+      </validationReport></job></jobs>
+      <batchSummary totalJobs="1" failedToParse="0" encrypted="0" outOfMemory="0" veraExceptions="0">
+        <validationReports compliant="{1-failures}" nonCompliant="{failures}" failedJobs="0">1</validationReports>
+      </batchSummary></report><summary status="{'valid' if pdf_valid else 'invalid'}"/></pdf>''' if pdf else ""
+    return f'''<validation>{part}<xml><info><validator version="2.27.0"/><rules><fired>{rules}</fired></rules></info>
+      <summary status="valid"/></xml>
       <messages>{'<exception>failed</exception>' if exception else ''}</messages><summary status="valid"/></validation>'''.encode()
 
 
@@ -71,8 +80,37 @@ class ValidationReportTests(unittest.TestCase):
             mustang_report(report, 0, pdf=True)
 
     def test_pdf_diagnostic_text_cannot_fake_a_passing_verapdf_result(self):
-        report = mustang().replace(b'assertions=[], isCompliant=true', b'assertions=[isCompliant=true], isCompliant=false')
+        text = b'ValidationResult [flavour=3b, totalAssertions=123, assertions=[], isCompliant=true]'
+        report = mustang().replace(b'<report>', text + b'<untrusted>').replace(b'</report>', b'</untrusted>')
         self.assertFalse(mustang_report(report, 0, pdf=True)["pdfa_valid"])
+
+    def test_verapdf_needs_consistent_summary_counts_and_a_completed_job(self):
+        for before, after in [
+            (b'jobEndStatus="normal"', b'jobEndStatus="failed"'),
+            (b'passedChecks="200"', b'passedChecks="0"'),
+            (b'passedRules="150"', b'passedRules="0"'),
+            (b'failedChecks="0"', b'failedChecks="1"'),
+            (b'failedRules="0"', b'failedRules="1"'),
+            (b'failedJobs="0"', b'failedJobs="1"'),
+            (b'totalJobs="1"', b'totalJobs="2"'),
+            (b'veraExceptions="0"', b'veraExceptions="1"'),
+            (b'nonCompliant="0"', b'nonCompliant="1"'),
+            (b'</details>', b'<rule status="failed"/></details>'),
+            (b'</jobs>', b'<job/></jobs>'),
+            (b'</report>', b'</report><report/>'),
+            (b'<summary status="valid"/></pdf>', b'<summary status="invalid"/></pdf>'),
+        ]:
+            with self.subTest(field=before):
+                self.assertIn(before, mustang())
+                result = mustang_report(mustang().replace(before, after), 0, pdf=True)
+                self.assertFalse(result['pdfa_valid'])
+                self.assertEqual(result['status'], 'ungueltig')
+                self.assertEqual(result['issues'][0]['code'], 'PDF_A_NOT_CONFIRMED')
+
+    def test_duplicate_sections_are_not_mixed_into_a_success(self):
+        for extra in (b'<pdf/>', b'<xml/>', b'<summary status="invalid"/>'):
+            with self.subTest(section=extra), self.assertRaises(ValueError):
+                mustang_report(mustang().replace(b'</validation>', extra + b'</validation>'), 0, pdf=True)
 
     def test_plain_xml_does_not_invent_pdfa_status(self):
         report = mustang_report(mustang(pdf=False), 0, pdf=False)
@@ -86,11 +124,12 @@ class ValidationReportTests(unittest.TestCase):
         self.assertEqual(parsed["issues"][0]["severity"], "information")
 
     def test_pdfa_failures_are_explained_even_when_mustang_overall_passes(self):
-        # Mustang can report a successful overall summary/exit for a valid XML
-        # while veraPDF reports failures only in the PDF element's text.
-        data = mustang(pdf_valid=False).replace(b'assertions=[]',
-            b'assertions=[TestAssertion [errorMessage=The font program is not embedded], '
-            b'TestAssertion [errorMessage=A dictionary of Link annotation does not contain F key]]')
+        # Even with a valid XML and exit code 0 the structured checks are decisive.
+        data = mustang(pdf_valid=False).replace(b'</details>', b'''
+            <rule status="failed"><check status="failed">
+            <errorMessage>The font program is not embedded</errorMessage></check>
+            <check status="failed"><errorMessage>A dictionary of Link annotation does not contain F key</errorMessage>
+            </check></rule></details>''')
         result = mustang_report(data, 0, pdf=True)
         self.assertEqual(result['status'], 'ungueltig')
         self.assertTrue(result['xml_valid'])
@@ -103,7 +142,7 @@ class ValidationReportTests(unittest.TestCase):
         self.assertEqual(mustang_report(mustang(pdf_valid=False), 0, pdf=True)['issues'][0]['code'],
                          'PDF_A_NONCOMPLIANT')
         for data in [mustang(pdf=False), mustang(flavour='1b'),
-                     mustang().replace(b'assertions=[]', b'assertions=[isCompliant=true]')]:
+                     mustang().replace(b'isCompliant="true"', b'isCompliant="false"')]:
             result = mustang_report(data, 0, pdf=True)
             self.assertEqual(result['status'], 'ungueltig')
             self.assertEqual(result['issues'][0]['code'], 'PDF_A_NOT_CONFIRMED')
@@ -122,7 +161,9 @@ class EmbeddedXMLValidationTests(unittest.TestCase):
         self.enterContext(chdir(folder))
         root = folder / 'validators'
         root.mkdir()
-        (root / 'manifest.json').write_text('{"synthetic": true}')
+        (root / 'manifest.json').write_text(
+            '{"artifacts":[{"name":"mustang-validator","version":"2.27.0","rebuild":1,'
+            '"rules_version":"ZUGFeRD 2.6 / Factur-X 1.10"}]}')
         self.enterContext(patch('core.document_validation.ROOT', root))
         self.xml = b'<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"/>'
         self.pdf = b'%PDF-1.7 synthetic document'
@@ -196,6 +237,12 @@ class EmbeddedXMLValidationTests(unittest.TestCase):
                 report = validate_document(self.pdf)
                 self.assertEqual(report['status'], 'fehler')
                 self.assertEqual(runner.call_count, 1)
+
+    def test_validator_version_must_match_installed_manifest(self):
+        self.run_validator([mustang().replace(b'2.27.0', b'2.26.0')])
+        report = validate_document(self.pdf)
+        self.assertEqual(report['status'], 'fehler')
+        self.assertEqual(report['issues'][0]['code'], 'VALIDATOR_UNAVAILABLE')
 
     def test_valid_hybrid_pdf_does_not_repeat_xml_validation(self):
         runner = self.run_validator([mustang()])

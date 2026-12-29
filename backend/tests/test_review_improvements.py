@@ -352,7 +352,11 @@ class InboxSpeedTests(TestCase):
         _, id = self.imported()
         with self.sessions() as db:
             row = db.get(InboxDocument, id)
-            self.assertIsNotNone(unpack(row.check_cache, row.content, row.filename))
+            current = unpack(row.check_cache, row.content, row.filename)
+            self.assertIsNotNone(current)
+            with patch('core.incoming_check_cache.VERSION', 6):
+                previous = pack(current)
+            self.assertIsNone(unpack(previous, row.content, row.filename))
             self.assertIsNone(unpack(row.check_cache, row.content + b'changed', row.filename))
             tampered = deepcopy(row.check_cache)
             tampered['payload']['metadata']['gesamtbetrag_brutto'] = '0.01'
