@@ -24,7 +24,7 @@ const report = { status: 'ungueltig', scope: 'hybrid_pdf', xml_valid: true, pdfa
 
 async function render(props) {
   const app = createSSRApp(exports.default, props);
-  app.component('AppIcon', { render: () => h('svg') });
+  app.component('AppIcon', { props: ['name'], render() { return h('svg', { 'data-icon': this.name }); } });
   return renderToString(app);
 }
 
@@ -53,4 +53,17 @@ test('technical failures keep the retry instruction and never promise manual int
   assert.match(html, /Die Prüfung konnte nicht abgeschlossen werden/);
   assert.match(html, /bleibt die Erfassung gesperrt/);
   assert.doesNotMatch(html, /So kann die Rechnung erfasst werden/);
+});
+
+test('incoming PDF/A-only defects are blue information, preserving the original technical findings', async () => {
+  const pure = { ...report, profile: 'urn:cen.eu:en16931:2017', partial_profile: false, embedded_xml_report: null,
+    issues: [{ severity: 'information', code: 'BR-DE-21' }, { severity: 'information', code: 'BR-DE-15' },
+      { severity: 'error', code: 'PDF_A_FONT_NOT_EMBEDDED' }] };
+  const html = await render({ report: pure, compact: true });
+  assert.match(html, /invoice-validation--info/);
+  assert.match(html, /data-icon="info"/);
+  assert.match(html, /3 Hinweise/);
+  assert.match(html, /PDF_A_FONT_NOT_EMBEDDED/);
+  assert.doesNotMatch(html, /Warnung|Fehler beheben|korrigierte Datei|PDF manuell prüfen/);
+  assert.match(await render({ report: pure, context: 'outgoing' }), /invoice-validation--error/);
 });

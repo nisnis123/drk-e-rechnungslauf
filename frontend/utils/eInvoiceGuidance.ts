@@ -12,11 +12,29 @@ export function issueLevel(severity: string): IssueLevel {
   return 'error';
 }
 
+const pdfaCodes = new Set(['PDF_A_NONCOMPLIANT', 'PDF_A_FONT_NOT_EMBEDDED', 'PDF_A_LINK_FLAGS_MISSING']);
+
+function checkedXml(report: DocumentValidationReport) {
+  return report.status === 'ungueltig' && report.scope === 'hybrid_pdf' && report.xml_valid === true && report.pdfa_valid === false;
+}
+
+export function pdfaOnly(report?: DocumentValidationReport) {
+  if (!report || !checkedXml(report) || report.partial_profile || report.issues_truncated) return false;
+  const issues = (report.issues || []).filter(issue => issueLevel(issue.severity) !== 'information');
+  return issues.length > 0 && issues.every(issue => issue.severity === 'error' && pdfaCodes.has(issue.code));
+}
+
+function displayLevel(issue: ValidationIssue, report: DocumentValidationReport, context: InvoiceContext): IssueLevel {
+  if (context === 'incoming' && checkedXml(report)) {
+    if (pdfaCodes.has(issue.code) && pdfaOnly(report)) return 'information';
+    if (issue.code.startsWith('PDF_A_') || issue.code === 'PDF_XML_EMBEDDING_INVALID') return 'warning';
+  }
+  return issueLevel(issue.severity);
+}
+
 export function explainInvoiceIssue(issue: ValidationIssue, report: DocumentValidationReport, context: InvoiceContext = 'incoming'): IssueGuidance {
   const outgoing = context === 'outgoing';
-  const pdfOnlyFailure = report.status === 'ungueltig' && report.scope === 'hybrid_pdf' && report.xml_valid === true && report.pdfa_valid === false;
-  const level = !outgoing && pdfOnlyFailure && (issue.code.startsWith('PDF_A_') || issue.code === 'PDF_XML_EMBEDDING_INVALID')
-    ? 'warning' : issueLevel(issue.severity);
+  const level = displayLevel(issue, report, context);
   const en16931 = report.profile === 'urn:cen.eu:en16931:2017';
   const retry = outgoing
     ? 'Nach der Korrektur „Dokumente erzeugen und prüfen“ erneut ausführen.'
@@ -44,7 +62,7 @@ export function explainInvoiceIssue(issue: ValidationIssue, report: DocumentVali
   }
   if (issue.code === 'BR-DE-21') {
     // This rule is optional for EN16931, but an error for XRechnung must remain actionable.
-    if (level === 'information' && en16931 && report.status === 'gueltig' && !report.partial_profile) return guidance(
+    if (level === 'information' && en16931 && (report.status === 'gueltig' || pdfaOnly(report)) && !report.partial_profile) return guidance(
       'Zusätzlicher Hinweis zum Format XRechnung',
       'Die Datei verwendet das geprüfte ZUGFeRD-/EN16931-Profil. Das Prüfprogramm vergleicht zusätzlich mit XRechnung, das eine andere Formatkennung verwendet.',
       'Für diese ZUGFeRD-Rechnung ist keine Änderung nötig. Nur wenn der Empfänger ausdrücklich XRechnung verlangt, muss eine Rechnung in diesem Format erstellt werden.',
@@ -57,7 +75,7 @@ export function explainInvoiceIssue(issue: ValidationIssue, report: DocumentVali
   }
   if (issue.code === 'BR-DE-15') return guidance(
     'Käuferreferenz oder Leitweg-ID nicht angegeben',
-    level === 'information' && en16931 && report.status === 'gueltig' && !report.partial_profile
+    level === 'information' && en16931 && (report.status === 'gueltig' || pdfaOnly(report)) && !report.partial_profile
       ? 'Die zusätzliche XRechnung-Prüfung erwartet eine Käuferreferenz. Für dieses geprüfte ZUGFeRD-Profil ist sie technisch nicht verpflichtend.'
       : 'Das angegebene XRechnung-Profil verlangt eine Käuferreferenz (BT-10). Bei öffentlichen Auftraggebern ist das häufig die Leitweg-ID; außerhalb dieses Bereichs kann eine vereinbarte interne Referenz verwendet werden.',
     outgoing
@@ -76,7 +94,9 @@ export function explainInvoiceIssue(issue: ValidationIssue, report: DocumentVali
       : 'Gleichen Sie die übernommenen Daten mit dem sichtbaren PDF ab und dokumentieren Sie die Grundlage der manuellen Prüfung.',
   );
   if (issue.code.startsWith('PDF_A_') || issue.code === 'PDF_XML_EMBEDDING_INVALID') {
-    const correction = report.status === 'fehler'
+    const correction = level === 'information' && !outgoing
+      ? 'Der Hinweis betrifft die Darstellung und Archivierung der PDF-Datei. Die eingebetteten Rechnungsdaten haben die technische Prüfung bestanden.'
+      : report.status === 'fehler'
       ? 'Wiederholen Sie die technische Prüfung. Solange sie nicht abgeschlossen ist, bleibt die Erfassung gesperrt.'
       : outgoing
       ? 'Erzeugen Sie das PDF erneut. Bleibt der Fehler bestehen, geben Sie die technischen Details an Ihren Administrator weiter.'
@@ -136,27 +156,28 @@ export function explainInvoiceIssue(issue: ValidationIssue, report: DocumentVali
 
 export function validationOverview(report: DocumentValidationReport, context: InvoiceContext = 'incoming') {
   const counts = { error: 0, warning: 0, information: 0 };
-  for (const issue of report.issues || []) counts[issueLevel(issue.severity)]++;
+  for (const issue of report.issues || []) counts[displayLevel(issue, report, context)]++;
   const plainPdf = report.issues?.some(issue => issue.code === 'PDF_WITHOUT_INVOICE_XML');
   const passed = report.status === 'gueltig' && !counts.error;
-  const pdfOnlyFailure = report.status === 'ungueltig' && report.scope === 'hybrid_pdf' && report.xml_valid === true && report.pdfa_valid === false;
+  const pdfOnlyFailure = checkedXml(report) && (context === 'outgoing' || !counts.error);
+  const informational = context === 'incoming' && pdfaOnly(report);
   const title = pdfOnlyFailure ? 'XML geprüft · PDF/A-Anforderungen nicht erfüllt'
     : counts.error ? (report.status === 'fehler' ? 'Prüfung nicht abgeschlossen' : 'Fehler in der E-Rechnung')
     : plainPdf ? 'PDF ohne strukturierte Rechnungsdaten'
     : passed ? (report.partial_profile ? 'Teilprofil technisch geprüft' : 'Technische Prüfung bestanden')
     : report.status === 'ungueltig' ? 'Fehler in der E-Rechnung'
     : report.status === 'nicht_unterstuetzt' ? 'Profil noch nicht unterstützt' : 'Prüfung nicht abgeschlossen';
-  const tone = report.status === 'fehler' || (pdfOnlyFailure && context === 'incoming') ? 'warning'
+  const tone = informational ? 'info' : report.status === 'fehler' || (pdfOnlyFailure && context === 'incoming') ? 'warning'
     : counts.error || report.status === 'ungueltig' ? 'error'
     : passed && !report.partial_profile && !counts.warning ? 'success' : 'warning';
-  const shortTitle = report.status === 'fehler' ? 'Prüfung nicht abgeschlossen'
+  const shortTitle = informational ? 'XML geprüft · PDF/A-Hinweis' : report.status === 'fehler' ? 'Prüfung nicht abgeschlossen'
     : pdfOnlyFailure ? (context === 'incoming' ? 'XML geprüft · PDF manuell prüfen' : 'XML geprüft · PDF/A fehlerhaft')
     : counts.error || report.status === 'ungueltig' ? 'Technische Fehler'
     : plainPdf ? 'PDF · Manuell prüfen'
     : report.partial_profile ? 'Teilprofil · Angaben ergänzen'
     : passed ? (counts.warning ? 'Technisch geprüft · Hinweise' : 'Technisch geprüft')
     : 'Technische Prüfung offen';
-  const shortHint = report.status === 'fehler' ? 'Bitte erneut versuchen'
+  const shortHint = informational ? 'Abweichung im PDF-Format' : report.status === 'fehler' ? 'Bitte erneut versuchen'
     : pdfOnlyFailure ? (context === 'incoming' ? 'Prüfung am Original dokumentieren' : 'PDF-Format vor Versand korrigieren')
     : counts.error ? `${counts.error} Fehler · Original klären`
     : plainPdf ? 'Keine eingebettete Rechnungs-XML'
@@ -164,5 +185,5 @@ export function validationOverview(report: DocumentValidationReport, context: In
     : counts.warning ? `${counts.warning} ${counts.warning === 1 ? 'Warnung' : 'Warnungen'} prüfen`
     : passed && !report.partial_profile ? 'Angaben mit dem Original abgleichen'
     : 'Details zur Prüfung ansehen';
-  return { counts, plainPdf, pdfOnlyFailure, passed, title, tone, shortTitle, shortHint };
+  return { counts, plainPdf, pdfOnlyFailure, passed, title, tone, shortTitle, shortHint } as const;
 }

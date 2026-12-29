@@ -27,6 +27,7 @@ function loadPreview(name) {
     if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/invoiceDisplay') return display;
     if (specifier === '~/utils/invoiceIds') return invoiceIds;
+    if (specifier === '~/utils/eInvoiceGuidance') return require('../utils/eInvoiceGuidance.ts');
     if (specifier === '~/utils/inboxPreview') return preview;
     return require(specifier);
   }, exports, computed, ref);

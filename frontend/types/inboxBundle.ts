@@ -1,3 +1,4 @@
+import { pdfaOnly } from '../utils/eInvoiceGuidance.ts';
 import type { DocumentValidationReport } from './documentValidation';
 export interface InboxDocument {
   duplicate_request?: { pending: boolean; can_resolve: boolean; reason?: string; actor: string; at: string };
@@ -27,4 +28,4 @@ export interface InboxBundle {
   originals: BundleOriginal[]; pending: BundleOriginal[]; targets: BundleOriginal[]; versions: Record<string, number>;
   companions: BundleOriginal[];
 }
-export const originalLabel = (kind: string) => ({ zugferd: 'ZUGFeRD', xml: 'XML · E-Rechnung', pdf: 'PDF', uncertain: 'Prüfung offen' }[kind] || 'Anhang');
+export const originalLabel = (kind: string, report?: DocumentValidationReport) => pdfaOnly(report) ? 'ZUGFeRD · PDF/A-Hinweis' : ({ zugferd: 'ZUGFeRD', xml: 'XML · E-Rechnung', pdf: 'PDF', uncertain: 'Prüfung offen' }[kind] || 'Anhang');

@@ -63,7 +63,10 @@
               <span v-if="group.main.budget_id">Ich bestätige den Wechsel von Budget B{{ file.budget_id }} zu B{{ group.main.budget_id }}.</span>
               <span v-else>Ich bestätige, dass die Zuordnung zu B{{ file.budget_id }} entfällt. Diese Mappe hat noch kein Budget.</span>
             </label>
-            <p v-if="file.kind === 'uncertain'" class="warning">
+            <p v-if="pdfaOnly(file.validation_report)" class="pdf-info">
+              <AppIcon name="info" /> Die Rechnungs-XML ist gültig. Das PDF erfüllt die PDF/A-Vorgaben nicht.
+            </p>
+            <p v-else-if="file.kind === 'uncertain'" class="warning">
               <template v-if="file.can_retry">Technische Prüfung fehlgeschlagen. Prüfen Sie die Datei erneut, bevor Sie sie als Anlage verwenden.</template>
               <template v-else-if="file.validation_report?.xml_valid && file.validation_report.pdfa_valid === false">Die Rechnungs-XML ist gültig. Das PDF erfüllt die PDF/A-Vorgaben nicht. Bitte Rechnung prüfen.</template>
               <template v-else>Rechnungsdaten bitte prüfen. Diese Datei bleibt ein eigener Vorgang.</template>
@@ -112,6 +115,7 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { pdfaOnly } from '~/utils/eInvoiceGuidance';
 import { originalLabel, type BundleOriginal } from '~/types/inboxBundle';
 import { destinations, folderLabel, folders, initialPlan, moveFile, type AttachmentFiles, type AttachmentPlan } from '~/utils/inboxFolders';
 import { invoiceMoney } from '~/utils/invoiceDisplay';
@@ -166,7 +170,7 @@ function description(file: BundleOriginal, group: string) {
   if (!group) return 'Zuordnung offen';
   if (file.id !== group) return 'Anlage';
   if (file.kind === 'pdf') return 'Hauptdokument';
-  return originalLabel(file.kind);
+  return originalLabel(file.kind, file.validation_report);
 }
 function showFile(file: BundleOriginal, event: Event) {
   previewTrigger = event.currentTarget as HTMLButtonElement;
@@ -324,6 +328,8 @@ h2 { color:var(--heading); font-size:21px; line-height:1.35; letter-spacing:-.02
 .file-name strong { font-weight:650; color:var(--heading); }
 .file-name span { display:block; font-size:12px; color:var(--muted); margin-top:3px; }
 .actions { gap:6px; justify-self:end; }
+.pdf-info { display:flex; gap:6px; align-items:center; grid-column:2 / -1; color:var(--info-text); font-size:12.5px; }
+.pdf-info svg { flex:none; width:16px; height:16px; }
 .choices,.warning { grid-column:2 / -1; }
 .warning { color:var(--warning-text); font-size:12.5px; }
 .confirm-change { display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:600; }

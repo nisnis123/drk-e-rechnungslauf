@@ -14,7 +14,7 @@
 | `fehler` | Technisches Problem beheben und erneut prüfen. Keine ersatzweise manuelle Freigabe. |
 | PDF ohne Rechnungs-XML | Angaben von Hand prüfen und bestätigen. Das PDF erhält keine E-Rechnungsbestätigung. |
 
-Eine bestandene XML-Prüfung macht einen fehlerhaften PDF-Träger nicht gültig. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
+Bei einer vollständig geprüften Rechnungs-XML erscheinen reine PDF/A-Mängel im Rechnungseingang als blauer Hinweis. Der technische Bericht behält den ursprünglichen Befund. Vergleiche die Angaben weiterhin mit dem sichtbaren PDF und dokumentiere die Prüfung. Mehrere widersprüchliche Rechnungs-XMLs in einer Datei sind gesperrt. MINIMUM und BASIC WL enthalten nur Teilinformationen. ZUGFeRD 1.x wird nicht unterstützt.
 
 ### Skonto und Artikelbeschreibungen
 

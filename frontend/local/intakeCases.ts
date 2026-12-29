@@ -50,7 +50,7 @@ export function intakeCase(key: CaseKey): LocalIntake {
   const all = key === 'alle';
   if (key === 'xml' || key === 'teilprofil') state.validation = { status: 'gueltig', scope: 'xml', partial_profile: key === 'teilprofil', issues: [] };
   if (key === 'pdfa') state.validation = { status: 'ungueltig', scope: 'hybrid_pdf', pdfa_valid: false, xml_valid: true, issues: [
-    { severity: 'error', code: 'PDF_A_VALIDATION', message: 'PDF/A-3 konnte nicht bestätigt werden.' },
+    { severity: 'error', code: 'PDF_A_NONCOMPLIANT', message: 'PDF/A-3 konnte nicht bestätigt werden.' },
   ] };
   if (all || key === 'fehler') state.validation = { status: 'ungueltig', scope: 'hybrid_pdf', xml_valid: false, issues: [
     { severity: 'error', code: 'BR-CO-14', message: 'Die Steuersumme weicht von der Summe der Steuerbeträge ab.' },
