@@ -19,6 +19,18 @@ export interface InvoiceBalance {
 }
 
 export interface CreditPosition { position: string; description: string; quantity: string; net: string; unit_net: string; tax: string; tax_category: string; unit: string }
+export interface RefundEdit {
+  original_version: number;
+  reservation: string;
+  positions: CreditPosition[];
+  selected: { position: string; quantity: string; unit_discount?: string | null }[];
+  reason: string;
+  intro: string;
+  refund_iban: string | null;
+  include_additional_file: boolean;
+  mail: { subject: string; body: string } | null;
+  balance: InvoiceBalance;
+}
 export interface IssuedCredit {
   id: string;
   number: string;
@@ -109,6 +121,7 @@ export interface InvoiceCorrections {
   receipt_discount?: ReceiptDiscount | null;
   can_create_credit: boolean;
   can_create_full_refund?: boolean;
+  refund_edit?: RefundEdit | null;
   needs_refund_approval?: boolean;
   manual_refundable?: string;
   can_record_payment: boolean;

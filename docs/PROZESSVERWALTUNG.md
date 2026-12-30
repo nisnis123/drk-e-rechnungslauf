@@ -108,7 +108,13 @@ Bei der Umstellung korrigiert das System offene Skontorechnungen mit irrtümlich
 
 **Eingehende Teilgutschriften** erfasst du unter **Korrekturen und Rückzahlungen → Eingang**. Hinterlege das Original, den Betrag, die Prüfgrundlage und die betroffenen Budgetanteile. Soweit die Rechnung noch offen ist, verringert sich der reservierte Betrag. Bereits bezahlte Anteile werden erst nach Rückzahlung oder Verrechnung wieder verfügbar.
 
-**Ausgehende Teilgutschriften** kannst du unter **Prüfung und Freigabe → ⋯ → Teilgutschrift erstellen** anlegen. Wähle die betreffenden Positionen und Mengen aus und kontrolliere die Vorschau. Sobald die Zustellung bestätigt ist, sinkt der offene Betrag. Prüfe vor einem späteren Vollstorno, welche Teilgutschriften es bereits gibt.
+**Ausgehende Teilgutschriften** kannst du an der Originalrechnung unter **Prüfung und Freigabe → ⋯ → Teilgutschrift erstellen** anlegen. Wähle die betreffenden Positionen und Mengen aus und kontrolliere die Vorschau. Bei einer offenen Rechnung sinkt der offene Betrag mit der bestätigten Zustellung.
+
+**Bei einer bereits bezahlten Ausgangsrechnung** legt die Kasse die Teilgutschrift an. Für eine vollständige Korrektur ohne vorherige Teilgutschrift gibt es im selben Menü **Stornorechnung erstellen**. Der Rückzahlungsvorgang erscheint im **Rechnungseingang**.
+
+1. Über **Zur Originalrechnung** gelangst du direkt zum Ausgangsbeleg. Bis zur ersten Freigabe kann die Kasse unter **⋯ → Teilgutschrift überarbeiten** die Teilgutschrift ändern und die Vorschau erneut prüfen. Die Belegnummer bleibt erhalten.
+2. Die Freigabe allein versendet keine E-Mail. Nach allen Freigaben wählen die Kasse oder die zuständigen Budgetverantwortlichen **Beleg prüfen und versenden**. Prüfe Empfänger, Anhänge und Nachricht und wähle **E-Mail senden**. Hast du den Beleg bereits anders zugestellt, wähle **Externe Zustellung dokumentieren** und hinterlege den Nachweis.
+3. Sobald die Zustellung bestätigt ist, kann die Kasse die erfolgte Rückzahlung bestätigen. Die [Einnahmenminderung](BUDGETBUCHUNGEN.md#rückzahlungen-zu-ausgangsrechnungen) wird der Originalrechnung zugeordnet.
 
 Unter **Zahlung erfassen** trägst du den tatsächlich eingegangenen Betrag ein. Bei einer Teilzahlung bleibt der Rest offen, ein bestätigter Mehrbetrag erscheint als Guthaben. Unter **Korrekturen und Rückzahlungen → Kasse** kannst du eine Rückzahlung mit Datum und Nachweis bestätigen oder das Guthaben mit einer offenen Rechnung derselben Partei in derselben Währung verrechnen. Die Überweisung selbst erfolgt außerhalb der App.
 

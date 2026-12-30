@@ -30,7 +30,7 @@ from core.invoice_preview_cache import invoice_previews, preview_key
 from core.mailbox_state import transport
 from core.outgoing import reserve_number, settings_for
 from core.security import get_accessible_invoice, require_permission
-from core.self_billing import MAIL_PURPOSE, default_delivery_mail, delivery, may_create, requires_delivery, set_delivery
+from core.self_billing import MAIL_PURPOSE, default_delivery_mail, delivery, delivery_role, may_create, requires_delivery, set_delivery
 from core.customer_refunds import delivered, label, reference, refund_mail
 from database import get_db
 from models.mail_outbox import MailOutbox
@@ -234,11 +234,21 @@ def create(value: SaveSelfBilling, request: Request, db: Session = Depends(get_d
         raise HTTPException(409, 'Die Gutschrift oder ihre Belegnummer ist bereits erfasst.') from None
 
 
+def delivery_mail(invoice):
+    refund = reference(invoice)
+    if not refund:
+        return default_delivery_mail(invoice)
+    content = refund.get('mail') or {}
+    defaults = refund_mail(refund['kind'], invoice.invoice_number, refund['original_number'],
+                           invoice.amount, currency=invoice.currency, sender=invoice.customer_name)
+    return {key: content.get(key) or value for key, value in defaults.items()}
+
+
 def delivery_payload(db, invoice, roles, actor):
     data = delivery(invoice)
     outbox = db.get(MailOutbox, data['mail_id']) if data.get('mail_id') and not data.get('at') else None
     may_deliver, reason = False, ''
-    if 'treasurer' in roles and not data:
+    if not data and delivery_role(db, invoice, actor, roles):
         may_deliver, reason = payment_permission(db, invoice, actor, before_self_billing_delivery=True)
     active = transport(db) if may_deliver and invoice.supplier_email else None
     can_email = bool(may_deliver and invoice.supplier_email and (
@@ -248,7 +258,8 @@ def delivery_payload(db, invoice, roles, actor):
     return {
         **attachment_options([invoice], additional_file(invoice)),
         'agreement_date': agreement.get('agreement_date'), 'agreement_reference': agreement.get('agreement_reference'),
-        'can_deliver': may_deliver, 'can_email': can_email, 'reason': reason,
+        'version': invoice.version, 'can_deliver': may_deliver, 'can_email': can_email, 'reason': reason,
+        'mail': delivery_mail(invoice) if can_email else None,
         'recipient': invoice.supplier_email, 'delivery_at': data.get('at'), 'method': data.get('method'),
         'document_label': label(reference(invoice)['kind']) if reference(invoice) else 'Gutschrift',
         'evidence': data.get('evidence'), 'mail_state': outbox.state if outbox else None,
@@ -267,11 +278,11 @@ def read_delivery(invoice=Depends(get_accessible_invoice), db: Session = Depends
 def confirm_delivery(invoice_id: InvoiceId, value: DeliveryCommand, request: Request, db: Session = Depends(get_db)):
     _, claims, actor = locked_financial_context(db, request, 'invoice.write')
     roles = roles_for(claims)
-    if 'treasurer' not in roles:
-        raise HTTPException(403, 'Die Zustellung der Gutschrift wird von der Kasse dokumentiert.')
-    invoice = validate_invoice_access(db, invoice_id, actor, True, for_update=True)
+    invoice = validate_invoice_access(db, invoice_id, actor, bool(roles & FINANCE_ROLES), for_update=True)
     if not requires_delivery(invoice):
         raise HTTPException(404, 'Gutschrift nicht gefunden.')
+    if not delivery_role(db, invoice, actor, roles):
+        raise HTTPException(403, 'Keine Berechtigung für die Zustellung dieses Belegs.')
     check_revision(invoice, str(value.version))
     if delivery(invoice):
         raise HTTPException(409, 'Für die Gutschrift gibt es bereits einen Versandvorgang.')
@@ -292,13 +303,8 @@ def confirm_delivery(invoice_id: InvoiceId, value: DeliveryCommand, request: Req
             raise HTTPException(409, 'Für den Versand fehlt eine Empfängeradresse oder ein aktives Postfach.')
         from workflows.mail import Mail
         try:
-            content = (refund.get('mail') or {}) if refund else {}
-            defaults = (refund_mail(refund['kind'], invoice.invoice_number, refund['original_number'],
-                                   invoice.amount, currency=invoice.currency, sender=invoice.customer_name)
-                        if refund else default_delivery_mail(invoice))
             mail = Mail(db=db, invoice_id=invoice.id, purpose=MAIL_PURPOSE,
-                        subject=content.get('subject') or defaults['subject'],
-                        text_body=content.get('body') or defaults['body'])
+                        subject=view['mail']['subject'], text_body=view['mail']['body'])
             mail.add_address('to', invoice.supplier_email)
             attach_documents(mail, [invoice], additional_file(invoice, value.include_additional_file))
             mail.send()

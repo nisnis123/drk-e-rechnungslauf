@@ -8,6 +8,10 @@ Neben **Buchungsübersicht** wählst du das Geschäftsjahr. Die Suche zeigt nur 
 
 Wenn du ein Budget ausgewählt hast, kannst du über die Jahresauswahl zwischen dem ursprünglichen Budget und seinen Übernahmen wechseln. Das funktioniert auch nach einer Umbenennung. Fehlt eine eindeutige Zuordnung, bleibt die Auswahl leer. Buchungen vergangener Jahre kannst du nur ansehen.
 
+## Rückzahlungen zu Ausgangsrechnungen
+
+Bei einer bereits bezahlten Ausgangsrechnung zeigt die Buchungsübersicht die Teilgutschrift oder das Storno nach bestätigter Zustellung als **Einnahmenminderung** an der Originalrechnung. Erst wenn die Kasse die Rückzahlung bestätigt, sinken die vereinnahmten Beträge in der Budgetübersicht und der Buchungsübersicht um den zurückgezahlten Betrag. Das Ausgabenbudget bleibt unverändert. Erfasse dafür keine zusätzliche Buchung.
+
 ## Lieferantengutschriften im Budgetjournal
 
 Eine eigenständige Gutschrift erfasst du in den **Eingangsrechnungen**.

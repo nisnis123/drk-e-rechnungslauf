@@ -34,6 +34,13 @@ def delivery(invoice):
     return (invoice.dispatch_data or {}).get('self_billing_delivery') or {}
 
 
+def delivery_role(db, invoice, actor, roles, *, direct_only=False):
+    from core.customer_refunds import reference
+    from workflows.action_validaton_utils import ActionValidationUtils
+    return 'treasurer' in roles or bool(reference(invoice) and ActionValidationUtils(
+        db, actor, invoice, None, False).is_responsible_in_budget_org_unit(direct_only=direct_only))
+
+
 def set_delivery(invoice, evidence):
     invoice.dispatch_data = {**(invoice.dispatch_data or {}), 'self_billing_delivery': evidence}
 

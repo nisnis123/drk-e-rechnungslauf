@@ -20,7 +20,10 @@ ACTION_LABELS = {
 
 
 def action_label(step, invoice=None):
+    from core.customer_refunds import delivery_action
     from core.payment_detection import collection_step
+    if action := delivery_action(invoice, step):
+        return action
     if getattr(invoice, 'bank_review', None):
         if step.step_id == 'BUDGET_APPROVAL':
             return 'Rechnung sachlich freigeben'

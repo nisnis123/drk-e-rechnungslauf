@@ -29,6 +29,8 @@ from workflows.action_validaton_utils import ActionValidationUtils
 from workflows.approval_policy import approval_evidence, independent_review_permission, modern
 from core.budget_distribution import scope as invoice_scope
 from core.payment_detection import block_pending, collection_step
+from core.customer_refunds import delivery_action
+from core.self_billing import delivery, delivery_role
 
 PAID = PAID_INVOICE_STATUSES | {InvoiceStatus.ARCHIVED}
 CLOSED = PAID | {InvoiceStatus.REJECTED}
@@ -130,7 +132,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
     invoices = invoices.filter(or_(Invoice.id.in_(candidates),
         invoice_scope(db.query(Budget.id).filter(Budget.org_unit_id.in_(finance_ids)).statement))).options(
         load_only(Invoice.id, Invoice.version, Invoice.return_review, Invoice.bank_review, Invoice.waiver_request, Invoice.invoice_number, Invoice.description, Invoice.amount, Invoice.cash_paid_amount, Invoice.payment_amount,
-                  Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date,
+                  Invoice.currency, Invoice.supplier_name, Invoice.customer_name, Invoice.due_date, Invoice.extraction_source,
                   Invoice.status, Invoice.is_archived, Invoice.is_outgoing, Invoice.is_supplier_credit, Invoice.expense_reduction, Invoice.creator_id, Invoice.dispatch_data,
                   Invoice.budget_id, Invoice.process_version_id, Invoice.process_branch,
                   Invoice.treasury_review_required, Invoice.top_level_approval, Invoice.payment_method, Invoice.direct_debit_blocked_at),
@@ -157,6 +159,9 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             category, next_action, button = 'send', failed_delivery.LABEL, 'Versand prüfen'
         else:
             category, next_action, button = step_display(step, invoice.is_outgoing)
+        sending_refund = delivery_action(invoice, step)
+        if sending_refund:
+            category, next_action, button = 'send', sending_refund, 'Versand prüfen'
         paid = invoice.status in PAID and payment_time is not None
         waiting = invoice.is_outgoing and not issue and not invoice.is_archived and invoice.status not in CLOSED and (
             invoice.status in WAITING or (invoice.id not in pending_mail and any(
@@ -257,8 +262,11 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             if user_id == invoice.creator_id:
                 tasks.append({**row, 'next_action': 'Rückfrage beantworten', 'action_label': 'Antworten'})
             continue
-        if not validator.assignment_permission(direct_responsibility=True, role_ids=role_ids,
-                                               direct_org_ids=direct, staffed=staffed)[0]:
+        if sending_refund:
+            if delivery(invoice) or not delivery_role(db, invoice, user_id, roles, direct_only=True):
+                continue
+        elif not validator.assignment_permission(direct_responsibility=True, role_ids=role_ids,
+                                                 direct_org_ids=direct, staffed=staffed)[0]:
             continue
         version_id = invoice.process_version_id
         if version_id not in verified:
@@ -270,7 +278,7 @@ def build_workspace(db, token, access, *, task_page=1, task_filter='all', info_p
             validate_invoice_flow(invoice, verified[version_id], steps)
         except HTTPException:
             continue
-        if not independent_review_permission(db, invoice, step, user_id, steps=steps)[0]:
+        if not sending_refund and not independent_review_permission(db, invoice, step, user_id, steps=steps)[0]:
             continue
         if step.step_id in {'MARK_AS_PAID', 'PROCESS_CLOSED'}:
             if any(not s.completed for s in steps if s.step_position < step.step_position):

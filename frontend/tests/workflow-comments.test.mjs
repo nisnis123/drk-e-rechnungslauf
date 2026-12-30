@@ -125,6 +125,17 @@ async function renderProcess(actions, props = {}, steps = [step], corrections, {
   }
   return renderToString(app);
 }
+test('a customer refund shows delivery after approval and before payment, including existing approvals', async () => {
+  const steps = [{ ...step, completed:true }, { ...step, step_id:'MARK_AS_PAID', step_position:2, responsible:'Kasse' }];
+  const props = { refund:{ kind:'partial', original_number:'RG-1', original_id:'1' } };
+  const waiting = await renderProcess({ action:false, paid:false }, props, steps);
+  assert.match(waiting, /1 \/ 3.*Rechnung freigeben.*Teilgutschrift versenden.*Aktuell.*Zahlung bestätigen.*Ausstehend/s);
+  assert.doesNotMatch(waiting, /Bezahldatum|Zahlung im Konto prüfen/);
+  const delivered = await renderProcess({ action:true, paid:false }, { ...props, refundDeliveredAt:'2026-10-10' }, steps);
+  assert.match(delivered, /2 \/ 3.*Teilgutschrift versenden.*Erledigt.*Zahlung bestätigen.*Aktuell.*Bezahldatum/s);
+  assert.equal(steps[1].step_position, 2);
+});
+
 function outgoingTimeline(today, { dueDate = '2027-01-02T00:00:00', reminded = false, pause, wait, closed = false, refreshActions, onStatusChanged } = {}) {
   const steps = ['SENT2CUSTOMER', 'REMINDER_1_SENT', 'REMINDER_2_SENT', 'DUNNING', 'PROCESS_CLOSED']
     .map((id, index) => ({...step, step_id:id, step_position:index + 1, responsible:'Kasse',

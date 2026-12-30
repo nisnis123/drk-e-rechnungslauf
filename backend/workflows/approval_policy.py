@@ -146,13 +146,17 @@ def payment_permission(db, invoice, user_id=None, *, before_self_billing_deliver
     payment = next((s for s in steps if s.step_id=='MARK_AS_PAID'), None)
     if not payment or user_id is None:
         return False, 'Die Zahlungsbestätigung benötigt eine identifizierte Person aus der Kasse.'
-    if bank_statement:
+    # Sending an approved correction is not a payment confirmation. The budget
+    # approver may send it, but the normal separation rules still apply to payment.
+    from core.customer_refunds import reference
+    sending_refund = before_self_billing_delivery and reference(invoice)
+    if bank_statement or sending_refund:
         first = evidence_step(db, invoice, 'BUDGET_APPROVAL', steps=steps)
         if not first or first.step_position >= payment.step_position:
             return False, 'Die dokumentierte Budgetfreigabe fehlt.'
         if any(a.approved_by is None or a.approved_at is None for a in invoice.budget_allocations):
             return False, 'Budgetanteile sind noch nicht vollständig freigegeben.'
-        if statement_conflict(invoice, steps, user_id, recorded=bool(invoice.bank_review)):
+        if bank_statement and statement_conflict(invoice, steps, user_id, recorded=bool(invoice.bank_review)):
             return False, 'Kontoauszug muss durch eine andere Person aus der Kasse bestätigt werden.'
         return True, ''
     return independent_review_permission(db, invoice, payment, user_id)

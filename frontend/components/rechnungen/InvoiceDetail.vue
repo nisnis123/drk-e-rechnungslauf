@@ -64,7 +64,8 @@
 
       <section v-if="!budgetBlocked && !isDraft && !awaitingDelivery && nextStep?.responsible && !invoiceClosed(invoice)" class="responsibility-notice" aria-label="Zuständigkeit">
         <p class="eyebrow">Aktuelle Zuständigkeit</p><h2>{{ nextStep.responsible }}</h2>
-        <p>{{ invoice.is_supplier_credit && nextStep.step_id === 'BUDGET_APPROVAL' ? 'Gutschrift und Budgetzuordnung prüfen und freigeben.' : invoice.is_supplier_credit && ['MARK_AS_PAID', 'PAID'].includes(nextStep.step_id) ? 'Zahlungseingang oder Verrechnung prüfen und bestätigen. Keine Überweisung an den Aussteller tätigen.' : invoice.payment_method === 'direct_debit' && ['MARK_AS_PAID', 'PAID'].includes(nextStep.step_id) ? 'Automatischer Einzug – keine Überweisung tätigen. Der tatsächliche Einzug kann nach Kontoprüfung bestätigt werden.' : nextStep.description }}</p>
+        <p v-if="nextStep.step_id === 'REFUND_DELIVERY'">{{ invoice.dispatch_data?.self_billing_delivery?.mail_id ? 'Versandbestätigung steht aus. Bitte den Versandstatus prüfen.' : nextStep.description + '. Erst danach kann die Kasse die Rückzahlung bestätigen.' }}</p>
+        <p v-else>{{ invoice.is_supplier_credit && nextStep.step_id === 'BUDGET_APPROVAL' ? 'Gutschrift und Budgetzuordnung prüfen und freigeben.' : invoice.is_supplier_credit && ['MARK_AS_PAID', 'PAID'].includes(nextStep.step_id) ? 'Zahlungseingang oder Verrechnung prüfen und bestätigen. Keine Überweisung an den Aussteller tätigen.' : invoice.payment_method === 'direct_debit' && ['MARK_AS_PAID', 'PAID'].includes(nextStep.step_id) ? 'Automatischer Einzug – keine Überweisung tätigen. Der tatsächliche Einzug kann nach Kontoprüfung bestätigt werden.' : nextStep.description }}</p>
         <p v-if="assignedBudgets" class="subtle">Budgetzuordnung: {{ assignedBudgets }}</p>
       </section>
       <div class="detail-columns">
@@ -78,11 +79,16 @@
             :expense-reduction="invoice.expense_reduction" :budget-label="assignedBudgets || undefined" :draft="isDraft"
             :awaiting-delivery="awaitingDelivery" :customer-name="invoice.customer_name" :currency="invoice.currency || 'EUR'"
             :outgoing="outgoing" :closed="invoiceClosed(invoice)" :payment-method="invoice.payment_method" :budget-control="budgetControl" :budget-control-error="budgetControlError"
-            @create-rule="ruleDialog?.start()" @corrections-loaded="outgoingCorrections = $event" @status-changed="load" />
+            :refund="invoice.refund_reference" :refund-delivered-at="invoice.dispatch_data?.self_billing_delivery?.at"
+            @create-rule="ruleDialog?.start()" @corrections-loaded="outgoingCorrections = $event" @status-changed="load">
+            <template #refund-delivery>
+              <RechnungenSelfBillingDelivery embedded :invoice-id="invoice.id" :version="invoice.version" :invoice-number="invoice.invoice_number" :pdf-name="invoice.file_name" :xml-name="invoice.xml_name" @changed="load" />
+            </template>
+          </WorkflowStatus>
         </section>
         <p v-if="invoice.treasury_review_required && !invoiceClosed(invoice)" class="notice treasury-review-notice">Die Budgetprüfung wurde durch den einzigen Kassier bestätigt. Eine andere Leitungsperson muss zusätzlich freigeben, bevor der Kassier die Zahlung selbst bestätigen kann.</p>
         <div class="detail-column document-column">
-          <RechnungenSelfBillingDelivery v-if="invoice.is_self_billed || invoice.refund_reference" :key="invoice.id + ':' + invoice.version" :invoice-id="invoice.id" :version="invoice.version" :invoice-number="invoice.invoice_number" :pdf-name="invoice.file_name" :xml-name="invoice.xml_name" @changed="load" />
+          <RechnungenSelfBillingDelivery v-if="invoice.is_self_billed" :key="invoice.id + ':' + invoice.version" :invoice-id="invoice.id" :version="invoice.version" :invoice-number="invoice.invoice_number" :pdf-name="invoice.file_name" :xml-name="invoice.xml_name" @changed="load" />
           <template v-for="section in detailSections" :key="section">
             <section v-if="section === 'details' && sourceMetadata" class="detail-card" aria-label="Rechnungsvorschau">
               <h2>Angaben und Positionen aus dem Original</h2>
@@ -233,6 +239,7 @@ import { useWorkflowService, type WorkflowStep } from '~/services/workflowServic
 import { creditStatus, invoiceMoney, invoiceDate, invoiceClosed, invoiceQuantity } from '~/utils/invoiceDisplay';
 import { statusDisplayMap, getStatusClass } from './types';
 import WorkflowStatus from './WorkflowStatus.vue';
+import { projectBudgetWorkflow, projectRefundDelivery } from '~/utils/budgetWorkflow';
 import InvoiceHistory from './InvoiceHistory.vue';
 import UploadedPDFViewer from './UploadedPDFViewer.vue';
 import InvoiceDocumentPreview from './InvoiceDocumentPreview.vue';
@@ -380,7 +387,8 @@ async function load() {
     }
     if (stepsResult.status === 'fulfilled') {
       started.value = stepsResult.value.some(step => step.completed);
-      nextStep.value = [...stepsResult.value].sort((a, b) => (a.execution_order ?? a.step_position) - (b.execution_order ?? b.step_position)).find(step => !step.completed) || null;
+      nextStep.value = projectRefundDelivery(projectBudgetWorkflow(stepsResult.value), result.refund_reference,
+        result.dispatch_data?.self_billing_delivery?.at).find(step => !step.completed) || null;
     }
     else workflowError.value = 'Die Freigabeschritte konnten nicht geladen werden. Bearbeitung vorerst gesperrt.';
   } catch (caught: unknown) {

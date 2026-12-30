@@ -188,6 +188,12 @@ def open_tasks(db):
         if board_task(db, invoice, step):
             step = Workflows(step_id='BUDGET_LIMIT_APPROVAL', step_position=0,
                              action='Einzelausgabe genehmigen', description=f'Budget gesperrt · Freigabe durch {board_name(db, invoice.budget)}')
+        from core.customer_refunds import delivery_action
+        from core.self_billing import delivery
+        if action := delivery_action(invoice, step):
+            if delivery(invoice):
+                continue
+            step = Workflows(step_id='REFUND_DELIVERY', step_position=0, action=action, description=action)
         if block_pending(invoice):
             # An operational follow-up to rejection, outside the signed approval
             # process. This virtual task is never persisted as an approval step.
@@ -252,6 +258,12 @@ def open_tasks(db):
 
 
 def task_recipients(db, task, people):
+    if task.step.step_id == 'REFUND_DELIVERY':
+        from core.self_billing import delivery_role
+        from workflows.approval_policy import payment_permission
+        return [person for person in people if person.can_read(task.invoice)
+                and delivery_role(db, task.invoice, person.user_id, person.roles, direct_only=True)
+                and payment_permission(db, task.invoice, person.user_id, before_self_billing_delivery=True)[0]]
     if task.step.step_id == 'WAIVER_APPROVAL':
         from core.receipt_waiver import reviewers
         allowed = reviewers(db, task.invoice)

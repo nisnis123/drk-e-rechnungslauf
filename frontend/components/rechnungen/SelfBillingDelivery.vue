@@ -2,9 +2,10 @@
 import { invoiceDate } from '~/utils/invoiceDisplay';
 import { documentError } from '~/services/outgoingDocument';
 
-const props = defineProps<{ invoiceId: string; version: number; invoiceNumber: string; pdfName?: string; xmlName?: string }>();
+const props = defineProps<{ invoiceId: string; version: number; invoiceNumber: string; pdfName?: string; xmlName?: string; embedded?: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 type Delivery = {
+  version: number; mail?: { subject: string; body: string } | null;
   agreement_date: string | null; agreement_reference: string | null; can_deliver: boolean; can_email: boolean;
   reason: string; recipient: string | null; delivery_at: string | null;
   method: 'manual' | 'email' | null; evidence: string | null; mail_state: string | null;
@@ -21,11 +22,18 @@ const preview = ref<'read' | 'send'>();
 const documentLabel = computed(() => delivery.value?.document_label || 'Gutschrift');
 const fileBase = computed(() => `/api/v1/invoices/${props.invoiceId}`);
 
+let poll: ReturnType<typeof setTimeout> | undefined;
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; clearTimeout(poll); });
+
 async function load() {
+  clearTimeout(poll);
   busy.value = true; error.value = '';
   try {
     const updated = await api.get<Delivery>(endpoint.value);
-    if (delivery.value?.mail_state && updated.delivery_at) emit('changed');
+    if (disposed) return;
+    if (updated.version !== props.version) { emit('changed'); return; }
+    if (['queued', 'sending'].includes(updated.mail_state || '')) poll = setTimeout(load, 6000);
     delivery.value = updated;
   } catch (issue) { error.value = documentError(issue); }
   finally { busy.value = false; }
@@ -47,8 +55,8 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="surface-card delivery" aria-labelledby="self-billing-delivery">
-    <h2 id="self-billing-delivery">Zustellung</h2>
+  <section class="delivery" :class="{ 'surface-card': !embedded, embedded }" aria-label="Zustellung">
+    <h2 v-if="!embedded">Zustellung</h2>
     <p v-if="error && !preview" class="error-box" role="alert">{{ error }}</p>
     <button v-if="pdfName" class="secondary-button" type="button" @click="preview = 'read'">PDF ansehen</button>
     <button v-if="!delivery && error" class="secondary-button" :disabled="busy" @click="load">Erneut laden</button>
@@ -65,8 +73,10 @@ onMounted(load);
         <button class="secondary-button" :disabled="busy" @click="load">Versandstatus aktualisieren</button>
       </template>
       <template v-else-if="delivery.can_deliver">
-        <p>Nach der Zustellung kann die Kasse die Auszahlung erfassen.</p>
-        <button v-if="delivery.can_email" type="button" class="secondary-button" :disabled="busy" @click="preview = 'send'">Beleg prüfen und versenden</button>
+        <p v-if="delivery.can_email">Empfänger · {{ delivery.recipient }}</p>
+        <p v-else class="notice">{{ delivery.recipient ? 'Für den E-Mail-Versand fehlt ein aktives Postfach.' : 'Für den E-Mail-Versand fehlt eine Empfängeradresse.' }} Bitte den Beleg extern zustellen und die Zustellung dokumentieren.</p>
+        <button v-if="delivery.can_email" type="button" class="primary-button" :disabled="busy" @click="preview = 'send'"><AppIcon name="send" /> Beleg prüfen und versenden</button>
+        <p class="subtle">Erst nach bestätigter Zustellung kann die Kasse die Auszahlung erfassen.</p>
         <details>
           <summary>Externe Zustellung dokumentieren</summary>
           <form @submit.prevent="confirm('manual')">
@@ -75,7 +85,7 @@ onMounted(load);
           </form>
         </details>
       </template>
-      <p v-else class="subtle">{{ delivery.reason || 'Die Zustellung wird von der Kasse dokumentiert.' }}</p>
+      <p v-else class="subtle">{{ delivery.reason || (embedded ? 'Nach der Freigabe versendet die Kasse oder die Budgetverantwortung den Beleg.' : 'Die Zustellung wird von der Kasse dokumentiert.') }}</p>
     </template>
   </section>
   <RechnungenInvoicePreviewDialog
@@ -84,7 +94,12 @@ onMounted(load);
     :busy="busy" close-label="Schließen" @close="preview = undefined">
     <template v-if="preview === 'send' && delivery">
       <p>Versand an {{ delivery.recipient }}</p>
-      <RechnungenMailAttachments v-model="delivery.attachment_options.include_additional_file"
+      <template v-if="delivery.mail">
+        <strong>{{ delivery.mail.subject }}</strong>
+        <p class="multiline">{{ delivery.mail.body }}</p>
+      </template>
+      <RechnungenMailAttachments
+        v-model="delivery.attachment_options.include_additional_file"
         :options="delivery.attachment_options" :disabled="busy" />
     </template>
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
@@ -95,5 +110,5 @@ onMounted(load);
 </template>
 
 <style scoped>
-.delivery{display:grid;gap:12px;padding:20px;overflow-wrap:anywhere}.delivery h2{font-size:17px;margin:0}.delivery p{margin:0}.delivery button{justify-self:start}.delivery details>summary{cursor:pointer;font-weight:600}.delivery form{display:grid;gap:8px;margin-top:8px}.delivery .form-field{margin:0}.mail-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mail-confirm p{flex-basis:100%}
+.delivery{display:grid;gap:12px;padding:20px;overflow-wrap:anywhere}.delivery.embedded{padding:8px 0;gap:8px;font-size:14px;min-width:0}.multiline{white-space:pre-wrap;overflow-wrap:anywhere}.delivery button{max-width:100%;white-space:normal}.delivery h2{font-size:17px;margin:0}.delivery p{margin:0}.delivery button{justify-self:start}.delivery details>summary{cursor:pointer;font-weight:600}.delivery form{display:grid;gap:8px;margin-top:8px}.delivery .form-field{margin:0}.mail-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mail-confirm p{flex-basis:100%}
 </style>

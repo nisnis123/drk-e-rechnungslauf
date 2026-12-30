@@ -42,14 +42,14 @@ class OutgoingCancellationTests(unittest.TestCase):
     execute = test_workflow_policy_v2.WorkflowPolicyV2Tests.execute
     actions = test_workflow_policy_v2.WorkflowPolicyV2Tests.actions
 
-    def outgoing(self, *, sent=True, **changes):
+    def outgoing(self, *, sent=True, format_='xrechnung', **changes):
         doc = InvoiceDocument(**invoice_data(kunde_email='recipient@example.org', **changes))
         id = self.make_invoice(amount=str(doc.gross), outgoing=True)
         with database.SessionLocal() as db:
             invoice = db.get(Invoice, id)
             doc = doc.model_copy(update={'rechnungsnummer':invoice.invoice_number})
-            result = mock_generated(doc, 'xrechnung')
-            fields = document_fields(doc, 'xrechnung', DokumentPruefbericht.model_validate(result['pruefbericht']))
+            result = mock_generated(doc, format_)
+            fields = document_fields(doc, format_, DokumentPruefbericht.model_validate(result['pruefbericht']))
             fields['document_data']['_artifacts'] = {k:result[k] for k in ['pdf_sha256', 'xml_sha256']}
             for key, value in fields.items():
                 setattr(invoice, key, value)

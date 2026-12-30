@@ -101,7 +101,7 @@ export interface Invoice {
   applied_goodwill?: number | null;
   cash_paid_amount?: number | null;
   refund_reference?: { original_id: string; original_number: string; kind: 'partial' | 'storno' } | null;
-  dispatch_data?: { payment_days: number; date_mode: string; manual_date?: string | null; finalized_on?: string; deliveries?: Record<string, { method: string; at: string; note?: string }> } | null;
+  dispatch_data?: { payment_days: number; date_mode: string; manual_date?: string | null; finalized_on?: string; deliveries?: Record<string, { method: string; at: string; note?: string }>; self_billing_delivery?: { mail_id?: string; at?: string } } | null;
   budget_distribution?: DistributionLine[] | null;
   budget_approvals?: BudgetApproval[];
   responsibility?: { view: 'direct' | 'leadership' | 'other'; unit_name: string; unit_id: number | null };
