@@ -1,4 +1,5 @@
 """Create and settle invoice corrections through the existing access and delivery paths."""
+import base64
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -15,7 +16,7 @@ from api.e_invoices_outgoing import checked_document
 from api.invoices import validate_invoice_access
 from api.letterhead import active_letterhead
 from core.access import FINANCE_ROLES, roles_for
-from core import receipt_waiver
+from core import customer_refunds, receipt_waiver
 from core.return_decisions import Decision, decide
 from core.payment_returns import FollowUp, TASKS, permitted_tasks, pending_fee, payments as returnable_payments
 from core.org_memberships import assignments_for
@@ -31,6 +32,7 @@ from core.invoice_balance import (PAID, apply_incoming_settlement, balance, canc
 from core.invoice_document import InvoiceDocument, Precise, Quantity
 from core.invoice_ids import InvoiceId
 from core.invoice_integrity import check_revision
+from core.invoice_preview_cache import invoice_previews, preview_key
 from core.mailbox_state import transport
 from core.mailbox_cases import normalized
 from core.outgoing import reserve_number
@@ -45,6 +47,7 @@ from models.invoice_correction import InvoiceSettlement, OutgoingCredit
 from models.outgoing_cancellation import OutgoingCancellation
 from models.user import User
 from schema.money import Money
+from schema.e_invoice import DokumentPruefbericht
 from schema.workflows import MailContent
 from core.invoice_attachments import additional_file, attachment_options, attach_documents
 
@@ -109,6 +112,19 @@ class CreditDispatch(Revision):
     _iban = field_validator('refund_iban', mode='before')(optional_iban)
 
 
+class RefundRevision(CreditDraft):
+    expected_refund_version: int = Field(ge=1)
+    kind: Literal['partial'] = 'partial'
+
+
+class SaveRefundRevision(RefundRevision):
+    pdf_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    xml_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    mail: MailContent
+    refund_iban: str | None = None
+    _iban = field_validator('refund_iban', mode='before')(optional_iban)
+
+
 class Settlement(Revision):
     kind: Literal['payment', 'refund', 'offset', 'remainder']
     close_with: Literal['discount', 'goodwill', 'request_waiver'] | None = None
@@ -121,17 +137,19 @@ class Settlement(Revision):
     offset_invoice_version: int | None = Field(None, ge=1)
 
 
-def editable_credit_context(db, request, invoice_id, version):
+def editable_credit_context(db, request, invoice_id, version, *, revising=False):
     config, claims, actor = locked_financial_context(db, request, 'invoice.read')
     invoice = validate_invoice_access(db, invoice_id, actor, bool(roles_for(claims) & FINANCE_ROLES), for_update=True)
     if (invoice.return_review or {}).get('pending') and invoice.is_outgoing:
         raise HTTPException(409, 'Bitte zuerst über die Rückbuchung entscheiden.')
-    if invoice.status in PAID and 'treasurer' not in roles_for(claims):
+    if (revising or invoice.status in PAID) and 'treasurer' not in roles_for(claims):
         raise HTTPException(403, 'Nach Zahlungseingang kann nur die Kasse die Rechnung korrigieren.')
+    if revising and invoice.status not in PAID:
+        raise HTTPException(409, 'Die Originalrechnung ist nicht mehr vollständig bezahlt.')
     check_revision(invoice, str(version))
     if not available(db, invoice, actor, treasurer='treasurer' in roles_for(claims)):
         raise HTTPException(409, 'Eine Teilgutschrift erfordert eine geprüfte und bereits versendete Originalrechnung und die Berechtigung zur Bearbeitung.')
-    if refund_review_pending(db, invoice) or balance(db, invoice).cancelled:
+    if (not revising and refund_review_pending(db, invoice)) or balance(db, invoice).cancelled:
         raise HTTPException(409, 'Für diese Rechnung läuft bereits ein Korrekturvorgang oder sie wurde vollständig storniert.')
     return config, invoice, actor
 
@@ -183,6 +201,41 @@ def add_timeline_actors(db, invoice, timeline, waiver_request, actor, treasury):
         row['actor_name'] = names.get(actor_id, f'Historisches Benutzerkonto #{actor_id}' if actor_id else 'System')
 
 
+def credit_options(db, invoice):
+    positions = []
+    history = issued_rows(db, invoice)
+    original = original_document(invoice)
+    intro = default_intro(original)
+    for line in original.posten:
+        quantity, net = available_position(line, history)
+        if quantity > 0 and net > 0:
+            positions.append(dict(position=line.positionsnummer, description=line.beschreibung, quantity=str(quantity),
+                                  net=str(net), unit_net=str(line.net / line.menge), tax=str(line.umsatzsteuersatz),
+                                  tax_category=line.steuerkategorie, unit=line.einheit))
+    return positions, intro
+
+
+def refund_editor(db, refund):
+    if not customer_refunds.editable(refund):
+        return None
+    info = customer_refunds.reference(refund)
+    original = db.get(Invoice, info['original_id'])
+    if not original or original.status not in PAID or not available(db, original, None, treasurer=True):
+        return None
+    credit = outgoing_credits(db, original).filter_by(id=info['credit_id'], refund_invoice_id=refund.id,
+                                                     kind='partial', state='review').first()
+    if not credit:
+        return None
+    draft = CreditDraft.model_validate(credit.inputs['request'])
+    defaults = customer_refunds.default_refund_mail(original, credit, refund.amount)
+    mail = info.get('mail') or defaults
+    return dict(original_version=original.version, reservation=credit.number_key, balance=balance(db, original).payload(),
+                positions=credit_options(db, original)[0], selected=draft.selections(), reason=draft.reason,
+                intro=credit.document_data.get('einleitung'), refund_iban=refund.iban,
+                include_additional_file=additional_file(refund),
+                mail=mail if any(mail.get(k) != v for k, v in defaults.items()) else None)
+
+
 @router.get('/invoice/{invoice_id}')
 def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: Session = Depends(get_db),
                         claims=Depends(valid_access_token)):
@@ -191,20 +244,9 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
     paid = invoice.is_outgoing and invoice.status in PAID
     may_create = (invoice.is_outgoing and not value.correction_pending and not value.cancelled
         and not refund_review_pending(db, invoice) and available(db, invoice, actor, treasurer='treasurer' in roles_for(claims)))
-    positions = []
-    intro = None
     if invoice.is_outgoing and (invoice.return_review or {}).get('pending'):
         may_create = False
-    if may_create:
-        history = issued_rows(db, invoice)
-        original = original_document(invoice)
-        intro = default_intro(original)
-        for line in original.posten:
-            quantity, net = available_position(line, history)
-            if quantity > 0 and net > 0:
-                positions.append(dict(position=line.positionsnummer, description=line.beschreibung, quantity=str(quantity),
-                                      net=str(net), unit_net=str(line.net / line.menge), tax=str(line.umsatzsteuersatz),
-                                      tax_category=line.steuerkategorie, unit=line.einheit))
+    positions, intro = credit_options(db, invoice) if may_create else ([], None)
     treasury = 'treasurer' in roles_for(claims)
     may_pay = (treasury and not value.correction_pending and value.outstanding > 0
                and for_receiving_payment(db, invoice, actor)[0])
@@ -274,7 +316,8 @@ def invoice_corrections(invoice: Invoice = Depends(get_accessible_invoice), db: 
             follow_up.update(fee=str(pending_fee(db, invoice)),
                 can_replace=bool(invoice.document_data and not (value.paid or value.credit or value.settled
                                  or value.offset_in or value.reduction)))
-    return dict(return_payments=returnable_payments(db, invoice, value) if treasury and value.paid else [],
+    return dict(refund_edit=refund_editor(db, invoice) if treasury and not invoice.is_outgoing else None,
+                return_payments=returnable_payments(db, invoice, value) if treasury and value.paid else [],
                 return_review=follow_up, bank_review=review, balance=value.payload(), can_create_credit=bool(positions), positions=positions, intro=intro,
                 can_create_full_refund=paid and may_create and not any(item.state in {'queued', 'issued'} for item in credit_rows),
                 needs_refund_approval=bool(paid), manual_refundable=str(manual_refundable(db, invoice, value)),
@@ -335,6 +378,68 @@ def correction_document(db, invoice, number, issue_date, command):
         'budget_shares': {str(key): str(amount) for key, amount in shares.items()}}
 
 
+def revision_context(db, request, invoice_id, refund_id, command):
+    _, original, actor = editable_credit_context(db, request, invoice_id, command.expected_invoice_version, revising=True)
+    refund = validate_invoice_access(db, refund_id, actor, True, for_update=True)
+    check_revision(refund, str(command.expected_refund_version))
+    if not customer_refunds.editable(refund) or balance(db, original).correction_pending:
+        raise HTTPException(409, 'Die Teilgutschrift kann nur vor der ersten Freigabe überarbeitet werden.')
+    info = customer_refunds.reference(refund)
+    credit = outgoing_credits(db, original).filter_by(id=info['credit_id'], refund_invoice_id=refund.id,
+        kind='partial', state='review', number_key=str(command.reservation)).first()
+    if not credit or info['original_id'] != original.id:
+        raise HTTPException(409, 'Die Teilgutschrift gehört nicht zu dieser Rechnung.')
+    require_intact(credit, label='Teilgutschrift')
+    require_intact(refund, label='Teilgutschrift')
+    document, position = build_credit(db, original, credit.invoice_number, refund.invoice_date.date(), command)
+    return original, refund, credit, actor, document, position, active_letterhead(db)
+
+
+def prepare_revision(db, request, invoice_id, refund_id, command):
+    original, _, credit, _, document, _, header = revision_context(db, request, invoice_id, refund_id, command)
+    # Preview the new amounts and mail without replacing either stored document.
+    preview = OutgoingCredit(id=credit.id, invoice_number=credit.invoice_number, kind=credit.kind,
+        amount=document.gross, document_data=document.model_dump(mode='json'), document_format=credit.document_format,
+        file_name=credit.file_name, xml_name=credit.xml_name, state='draft')
+    payload = draft_payload(db, original, preview)
+    db.commit()
+    return document, header, payload
+
+
+@router.post('/invoice/{invoice_id}/refund/{refund_id}/preview')
+async def revision_preview(invoice_id: InvoiceId, refund_id: InvoiceId, command: RefundRevision, request: Request,
+                           db: Session = Depends(get_db)):
+    doc, header, payload = await run_in_threadpool(prepare_revision, db, request, invoice_id, refund_id, command)
+    result, _, _, report = await checked_document(doc, payload['format'], header, reuse_preview=True)
+    invoice_previews.put(preview_key(doc, payload['format'], header), result)
+    return payload | dict(validation_report=report, **{key: result[key] for key in
+        ('pdf_base64', 'xml_base64', 'pdf_sha256', 'xml_sha256')})
+
+
+@router.put('/invoice/{invoice_id}/refund/{refund_id}')
+def revise_refund(invoice_id: InvoiceId, refund_id: InvoiceId, command: SaveRefundRevision, request: Request,
+                  db: Session = Depends(get_db)):
+    original, refund, credit, actor, doc, position, header = revision_context(db, request, invoice_id, refund_id, command)
+    result = invoice_previews.get(preview_key(doc, credit.document_format, header))
+    if not result or (command.pdf_sha256, command.xml_sha256) != (result['pdf_sha256'], result['xml_sha256']):
+        raise HTTPException(409, 'Die Belegvorschau wurde geändert oder ist abgelaufen. Bitte erneut prüfen.')
+    report = DokumentPruefbericht.model_validate(result['pruefbericht'])
+    credit.original_version = original.version
+    credit.inputs = position | {'request': command.model_dump(mode='json', include=set(CreditDraft.model_fields))}
+    credit.amount = doc.gross
+    credit.document_data, credit.validation_report = credit_fields(doc, credit.document_format, report, result)
+    credit.file_blob, credit.xml_blob = base64.b64decode(result['pdf_base64']), base64.b64decode(result['xml_base64'])
+    customer_refunds.submit(db, original, credit, doc, actor, command, refund=refund)
+    db.commit()
+    return credit_payload(credit)
+
+
+def credit_fields(doc, format_, report, result):
+    fields = document_fields(doc, format_, report)
+    fields['document_data']['_artifacts'] = {key: result[key] for key in ('pdf_sha256', 'xml_sha256')}
+    return fields['document_data'], fields['validation_report']
+
+
 def save_credit(db, request, invoice_id, command, doc, position, format_, generated):
     _, invoice, actor = editable_credit_context(db, request, invoice_id, command.expected_invoice_version)
     if balance(db, invoice).correction_pending:
@@ -350,15 +455,14 @@ def save_credit(db, request, invoice_id, command, doc, position, format_, genera
     if not reservation or reservation.invoice_id or reservation.actor_id != actor:
         raise HTTPException(409, 'Die Nummernreservierung ist nicht mehr verfügbar.')
     result, xml, pdf, report = generated
-    fields = document_fields(doc, format_, report)
-    fields['document_data']['_artifacts'] = {key: result[key] for key in ('pdf_sha256', 'xml_sha256')}
+    data, validation = credit_fields(doc, format_, report, result)
     suffix = safe_number(doc.rechnungsnummer)
     from core.customer_refunds import label
     name = label(command.kind)
     credit = OutgoingCredit(invoice_id=invoice.id, original_version=invoice.version, number_key=key, created_by=actor,
         invoice_number=doc.rechnungsnummer, amount=abs(doc.gross), kind=command.kind,
         inputs=position | {'request': command.model_dump(mode='json')}, document_format=format_,
-        document_data=fields['document_data'], validation_report=fields['validation_report'], file_blob=pdf, xml_blob=xml,
+        document_data=data, validation_report=validation, file_blob=pdf, xml_blob=xml,
         file_name=f'{name}_{suffix}.pdf', xml_name=f'{name}_{suffix}.xml', created_at=utcnow())
     db.add(credit)
     db.flush()

@@ -57,6 +57,7 @@ export const auditLabels: Record<string, string> = {
   'invoice.supplier_credit': 'Eingehende Teilgutschrift zugeordnet',
   'invoice.customer_credit': 'Ausgehender Korrekturbeleg zugestellt',
   'invoice.customer_refund_submitted': 'Korrektur zur Rückzahlung eingereicht',
+  'invoice.customer_refund_revised': 'Teilgutschrift überarbeitet',
   'invoice.customer_refund_queued': 'Korrekturbeleg zum Versand vorgemerkt',
   'invoice.customer_refund_delivered': 'Zustellung des Korrekturbelegs bestätigt',
   'invoice.credit_queued': 'Teilgutschrift zum Versand vorgemerkt',

@@ -2,7 +2,7 @@
   <Teleport to="body">
     <dialog ref="dialog" class="credit-dialog" aria-labelledby="credit-dialog-title" @cancel.prevent="!busy && emit('close')">
       <header class="heading">
-        <div><p class="step">{{ step === 1 ? (full ? 'Grund · 1 von 2' : 'Positionen · 1 von 2') : (requiresApproval ? 'Einreichung · 2 von 2' : 'Texte und Versand · 2 von 2') }}</p><h2 id="credit-dialog-title">{{ documentLabel }} erstellen</h2><p class="subtle">Zur Rechnung {{ invoiceNumber }}</p></div>
+        <div><p class="step">{{ step === 1 ? (full ? 'Grund · 1 von 2' : 'Positionen · 1 von 2') : (requiresApproval ? 'Einreichung · 2 von 2' : 'Texte und Versand · 2 von 2') }}</p><h2 id="credit-dialog-title">{{ documentLabel }} {{ edit ? 'überarbeiten' : 'erstellen' }}</h2><p class="subtle">Zur Rechnung {{ invoiceNumber }}</p></div>
         <button type="button" class="secondary-button" aria-label="Schließen" :disabled="busy" @click="emit('close')"><AppIcon name="close" /></button>
       </header>
       <form @submit.prevent="step === 1 ? advance() : openPreview(true)">
@@ -33,16 +33,18 @@
           <button v-else type="button" class="secondary-button preview-action" :disabled="(!full && !intro.trim()) || busy" @click="prepare(true)">{{ busy ? 'PDF wird geprüft …' : full ? 'Stornorechnung prüfen' : 'PDF mit aktuellem Text prüfen' }}</button>
           <EInvoiceValidationReport v-if="draft && !stale" :report="draft.validation_report" context="outgoing" compact />
           <template v-if="requiresApproval">
-            <p class="subtle">Vor der Zustellung und Auszahlung erfolgt die Freigabe in einem eigenen Vorgang.</p>
+            <p class="subtle">Nach der Freigabe versendet die Kasse oder die Budgetverantwortung den Beleg. Anschließend bestätigt die Kasse die Rückzahlung.</p>
             <label class="form-field">IBAN für die Rückzahlung<input v-model.trim="refundIban" maxlength="42" autocomplete="off"></label>
           </template>
           <label v-else class="form-field">Versandweg<select v-model="method">
             <option value="email" :disabled="!draft?.email_available">Rechnungspostfach</option>
             <option value="manual">Bereits anderweitig zugestellt</option>
           </select></label>
-          <template v-if="(requiresApproval || method === 'email') && draft?.email_available">
+          <template v-if="draft && ((requiresApproval || method === 'email') && draft.email_available || edit?.mail)">
+            <p v-if="edit?.mail" class="notice">Bitte den Betrag in der individuellen Nachricht mit der neuen Vorschau abgleichen.</p>
             <p class="subtle">Empfänger {{ draft.recipient }}</p>
-            <RechnungenMailAttachments v-model="draft.attachment_options.include_additional_file"
+            <RechnungenMailAttachments
+              v-model="draft.attachment_options.include_additional_file"
               :options="draft.attachment_options" :disabled="busy" />
             <label class="form-field">Betreff<input v-model.trim="subject" required maxlength="200"></label>
             <label class="form-field">Nachricht<textarea v-model.trim="body" required maxlength="10000" rows="6" /></label>
@@ -69,7 +71,7 @@
     </dialog>
   </Teleport>
   <RechnungenInvoicePreviewDialog
-    v-if="previewOpen && draft && !stale" :title="`Geprüfte ${documentLabel} ${draft.number}`" :pdf-url="documentUrl('pdf')"
+    v-if="previewOpen && draft && !stale" :title="`Geprüfte ${documentLabel} ${draft.number}`" :pdf="previewPdf" :pdf-url="documentUrl('pdf')"
     :pdf-name="draft.file_name" :xml-url="documentUrl('xml')" :xml-name="draft.xml_name" :busy="busy" @close="previewOpen = false">
     <template #subtitle><p class="subtle">Zur Rechnung {{ invoiceNumber }} · {{ money(draft.amount) }}</p></template>
     <EInvoiceValidationReport :report="draft.validation_report" context="outgoing" compact />
@@ -81,27 +83,41 @@
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
     <template v-if="confirmDispatch" #actions="{ loading: pdfLoading }">
       <button type="button" class="primary-button" :disabled="busy || pdfLoading" @click="dispatch">
-        {{ busy ? 'Wird verarbeitet …' : requiresApproval ? 'Zur Freigabe einreichen' : method === 'manual' ? 'Zustellung dokumentieren' : 'Teilgutschrift versenden' }}
+        {{ busy ? 'Wird verarbeitet …' : edit ? 'Änderungen zur Freigabe speichern' : requiresApproval ? 'Zur Freigabe einreichen' : method === 'manual' ? 'Zustellung dokumentieren' : 'Teilgutschrift versenden' }}
       </button>
     </template>
   </RechnungenInvoicePreviewDialog>
 </template>
 
 <script setup lang="ts">
-import type { CreditDraft, CreditPosition, InvoiceBalance } from '~/types/invoiceCorrection';
+import type { CreditDraft, CreditPosition, InvoiceBalance, RefundEdit } from '~/types/invoiceCorrection';
 import { invoiceMoney, invoiceQuantity, invoiceUnit } from '~/utils/invoiceDisplay';
-import { documentError } from '~/services/outgoingDocument';
+import { documentBlob, documentError } from '~/services/outgoingDocument';
 
-const props = defineProps<{ invoiceId: string; invoiceNumber: string; version: number; currency: string; positions: CreditPosition[]; balance: InvoiceBalance; defaultIntro: string; full?: boolean; requiresApproval?: boolean }>();
+const props = defineProps<{ invoiceId: string; invoiceNumber: string; version: number; currency: string; positions: CreditPosition[]; balance: InvoiceBalance; defaultIntro: string; full?: boolean; requiresApproval?: boolean; refundId?: string; edit?: RefundEdit }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 const dialog = ref<HTMLDialogElement>();
 const step = ref<1 | 2>(1);
-const selection = ref(props.positions.map(line => ({ checked: false, quantity: line.quantity, discount: '' })));
-const priceMode = ref(false), reason = ref(''), intro = ref(props.defaultIntro);
-const subject = ref(''), body = ref(''), evidence = ref(''), refundIban = ref('');
+const selection = ref(props.positions.map(line => {
+  const prior = props.edit?.selected.find(item => line.position === item.position);
+  return { checked: !!prior, quantity: prior?.quantity ?? line.quantity, discount: prior?.unit_discount ?? '' };
+}));
+const priceMode = ref(!!props.edit?.selected.some(item => item.unit_discount));
+const reason = ref(props.edit?.reason ?? ''), intro = ref(props.defaultIntro);
+const subject = ref(props.edit?.mail?.subject ?? ''), body = ref(props.edit?.mail?.body ?? '');
+const evidence = ref(''), refundIban = ref(props.edit?.refund_iban ?? '');
 const documentLabel = computed(() => props.full ? 'Stornorechnung' : 'Teilgutschrift');
 const busy = ref(false), error = ref(''), method = ref<'email' | 'manual'>('email');
-const draft = ref<CreditDraft>();
+type RevisionPreview = { pdf_sha256: string; xml_sha256: string; pdf_base64: string; xml_base64: string };
+const draft = ref<CreditDraft & Partial<RevisionPreview>>();
+const previewPdf = shallowRef<Blob>();
+const urls = ref({ pdf: '', xml: '' });
+function clearPreview() {
+  for (const url of Object.values(urls.value)) if (url) URL.revokeObjectURL(url);
+  urls.value = { pdf: '', xml: '' };
+  previewPdf.value = undefined;
+}
+onBeforeUnmount(clearPreview);
 const previewOpen = ref(false), confirmDispatch = ref(false);
 let reservation: string | undefined;
 const preparedIntro = ref('');
@@ -135,7 +151,7 @@ const canAdvance = computed(() => estimate.value !== null && reason.value.length
 const projectedCredit = computed(() => draft.value ? Number(draft.value.amount) : estimate.value);
 const due = computed(() => draft.value ? (props.requiresApproval ? -Number(draft.value.approval_amount || 0) : Number(draft.value.residual)) : estimate.value === null ? null :
   Number(props.balance.outstanding) - Number(props.balance.refundable) - estimate.value);
-function documentUrl(kind: 'pdf' | 'xml') { return `${base}/credit/${draft.value?.id}/${kind}`; }
+function documentUrl(kind: 'pdf' | 'xml') { return urls.value[kind] || `${base}/credit/${draft.value?.id}/${kind}`; }
 onMounted(() => dialog.value?.showModal());
 onBeforeUnmount(() => dialog.value?.close());
 function back() { step.value = 1; draft.value = undefined; reservation = undefined; error.value = ''; }
@@ -144,21 +160,37 @@ async function advance() {
   step.value = 2;
   await prepare();
 }
+const revisionUrl = `${base}/refund/${props.refundId}`;
+function draftCommand() {
+  return {
+    expected_invoice_version: props.edit?.original_version ?? props.version,
+    reservation: props.edit?.reservation ?? reservation, reason: reason.value,
+    ...(props.edit ? { expected_refund_version: props.version } : {}),
+    ...(props.full ? { kind: 'storno' } : { intro: preparedIntro.value,
+      positions: selected.value.map(({ line, quantity, discount }) => ({ position: line.position, quantity,
+        ...(priceMode.value ? { unit_discount: discount } : {}) })) }),
+  };
+}
 async function prepare(showPreview = false) {
   if (!canAdvance.value || (!props.full && !intro.value.trim()) || busy.value) return;
   error.value = ''; busy.value = true;
   const previous = draft.value;
-  const emailChanged = previous && (subject.value !== previous.mail.subject || body.value !== previous.mail.body);
+  const emailChanged = previous ? subject.value !== previous.mail.subject || body.value !== previous.mail.body : !!props.edit?.mail;
   try {
     if (preparedIntro.value !== intro.value.trim()) reservation = undefined;
-    reservation ??= crypto.randomUUID();
+    if (!props.edit) reservation ??= crypto.randomUUID();
     preparedIntro.value = intro.value.trim();
-    draft.value = await $fetch<CreditDraft>(base + '/draft', { method: 'POST', retry: 0, body: {
-      expected_invoice_version: props.version, reservation, reason: reason.value,
-      ...(props.full ? { kind: 'storno' } : { intro: preparedIntro.value,
-        positions: selected.value.map(({ line, quantity, discount }) => ({ position: line.position, quantity,
-          ...(priceMode.value ? { unit_discount: discount } : {}) })) }),
-    } });
+    clearPreview();
+    if (props.edit) {
+      const result = await $fetch<CreditDraft & RevisionPreview>(revisionUrl + '/preview', { method: 'POST', retry: 0, body: draftCommand() });
+      previewPdf.value = documentBlob(result.pdf_base64, 'application/pdf');
+      urls.value.pdf = URL.createObjectURL(previewPdf.value);
+      urls.value.xml = URL.createObjectURL(documentBlob(result.xml_base64, 'application/xml'));
+      result.attachment_options.include_additional_file = props.edit.include_additional_file;
+      draft.value = result;
+    } else {
+      draft.value = await $fetch<CreditDraft>(base + '/draft', { method: 'POST', retry: 0, body: draftCommand() });
+    }
     if (previous) draft.value.attachment_options.include_additional_file = previous.attachment_options.include_additional_file;
     if (!previous || !draft.value.email_available) method.value = draft.value.email_available ? 'email' : 'manual';
     if (!emailChanged) { subject.value = draft.value.mail.subject; body.value = draft.value.mail.body; }
@@ -177,11 +209,18 @@ async function dispatch() {
   error.value = ''; busy.value = true;
   try {
     const mail = { subject: subject.value, body: body.value, include_additional_file: draft.value.attachment_options.include_additional_file };
-    await $fetch(`${base}/credit/${draft.value.id}/dispatch`, { method: 'POST', retry: 0, body: {
-      expected_invoice_version: draft.value.expected_invoice_version,
-      ...(props.requiresApproval ? { method: 'approval', refund_iban: refundIban.value || null, mail }
-        : method.value === 'manual' ? { method: 'manual', evidence: evidence.value } : { method: 'email', mail }),
-    } });
+    if (props.edit) {
+      await $fetch(revisionUrl, { method: 'PUT', retry: 0, body: {
+        ...draftCommand(), refund_iban: refundIban.value || null, mail,
+        pdf_sha256: draft.value.pdf_sha256, xml_sha256: draft.value.xml_sha256,
+      } });
+    } else {
+      await $fetch(`${base}/credit/${draft.value.id}/dispatch`, { method: 'POST', retry: 0, body: {
+        expected_invoice_version: draft.value.expected_invoice_version,
+        ...(props.requiresApproval ? { method: 'approval', refund_iban: refundIban.value || null, mail }
+          : method.value === 'manual' ? { method: 'manual', evidence: evidence.value } : { method: 'email', mail }),
+      } });
+    }
     emit('saved');
   } catch (issue) { error.value = documentError(issue); }
   finally { busy.value = false; }

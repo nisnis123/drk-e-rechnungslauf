@@ -709,7 +709,125 @@ class InvoiceCorrectionTests(unittest.TestCase):
         url = self.base(invoice_id) + f"/credit/{preview.json()['id']}/xml"
         self.assertIn(old_intro, self.client.get(url, headers=self.headers()).text)
 
+    def pending_partial_refund(self, format_='xrechnung'):
+        original_id = self.outgoing(format_=format_)
+        paid = self.settle(original_id, 'payment', '119.00')
+        self.assertEqual(paid.status_code, 200, paid.text)
+        preview = self.request_credit(original_id, username='treasurer')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        submitted = self.dispatch_credit(original_id, preview.json(), method='approval', username='treasurer')
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        return original_id, submitted.json()['refund_invoice_id']
+
+    def test_revision_preserves_links_and_number_and_requires_fresh_unapproved_preview(self):
+        from models.invoice_correction import OutgoingCredit
+        original_id, refund_id = self.pending_partial_refund()
+        headers = self.headers('treasurer')
+        def editor(user):
+            return self.client.get(self.base(refund_id), headers=self.headers(user)).json()['refund_edit']
+        self.assertIsNone(editor('member'))
+        data = editor('treasurer')
+        self.assertEqual(data['reason'], 'Retoure')
+        self.assertEqual(Decimal(data['selected'][0]['quantity']), Decimal('1.25'))
+        url = self.base(original_id) + '/refund/' + refund_id
+        command = dict(reservation=data['reservation'], expected_invoice_version=data['original_version'],
+            expected_refund_version=self.version(refund_id), positions=[dict(position='1', quantity='1')],
+            reason='Falsche Menge', intro='Guten Tag, hier ist Ihre Korrektur.')
+        with database.SessionLocal() as db:
+            row = db.get(Invoice, refund_id)
+            number, first, process = row.invoice_number, row.file_blob, row.process_version_id
+        self.assertEqual(self.client.post(url + '/preview', headers=self.headers(), json=command).status_code, 403)
+        with patch('api.e_invoices_outgoing.generate_invoice_document', side_effect=mock_generated):
+            response = self.client.post(url + '/preview', headers=headers, json=command)
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = response.json()
+        self.assertEqual(preview['number'], number)
+        self.assertEqual(Decimal(preview['approval_amount']), Decimal('47.60'))
+        self.assertIn('47,60 EUR', preview['mail']['body'])
+        save = command | {key: preview[key] for key in ('pdf_sha256', 'xml_sha256', 'mail')}
+        self.assertEqual(self.client.put(url, headers=headers, json=save | {'intro': 'Ungeprüft'}).status_code, 409)
+        with database.SessionLocal() as db:
+            self.assertEqual(db.get(Invoice, refund_id).file_blob, first)
+        response = self.client.put(url, headers=headers, json=save)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.put(url, headers=headers, json=save).status_code, 409)
+        self.assertEqual(editor('treasurer')['reason'], 'Falsche Menge')
+        with database.SessionLocal() as db:
+            refund = db.get(Invoice, refund_id)
+            credit = db.query(OutgoingCredit).filter_by(invoice_id=original_id).one()
+            self.assertEqual((refund.invoice_number, refund.process_version_id), (number, process))
+            self.assertEqual((refund.amount, credit.amount), (Decimal('47.60'), Decimal('47.60')))
+            self.assertEqual((refund.file_blob, refund.xml_blob), (credit.file_blob, credit.xml_blob))
+            self.assertNotEqual(refund.file_blob, first)
+        self.assertEqual(self.execute(refund_id).status_code, 200)
+        self.assertIsNone(editor('treasurer'))
+        save.update(expected_invoice_version=self.version(original_id), expected_refund_version=self.version(refund_id))
+        self.assertEqual(self.client.put(url, headers=headers, json=save).status_code, 409)
+        response = self.client.post(f'/api/v1/self-billing/invoices/{refund_id}/delivery', headers=headers,
+            json=dict(version=self.version(refund_id), method='manual', evidence='Im Portal zugestellt.'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.execute(refund_id, username='treasurer').status_code, 200)
+        self.assertEqual(Decimal(self.get_balance(original_id)['credit']), Decimal('47.60'))
+
+    def test_budget_owner_can_send_approved_refund_but_cannot_pay_it(self):
+        from core.notification_recipients import Recipient
+        from models.user_org_unit import UserOrgUnit
+        from workflows.notification_dispatch import open_tasks, task_recipients
+        original_id, refund_id = self.pending_partial_refund('zugferd')
+        url = f'/api/v1/self-billing/invoices/{refund_id}/delivery'
+        def send(username):
+            return self.client.post(url, headers=self.headers(username), json={
+                'version': self.version(refund_id), 'method': 'email'})
+
+        with patch.object(settings, 'MAIL_ENABLED', True):
+            self.assertEqual(send('member').status_code, 409)
+            self.assertEqual(self.execute(refund_id).status_code, 200)
+            with database.SessionLocal() as db:
+                db.add(UserOrgUnit(user_id=4, org_unit_id=1, responsible=False))
+                db.commit()
+                people = [Recipient(1, 'owner@example.org', set(), {1}),
+                          Recipient(2, 'cashier@example.org', {'treasurer'}, set()),
+                          Recipient(4, 'reader@example.org', set(), {1})]
+                task = next(t for t in open_tasks(db) if t.invoice.id == refund_id)
+                self.assertEqual(task.step.action, 'Teilgutschrift versenden')
+                self.assertEqual(task_recipients(db, task, people), people[:2])
+            self.assertEqual(self.actions(refund_id)['current_step_action'], 'Teilgutschrift versenden')
+            self.assertEqual(send('outsider').status_code, 403)
+            for user in ['member', 'treasurer']:
+                view = self.client.get(url, headers=self.headers(user)).json()
+                self.assertTrue(view['can_email'], view)
+                tasks = self.client.get('/api/v1/workspace', headers=self.headers(user)).json()['tasks']['items']
+                self.assertEqual([row['category'] for row in tasks if row['id'] == refund_id], ['send'])
+            self.assertEqual(self.execute(refund_id, username='treasurer').status_code, 403)
+            response = send('member')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(send('treasurer').status_code, 409)
+            self.assertEqual(self.execute(refund_id, username='treasurer').status_code, 409)
+        with database.SessionLocal() as db:
+            refund = db.get(Invoice, refund_id)
+            mail = db.query(MailOutbox).filter_by(invoice_id=refund_id, purpose='SELF_BILLING').one()
+            mime = BytesParser(policy=policy.default).parsebytes(mail.message)
+            self.assertEqual([(p.get_content_type(), p.get_payload(decode=True)) for p in mime.iter_attachments()],
+                             [('application/pdf', refund.file_blob)])
+            self.assertIn('recipient@example.org', mime['To'])
+            mail.state, mail.sent_at = 'sent', datetime(2026, 12, 1)
+            accepted(db, mail)
+            db.commit()
+            task = next(t for t in open_tasks(db) if t.invoice.id == refund_id)
+            self.assertEqual(task.step.step_id, 'MARK_AS_PAID')
+            self.assertEqual(task_recipients(db, task, people), [people[1]])
+        self.assertEqual(self.execute(refund_id, username='member').status_code, 403)
+        self.assertEqual(self.execute(refund_id, username='treasurer').status_code, 200)
+        self.assertEqual(Decimal(self.get_balance(original_id)['refundable']), 0)
+        journal = self.budget_journal()
+        booked = next(item for item in journal['items'] if item['id'] == original_id)
+        self.assertEqual((booked['income_received'], booked['income_reduction'], booked['income_refunded']),
+                         (59.5, 59.5, 59.5))
+
     def test_paid_invoice_corrections_reduce_income_only_after_approved_payout(self):
+        def overview():
+            rows = self.client.get('/api/v1/dashboard/budgets/overview', headers=self.headers('treasurer')).json()
+            return next(row for row in rows if row['id'] == 1)
         for kind, expected in [('partial', 59.50), ('storno', 119.00)]:
             with self.subTest(kind=kind):
                 if kind == 'partial':
@@ -727,6 +845,8 @@ class InvoiceCorrectionTests(unittest.TestCase):
                     db.commit()
                 before_remaining = self.remaining()
                 before_journal = self.budget_journal()
+                before_overview = overview()
+                self.assertEqual(before_overview['outgoing_amount'], before_journal['paid_income_total'])
                 before_other_income = self.budget_journal(2)['paid_income_total']
                 self.assertEqual(self.request_credit(original_id, kind=kind).status_code, 403)
                 self.assertFalse(self.client.get(self.base(original_id), headers=self.headers()).json()['can_create_credit'])
@@ -784,7 +904,11 @@ class InvoiceCorrectionTests(unittest.TestCase):
                         accepted(db, mail)
                         db.commit()
                 self.assertEqual(Decimal(self.get_balance(original_id)['refundable']), Decimal(str(expected)))
-                self.assertEqual(self.budget_journal()['paid_income_total'], before_journal['paid_income_total'])
+                delivered_journal = self.budget_journal()
+                issued = next(row for row in delivered_journal['items'] if row['id'] == original_id)
+                self.assertEqual((issued['income_reduction'], issued['income_refunded']), (expected, 0))
+                self.assertEqual(delivered_journal['paid_income_total'], before_journal['paid_income_total'])
+                self.assertEqual(overview()['outgoing_amount'], before_overview['outgoing_amount'])
                 self.assertEqual(self.settle(original_id, 'refund', str(expected)).status_code, 422)
                 payout = self.execute(refund_id, username='treasurer')
                 self.assertEqual(payout.status_code, 200, payout.text)
@@ -793,6 +917,10 @@ class InvoiceCorrectionTests(unittest.TestCase):
                 paid_journal = self.budget_journal()
                 self.assertEqual(paid_journal['paid_expense_total'], before_journal['paid_expense_total'])
                 self.assertEqual(paid_journal['paid_income_total'], before_journal['paid_income_total'] - expected)
+                paid_overview = overview()
+                self.assertEqual(paid_overview['outgoing_amount'], paid_journal['paid_income_total'])
+                for field in ('paid_expense_total', 'open_expense_total', 'remaining_amount'):
+                    self.assertEqual(paid_overview[field], before_overview[field])
                 self.assertEqual(self.budget_journal(2)['paid_income_total'], before_other_income)
                 booked = next(row for row in paid_journal['items'] if row['id'] == original_id)
                 self.assertEqual((booked['amount'], booked['income_refunded']), (119.0 - expected, expected))

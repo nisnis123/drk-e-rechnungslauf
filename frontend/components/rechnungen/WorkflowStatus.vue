@@ -1,12 +1,14 @@
 <template>
   <section class="workflow-panel" :aria-busy="isLoading" aria-label="Prüfung und Freigabe">
     <header class="workflow-header">
-      <p>{{ supplierCredit ? 'Lieferantengutschrift ' + invoiceNumber : 'Rechnung #' + invoiceId + ' · ' + (nextStepInfo.isOutgoing ? 'Ausgangsrechnung' : 'Eingangsrechnung') }}</p>
+      <p v-if="refund"><NuxtLink :to="`/rechnungen/RechnungsDetails?id=${refund.original_id}`">Zur Originalrechnung {{ refund.original_number }}</NuxtLink></p>
+      <p v-else>{{ supplierCredit ? 'Lieferantengutschrift ' + invoiceNumber : 'Rechnung #' + invoiceId + ' · ' + (nextStepInfo.isOutgoing ? 'Ausgangsrechnung' : 'Eingangsrechnung') }}</p>
       <h2>Prüfung und Freigabe</h2>
       <div v-if="menuAvailable" ref="workflowMenu" class="workflow-menu" @keydown.esc.stop="closeWorkflowMenu(true)">
         <button type="button" class="workflow-menu-trigger" aria-label="Weitere Vorgangsaktionen" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><AppIcon name="more" /></button>
         <div v-if="menuOpen" class="workflow-menu-items">
           <NuxtLink v-if="incomingEditLink" :to="incomingEditLink" @click="closeWorkflowMenu()">{{ supplierCredit ? 'Gutschrift überarbeiten' : 'Rechnung überarbeiten' }}</NuxtLink>
+          <button v-if="corrections?.refund_edit" type="button" @click="openAction('edit-refund')">Teilgutschrift überarbeiten</button>
           <button v-if="paymentMethodTarget" type="button" @click="openAction('payment-method')">Zahlungsart ändern</button>
           <button v-if="!outgoing && canCreateRule" type="button" @click="closeWorkflowMenu(true); emit('create-rule')">Regel aus Rechnung erstellen</button>
           <button v-if="remainderLabel" type="button" @click="openAction('remainder')">{{ remainderLabel }}</button>
@@ -145,7 +147,8 @@
               <div class="workflow-step-heading"><h4 :title="showPayment(row.step) || reviewingPayment(row.step) || row.step.statement_closure ? undefined : row.step.description">{{ stepTitle(row.step) }}</h4><span class="workflow-step-status">{{ stateLabel(row.step) }}</span></div>
               <p class="workflow-responsibility">{{ automaticClose(row.step) ? 'System' : workflowRole(row.step) }}</p>
               <p v-if="!showPayment(row.step) && !reviewingPayment(row.step) && !row.step.statement_closure && workflowDetail(row.step) && !(supplierCredit && ['MARK_AS_PAID','PAID'].includes(row.step.step_id))" class="workflow-step-detail">{{ workflowDetail(row.step) }}</p>
-              <WorkflowStepEvidence :entries="evidence(row.step)" />
+              <slot v-if="row.step.step_id === 'REFUND_DELIVERY'" name="refund-delivery" />
+              <WorkflowStepEvidence v-else :entries="evidence(row.step)" />
               <div v-if="row.step.review_checklist?.length && (row.step.completed || (isCurrentStep(row.step) && nextStepInfo.canExecute))" class="review-list">
                 <strong>{{ row.step.completed ? 'Bestätigte Prüfpunkte' : 'Prüfliste' }}</strong>
                 <label v-for="item in row.step.review_checklist" :key="item">
@@ -162,12 +165,12 @@
                 <textarea v-model="messageText" rows="3" maxlength="2000" aria-label="Nachricht zur Prüfung" />
                 <button class="secondary-button" :disabled="isExecuting || !messageText.trim()" @click="sendReviewMessage">Bestätigen</button>
               </details>
-              <p v-if="isCurrentStep(row.step) && !row.step.budget_control && actionCopy(row.step)" class="workflow-action-copy">{{ actionCopy(row.step) }}</p>
+              <p v-if="isCurrentStep(row.step) && !row.step.budget_control && row.step.step_id !== 'REFUND_DELIVERY' && actionCopy(row.step)" class="workflow-action-copy">{{ actionCopy(row.step) }}</p>
               <template v-if="isCurrentStep(row.step) && !row.step.budget_control">
                 <p v-if="secondReminderNotice" class="workflow-action-notice reminder-notice" role="status">
                   <AppIcon name="info" /><span>{{ secondReminderNotice }}</span>
                 </p>
-                <p v-else-if="blockedActionReason && !reviewingPayment(row.step)" class="workflow-action-notice" role="status"><AppIcon name="clock" />{{ blockedHint }}</p>
+                <p v-else-if="blockedActionReason && row.step.step_id !== 'REFUND_DELIVERY' && !reviewingPayment(row.step)" class="workflow-action-notice" role="status"><AppIcon name="clock" />{{ blockedHint }}</p>
                 <RechnungenInvoiceSettlementForm
                   v-if="creditPayment && corrections?.can_record_payment && !budgetControlError && !closed && !duplicateBlocked"
                   :key="invoiceId + ':' + version + ':' + corrections.balance.outstanding"
@@ -260,6 +263,12 @@
     v-if="activeAction==='return' && corrections?.return_payments?.length" :invoice-id="invoiceId" :invoice-number="invoiceNumber"
     :outgoing="!!outgoing" :method="paymentMethod" :payments="corrections.return_payments" @close="closeAction" @saved="correctionChanged" />
   <RechnungenInvoiceCreditDialog
+    v-if="activeAction === 'edit-refund' && refund && corrections?.refund_edit"
+    :invoice-id="refund.original_id" :invoice-number="refund.original_number" :refund-id="invoiceId"
+    :edit="corrections.refund_edit" requires-approval :version="version" :currency="currency"
+    :positions="corrections.refund_edit.positions" :balance="corrections.refund_edit.balance"
+    :default-intro="corrections.refund_edit.intro" @close="closeAction" @saved="correctionChanged" />
+  <RechnungenInvoiceCreditDialog
     v-if="(activeAction === 'credit' || activeAction === 'full-refund') && corrections" :invoice-id="invoiceId" :invoice-number="invoiceNumber"
     :full="activeAction === 'full-refund'" :requires-approval="corrections.needs_refund_approval"
     :version="version" :currency="currency" :positions="corrections.positions" :balance="corrections.balance" :default-intro="corrections.intro || ''" @close="closeAction" @saved="correctionChanged" />
@@ -291,7 +300,8 @@ import { workflowTitle, workflowRole, workflowDetail, workflowStepState, workflo
 
 import { ref, reactive, onMounted, onBeforeUnmount, computed, watch, useId } from "vue";
 import { berlinDay, firstReminderInView, observeBerlinDay, paymentDateError } from '~/utils/paymentDates';
-import { projectBudgetWorkflow, type DisplayWorkflowStep } from '~/utils/budgetWorkflow';
+import type { Invoice } from '~/services/invoiceService';
+import { projectBudgetWorkflow, projectRefundDelivery, type DisplayWorkflowStep } from '~/utils/budgetWorkflow';
 import type { InvoiceBudgetControl } from '~/types/budgetMonitoring';
 import type { CorrectionEvent, InvoiceCorrections, ReturnTask } from '~/types/invoiceCorrection';
 import { creditStatus, invoiceDate, invoiceMoney, invoiceQuantity, invoiceTimestamp } from '~/utils/invoiceDisplay';
@@ -302,7 +312,7 @@ import {
 const boardName = useBoardName();
 const mailOpen = ref(false);
 const manualMail = ref(false);
-type WorkflowAction = 'credit' | 'full-refund' | 'payment' | 'remainder' | 'history' | 'cancel' | 'return' | 'payment-method';
+type WorkflowAction = 'credit' | 'edit-refund' | 'full-refund' | 'payment' | 'remainder' | 'history' | 'cancel' | 'return' | 'payment-method';
 const activeAction = ref<WorkflowAction>();
 const paymentBusy = ref(false);
 const paymentMethodTarget = ref<'transfer' | 'direct_debit' | null>(null);
@@ -415,6 +425,8 @@ const props = defineProps<{
   canCreateRule?: boolean;
   closed?: boolean;
   supplierCredit?: boolean;
+  refund?: Invoice['refund_reference'];
+  refundDeliveredAt?: string;
   incomingEditLink?: string;
   awaitingBudget?: boolean;
   expenseReduction?: boolean;
@@ -453,7 +465,8 @@ const resolutionLabels = {
   email:'Erneuter Versand vom Mailserver bestätigt',
 };
 const leadApproved = computed(() => nativeSteps.value.some(step => step.step_id === 'LEAD_APPROVAL' && step.completed));
-const workflowSteps = computed(() => projectBudgetWorkflow(nativeSteps.value, props.budgetControl, boardName.value));
+const workflowSteps = computed(() => projectRefundDelivery(
+  projectBudgetWorkflow(nativeSteps.value, props.budgetControl, boardName.value), props.refund, props.refundDeliveredAt));
 const boardStepActive = computed(() => workflowSteps.value.find(step => !step.completed)?.budget_control === true);
 async function verifyStatement() {
   isExecuting.value=true;
@@ -496,7 +509,7 @@ const correctionBase = computed(() => `/api/v1/invoice-corrections/invoice/${pro
 const menuAvailable = computed(() => !isLoading.value && !error.value && (
   paymentMethodTarget.value ||
   (!props.outgoing && props.canCreateRule) || remainderLabel.value || corrections.value?.return_payments?.length ||
-  props.incomingEditLink || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
+  props.incomingEditLink || corrections.value?.refund_edit || (!props.closed && nextStepInfo.value.canCancel) || corrections.value?.can_create_credit || corrections.value?.can_create_full_refund ||
   corrections.value?.balance.tracked || corrections.value?.balance.correction_pending));
 let correctionPoll: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
@@ -618,7 +631,7 @@ const isGenericExecuteStep = computed(() =>
   !['REMINDER_1_SENT', 'REMINDER_2_SENT', 'DUNNING', 'PROCESS_CLOSED'].includes(currentStep.value.step_id)
 );
 const primaryButtonAction = computed(() => {
-  if (creditPayment.value) return undefined;
+  if (creditPayment.value || currentStep.value?.step_id === 'REFUND_DELIVERY') return undefined;
   if (canRecordPayment.value) {
     return {
       label: 'Zahlung erfassen',
@@ -779,7 +792,7 @@ function eventKey(event: CorrectionEvent) {
 }
 const timeline = computed(() => {
   const steps: TimelineRow[] = visibleWorkflowSteps.value.map((step, index) => ({
-    position: pendingFirstReminder.value ? index + 1 : step.step_position,
+    position: pendingFirstReminder.value || props.refund ? index + 1 : step.step_position,
     key: step.step_id + ':' + step.step_position, when: step.completed_at ? instantKey(step.completed_at) : '', step,
   }));
   const events = corrections.value?.timeline || [];
@@ -823,7 +836,9 @@ const isCurrentStep = (step: WorkflowStep): boolean => {
 };
 
 
-const helpText = computed(() => corrections.value?.bank_review
+const helpText = computed(() => props.refund
+  ? 'Nach allen Freigaben versendet die Kasse oder die Budgetverantwortung den Korrekturbeleg. Sobald die Zustellung bestätigt ist, kann die Kasse die Rückzahlung erfassen. Sie mindert die Einnahmen der Originalrechnung.'
+  : corrections.value?.bank_review
   ? 'Der Kontoauszug belegt den Zahlungsausgang. Die sachliche Prüfung und alle erforderlichen Freigaben bleiben bestehen. Nur ein offener Restbetrag ist noch zu zahlen.'
   : workflowHelp({boardName:boardName.value,outgoing:nextStepInfo.value.isOutgoing,
   directDebit:props.paymentMethod === 'direct_debit',budgetLock:!!(props.budgetControl?.rows.length || props.budgetControl?.history.length || props.budgetControl?.rejection),legacy:legacyProcess.value}));
@@ -1075,6 +1090,7 @@ onBeforeUnmount(() => {
 .workflow-balance{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 22px;background:var(--surface-subtle);font-size:13px;font-variant-numeric:tabular-nums}
 
 .workflow-header { position: relative; padding-inline-end: 70px; }
+.workflow-header p a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .workflow-empty.awaiting-budget { padding: 18px 22px; }
 .workflow-content > .error-box { margin-bottom: 18px; }
 .workflow-menu { position: absolute; inset-block-start: 14px; inset-inline-end: 16px; z-index: 5; }

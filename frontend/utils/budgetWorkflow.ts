@@ -1,7 +1,23 @@
 import type { WorkflowStep } from '../services/workflowService';
+import type { Invoice } from '../services/invoiceService';
 import type { InvoiceBudgetControl } from '../types/budgetMonitoring';
 
 export interface DisplayWorkflowStep extends WorkflowStep { budget_control?: boolean; rejected?: boolean }
+
+/** Delivery has its own evidence on the refund. Never renumber signed steps. */
+export function projectRefundDelivery(steps: DisplayWorkflowStep[], refund: Invoice['refund_reference'], deliveredAt?: string) {
+  const index = steps.findIndex(step => step.step_id === 'MARK_AS_PAID');
+  if (!refund || index < 0) return steps;
+  const payment = steps[index]!;
+  const delivery: DisplayWorkflowStep = {
+    invoice_id: payment.invoice_id, invoice_version: payment.invoice_version,
+    step_id: 'REFUND_DELIVERY', step_position: 0,
+    description: refund.kind === 'partial' ? 'Teilgutschrift versenden' : 'Stornorechnung versenden',
+    responsible: 'Kasse oder Budgetverantwortung', action: 'Beleg prüfen und versenden',
+    completed: !!deliveredAt, completed_at: deliveredAt || '', completed_by: 0,
+  };
+  return [...steps.slice(0, index), delivery, ...steps.slice(index)];
+}
 
 /** Project independent board evidence into the UI without changing signed commands. */
 export function projectBudgetWorkflow(steps: WorkflowStep[], control?: InvoiceBudgetControl | null, boardName='Oberstes Gremium'): DisplayWorkflowStep[] {

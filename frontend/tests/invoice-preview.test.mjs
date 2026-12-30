@@ -207,6 +207,7 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
     if (specifier === '~/services/workflowService') return { useWorkflowService: () => ({ getWorkflowsForInvoice: async () => steps }) };
     if (specifier === '~/types/budgetMonitoring') return monitoring;
     if (specifier === '~/utils/workspace') return workspace;
+    if (specifier === '~/utils/budgetWorkflow') return require('../utils/budgetWorkflow.ts');
     if (specifier === '~/utils/invoiceDisplay') return display;
     if (specifier === '~/utils/invoiceIds') return invoiceIds;
     if (specifier === './types') return { statusDisplayMap: {}, getStatusClass: () => '' };
@@ -233,6 +234,19 @@ async function renderDetail(invoice, outgoing = false, { writable = false, steps
     'RechnungenIncomingCancellationsPanel', 'InboxRuleFromInvoice']) app.component(name, stub);
   return renderToString(app);
 }
+
+test('a refund links to its original and names the sender before the cashier takes over', async () => {
+  const invoice = { id: invoiceId, is_outgoing: false, items: [], amount: '99.00',
+    refund_reference: { kind: 'partial', original_number: 'RG-17', original_id: 'original-17' } };
+  const steps = [{ step_id: 'BUDGET_APPROVAL', completed: true, step_position: 1 },
+    { step_id: 'MARK_AS_PAID', completed: false, step_position: 2, responsible: 'Kasse', description: 'Zahlung bestätigen' }];
+  const html = await renderDetail(invoice, false, { steps });
+  assert.match(html, /href="\/rechnungen\/RechnungsDetails\?id=original-17".*Originalrechnung RG-17/s);
+  assert.match(html, /Kasse oder Budgetverantwortung.*Teilgutschrift versenden/s);
+  const delivered = await renderDetail({ ...invoice, dispatch_data: { self_billing_delivery: { at: '2026-03-05' } } }, false, { steps });
+  assert.match(delivered, /Zahlung bestätigen/);
+  assert.doesNotMatch(delivered, /Teilgutschrift versenden/);
+});
 
 test('resolved invoice reviews disappear without hiding new inbox matches or changed evidence', async () => {
   const invoice = { id: invoiceId, is_outgoing: false, items: [], amount: '100.00', duplicate_check: { blocked: false } };
