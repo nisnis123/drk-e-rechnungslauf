@@ -38,13 +38,13 @@
   },
   "overrides": {
     "glob": "^14.0.2",
-    "minimatch@>=7.0.0 <11.0.10": "^11.0.10",
+    "minimatch@>=7.0.0 <11.0.25": "^11.0.25",
     "eslint-plugin-import-x": {
       "minimatch": "^6.2.3"
     },
     "@vercel/nft": {
       "@mapbox/node-pre-gyp": {
-        "tar": "^8.0.2"
+        "tar": "^8.2.3"
       }
     },
     "simple-git": "^4.0.1",
